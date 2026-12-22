@@ -37,8 +37,8 @@ function harness(t){
   const env={...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0'}
   const cli=(...args)=>execFileSync(process.execPath,['--no-warnings','server.mjs',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
   const register=(id,role='editor')=>readFileSync(join(dir,cli('register',id,role)),'utf8')
-  async function start(){
-    child=spawn(process.execPath,['--no-warnings','server.mjs'],{env,stdio:['ignore','pipe','inherit']})
+  async function start(entry='server.mjs'){
+    child=spawn(process.execPath,['--no-warnings',entry],{env,stdio:['ignore','pipe','inherit']})
     const [line]=await once(child.stdout,'data')
     url='http://127.0.0.1:'+line.toString().trim().split(' ')[1]
     assert.equal((await fetch(url+'/health')).status,200)
@@ -57,7 +57,7 @@ function harness(t){
 test('三设备、离线、分页、双路重放、乱序、故障恢复和权限',async t=>{
   const h=harness(t)
   const homeKey=h.register('home','writer'), mobileKey=h.register('mobile'), laptopKey=h.register('laptop')
-  assert.throws(()=>h.register('second','writer'))
+  assert.throws(()=>h.register('home','writer'))
   const reader=h.register('viewer','reader')
   await h.start()
   const home=h.connect(homeKey),mobile=h.connect(mobileKey),laptop=h.connect(laptopKey)
@@ -270,4 +270,210 @@ test('桌面差分、持久队列跨进程补传、目录回执和增量回读',
   assert.deepEqual(calls.map(x=>x[1][1]),[env.RELAY_DIR,'mock:sandbox/one',env.RELAY_DIR,'mock:sandbox/one'])
   assert.ok(calls.every(x=>x[0]==='rclone'&&x[1][0]==='copy'&&x[1].at(-1).endsWith('.cx')))
   assert.throws(()=>copyDrive('send',env.RELAY_DIR,'',()=>{}))
+})
+
+test('两个独立 writer 竞争、撤权、超时、重启和跨版本回读',async t=>{
+ const h=harness(t),ka=h.register('a','writer'),kb=h.register('b'),kp=h.register('phone')
+ await h.start()
+ const a=h.connect(ka),b=h.connect(kb),phone=h.connect(kp)
+ const {epoch}=await a('init')
+ await a('push',{seed:fixture(),id:'seed',n:1,epoch})
+ const request={rev:1,request:'one',after:0}
+ await assert.rejects(b('reserve',request),error(403,'forbidden'))
+ h.cli('role','b','writer')
+ await assert.rejects(phone('writeback'),error(403,'forbidden'))
+ await assert.rejects(a('claim',request),error(409,'upgrade_bridge'))
+ const other={...request,request:'two'}
+ const results=await Promise.allSettled([a('reserve',request),b('reserve',other)])
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1)
+ const [win,lose,grant,next]=results[0].status==='fulfilled'?[a,b,request,other]:[b,a,other,request]
+ await assert.rejects(lose('begin',grant),error(409,'claim_taken'))
+ assert.equal((await win('reserve',grant)).state,'reserved')
+ // Simulate elapsed wall time without adding a production clock override.
+ const {DatabaseSync}=await import('node:sqlite')
+ const db=new DatabaseSync(join(h.dir,'sync.db'))
+ db.exec('UPDATE reservation SET expires=0');db.close()
+ await assert.rejects(win('begin',grant),error(409,'reservation_expired'))
+ await lose('reserve',next)
+ assert.equal((await lose('begin',next)).state,'granted')
+ assert.equal((await lose('begin',next)).state,'inspect')
+ await assert.rejects(win('confirm',next),error(409,'claim_taken'))
+ await phone('push',edit('phone',1,epoch,change('tasks','t',1,{...task,title:'新批'})))
+ await assert.rejects(win('reserve',{...grant,rev:2}),error(409,'claim_taken'))
+ await h.stop();await h.start()
+ const owner=h.connect(lose===a?ka:kb),peer=h.connect(win===a?ka:kb)
+ assert.equal((await owner('begin',next)).state,'inspect')
+ await owner('confirm',{...next,afterPacket:fixture()})
+ const status=await peer('writeback')
+ assert.equal(status.confirmed,1)
+ assert.equal(status.packet.snapshot.things.tasks[0].title,task.title)
+ await assert.rejects(peer('reserve',{...grant,rev:2}),error(409,'checkpoint_changed'))
+ const handoff={rev:2,after:1,request:'handoff'}
+ await peer('reserve',handoff);await peer('begin',handoff);await peer('confirm',{...handoff,afterPacket:(await peer('init')).view.packet})
+ await owner('confirm',next)
+ assert.equal((await owner('writeback')).confirmed,2)
+ h.cli('revoke','b')
+ await assert.rejects(h.connect(kb)('writeback'),error(401,'unauthorized'))
+})
+
+async function dual(t){
+  const h=harness(t)
+  const tokens=['a','b','phone','viewer'].map((name,i)=>h.register(name,['writer','writer','editor','reader'][i]))
+  await h.start()
+  const [a,b,phone,viewer]=tokens.map(h.connect)
+  const {epoch}=await a('init')
+  await a('push',{seed:fixture(),id:'seed',n:1,epoch,after:0})
+  const tx=edit('mobile',1,epoch,change('entries','e',0,trade))
+  await phone('push',tx)
+  const target=(await b('init')).view.packet
+  return {h,tokens,a,b,phone,viewer,epoch,tx,target,req:{rev:2,after:1,request:randomUUID()}}
+}
+
+test('仅第二台开机，手机交易回读，角色不可伪造，确认丢失后重试',async t=>{
+  const {h,a,b,phone,viewer,target,req,tx}=await dual(t)
+  const info=await b('capabilities')
+  assert.equal(info.writeback.protocol,2)
+  assert.equal(info.writeback.multiple,true)
+  for(const call of [phone,viewer]){
+    for(const method of ['writeback','reserve','begin','guard','claim','confirm','reconcile']){
+      await assert.rejects(call(method,{...req,role:'writer',afterPacket:target}),error(403,'forbidden'))
+    }
+    await assert.rejects(call('role',{role:'writer'}),error(404,'not_found'))
+  }
+  assert.equal((await b('writeback',{known:0})).confirmed,1)
+  await b('reserve',req)
+  assert.equal((await b('begin',req)).state,'granted')
+  assert.equal((await b('guard',req)).state,'valid')
+  await assert.rejects(a('guard',req),error(409,'claim_taken'))
+  assert.throws(()=>h.cli('role','b','reader'))
+  assert.throws(()=>h.cli('settle','2'))
+  await assert.rejects(b('confirm',req),error(409,'readback_mismatch'))
+  await assert.rejects(b('confirm',{...req,afterPacket:fixture()}),error(409,'readback_mismatch'))
+  const actual=clone(target)
+  actual.snapshot.seq=1
+  actual.snapshot.things.tasks.reverse()
+  actual.snapshot.things.tasks[1].updated=now
+  actual.snapshot.things.projects[0].status='active'
+  await b('confirm',{...req,afterPacket:actual})
+  assert.equal((await b('confirm',req)).state,'done')
+  assert.equal((await b('begin',req)).state,'done')
+  assert.equal((await phone('push',tx)).retry,true)
+  assert.equal((await a('writeback')).packet.snapshot.journal.entries.filter(x=>x.id==='e').length,1)
+  await assert.rejects(a('reserve',{...req,after:2,request:randomUUID()}),error(409,'claim_taken'))
+})
+
+test('撤销释放未开始的预约，已开始的写回冻结，接班只核对，不重写',async t=>{
+  const {h,tokens,a,b,target,req}=await dual(t)
+  await a('reserve',req)
+  h.cli('revoke','a')
+  await assert.rejects(a('begin',req),error(401,'unauthorized'))
+  const newer={...req,request:randomUUID()}
+  await b('reserve',newer)
+  await b('begin',newer)
+  h.cli('revoke','b')
+  await assert.rejects(b('guard',newer),error(401,'unauthorized'))
+  assert.throws(()=>h.cli('role','b','writer'))
+  await h.stop()
+  await h.start()
+  const c=h.connect(h.register('c','writer'))
+  assert.equal((await c('writeback')).pending.frozen,true)
+  await assert.rejects(h.connect(tokens[1])('confirm',newer),error(401,'unauthorized'))
+  await assert.rejects(c('reserve',{...req,request:randomUUID()}),error(409,'claim_taken'))
+  await assert.rejects(c('reconcile',{...newer,afterPacket:fixture()}),error(409,'readback_mismatch'))
+  assert.equal((await c('reconcile',{...newer,afterPacket:target})).state,'done')
+  assert.equal((await c('writeback')).confirmed,2)
+})
+
+test('人工封锁后原请求失效，核实未写才可放弃再领，迟到回执不能覆盖',async t=>{
+  const {h,a,b,req,target}=await dual(t)
+  await a('reserve',req)
+  await a('begin',req)
+  assert.throws(()=>h.cli('abandon','2',req.request))
+  h.cli('freeze','2',req.request)
+  await assert.rejects(a('guard',req),error(409,'inspect_required'))
+  await assert.rejects(a('confirm',{...req,afterPacket:target}),error(409,'inspect_required'))
+  h.cli('abandon','2',req.request)
+  await assert.rejects(a('reserve',req),error(409,'reservation_expired'))
+  const next={...req,request:randomUUID()}
+  await b('reserve',next)
+  await b('begin',next)
+  await b('confirm',{...next,afterPacket:target})
+  await assert.rejects(a('confirm',{...req,afterPacket:target}),error(409,'claim_taken'))
+  assert.equal((await b('writeback')).confirmed,2)
+})
+
+test('本地已落盘的原生记录成为基线，混合手机并发时阻止滞后副本重放',async t=>{
+  const {a,b,phone,epoch,req,target}=await dual(t)
+  const native={...trade,id:'native'}
+  const local=clone(fixture())
+  local.snapshot.journal.entries.push(native)
+  const changes=edit('native-op',2,epoch,change('entries','native',0,native))
+  await a('push',{...changes,after:1,afterPacket:local})
+  const hand={...req,rev:3}
+  const status=await b('writeback')
+  assert.equal(status.needsOrigin,true)
+  assert.equal(status.confirmed,1)
+  await assert.rejects(b('reserve',{...hand,beforePacket:target}),error(409,'checkpoint_changed'))
+  await b('reserve',{...hand,beforePacket:local})
+  await b('begin',hand)
+  const actual=(await b('init')).view.packet
+  await b('confirm',{...hand,afterPacket:actual})
+  const changed={...task,title:'本机改动'}
+  const aligned=clone(actual)
+  aligned.snapshot.things.tasks[0]=changed
+  await a('push',{...edit('native-edit',3,epoch,change('tasks','t',1,changed)),after:3,afterPacket:aligned})
+  assert.equal((await b('writeback')).confirmed,4)
+  await assert.rejects(b('push',{...edit('stale',1,epoch,change('entries','native',1,null)),after:3}),error(409,'checkpoint_changed'))
+  await phone('push',{...edit('receipt',2,epoch),discard:true,afterPacket:aligned})
+  assert.equal((await b('writeback')).confirmed,4)
+  assert.equal((await b('init')).view.packet.snapshot.journal.entries.length,3)
+})
+
+test('272f2e9 实库升级保留数据、旧游标、未完成请求和既有确认',{skip:!process.env.LEGACY_SERVER},async t=>{
+  const h=harness(t),entry=process.env.LEGACY_SERVER
+  const register=(id,role)=>{
+    const name=execFileSync(process.execPath,['--no-warnings',entry,'register',id,role],{env:h.env,encoding:'utf8',stdio:'pipe'}).trim()
+    return readFileSync(join(h.dir,name),'utf8')
+  }
+  const ka=register('old','writer'),kb=register('laptop','editor')
+  assert.throws(()=>register('duplicate','writer'))
+  await h.start(entry)
+  const a=h.connect(ka),{epoch}=await a('init')
+  await a('push',{epoch,id:'seed',seed:fixture(),n:1})
+  const req={rev:1,request:'old'}
+  await a('claim',req);await a('confirm',req)
+  const first=await a('init')
+  const second=edit('second',2,epoch,change('entries','e',0,trade))
+  await a('push',second)
+  const pending={rev:2,request:'inflight'}
+  await a('claim',pending)
+  const old=await a('init')
+  await h.stop();await h.start()
+  const updated=h.connect(ka),laptop=h.connect(kb)
+  assert.deepEqual((await updated('init')).view,old.view)
+  assert.equal((await updated('pull',{cursor:first.cursor})).events.length,1)
+  assert.equal((await updated('push',second)).retry,true)
+  assert.equal((await updated('claim',pending)).state,'inspect')
+  const status=await updated('writeback')
+  assert.equal(status.confirmed,1)
+  assert.deepEqual(status.packet,first.view.packet)
+  h.cli('role','laptop','writer')
+  await assert.rejects(laptop('confirm',pending),error(409,'claim_taken'))
+  await updated('confirm',pending)
+  assert.equal((await laptop('writeback')).confirmed,2)
+  assert.equal((await updated('init')).next,3)
+})
+
+test('真实 30 秒预约到期后原 UUID 不能复用，后继成功且旧 begin 被拒',{skip:!process.env.REAL_LEASE},async t=>{
+  const {a,b,req,target}=await dual(t)
+  const first=await a('reserve',req)
+  assert.ok(first.expires>Date.now()+25000)
+  await new Promise(resolve=>setTimeout(resolve,Math.max(1,first.expires-Date.now()+75)))
+  await assert.rejects(a('reserve',req),error(409,'reservation_expired'))
+  const newer={...req,request:randomUUID()}
+  await b('reserve',newer)
+  await assert.rejects(a('begin',req),error(409,'claim_taken'))
+  await b('begin',newer)
+  await b('confirm',{...newer,afterPacket:target})
+  assert.equal((await a('writeback')).confirmed,2)
 })

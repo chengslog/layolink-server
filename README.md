@@ -1,8 +1,10 @@
 # 叠应 LayoLink Server
 
+**已有卷升级** 请先看[绿联升级及回退](UPGRADE.md)和[双桌面交接](HANDOFF.md)。协议 2 需配套桌面桥，旧版 272f2e9 只允许一个 writer。
+
 面向绿联 DXP4800 的单户同步服务，使用 Linux amd64 和独立 SQLite 卷。NAS 在线时无需保持电脑开机。原思源仓库、WebDAV 和插件目录均无需挂载。
 
-**接入范围**　旧版手机和桌面插件尚未内置这套 HTTP 客户端。现有 CX1 文件仍需人工导出、预览、导入和回读。先用虚构数据演练。设备令牌、CX1 配对密钥和 GitHub 拉取凭据各自独立。
+**接入范围**　支持协议 2 的桌面桥可自动竞争写回，两台 Windows 使用独立的 writer，手机只用 editor。旧版应用可继续在单 writer 配置下手工交换 CX1 文件。设备令牌、CX1 配对密钥和 GitHub 拉取凭据各自独立。
 
 ## 在绿联启动
 
@@ -21,15 +23,15 @@ curl -f http://127.0.0.1:8787/health
 
 ## 首次配对
 
-没有默认密码。先在 NAS 为一台指定的桌面写回设备注册，再为其他设备分别注册 editor。每条命令输出一个文件名，不会输出令牌。
+没有默认密码。在 NAS 为两台可信桌面分别注册 writer，为手机注册 editor。每条命令输出一个文件名，不会输出令牌。
 
 ~~~sh
 docker compose exec -T sync node server.mjs register home writer
-docker compose exec -T sync node server.mjs register laptop editor
+docker compose exec -T sync node server.mjs register laptop writer
 docker compose exec -T sync node server.mjs register phone editor
 ~~~
 
-通过安全通道逐一取出容器 /data 下对应的 .token，交付后清除容器内该副本。数据库只保存摘要。客户端使用 Node 24、独立状态文件和自己的 TOKEN_FILE。新建 CX1 配对时在原桌面插件生成配对密钥，由用户通过安全通道配给手机和本地适配器。已配对则沿用原密钥，勿上传到服务器。仅空库首次由 writer 导入已核对的桌面包，其他设备随后初始化。详见[客户端操作、设备撤销和恢复](OPERATIONS.md)。
+通过安全通道逐一取出容器 /data 下对应的 .token，交付后清除容器内该副本。数据库只保存摘要。客户端使用 Node 24、独立状态文件和自己的 TOKEN_FILE。新建 CX1 配对时在原桌面插件生成配对密钥，由用户通过安全通道配给手机和本地适配器。已配对则沿用原密钥，勿上传到服务器。仅空库首次由一台 writer 初始化已核对的资料，其他设备随后初始化。详见[客户端操作、设备撤销和恢复](OPERATIONS.md)。
 
 ## 离线备份、更新和回滚
 
@@ -51,4 +53,4 @@ docker compose start
 
 main 推送或手动运行 [Private server image](.github/workflows/publish.yml) 后执行独立测试、构建和临时卷重建验收。发布私有 sha-完整提交号 标签，再按摘要拉取复测，成功后更新 latest。需要离线包可在手动触发时选 offline，三天内下载私有制品，解压并运行 sha256sum -c SHA256SUMS 和 docker load -i layolink-server.tar.gz，再用 docker compose up -d --pull never 启动。请妥善保管离线包。
 
-源码自测使用 node --test test.mjs。仅依赖 Node 24 内置模块。容器只复制 server.mjs 和 exchange.mjs，测试客户端与可选中转在容器外运行。
+源码自测使用 node --test test.mjs。仅依赖 Node 24 内置模块。容器只复制 server.mjs、exchange.mjs 和 handoff.mjs，测试客户端与可选中转在容器外运行。

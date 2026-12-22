@@ -1,16 +1,18 @@
 # 同步客户端和恢复说明
 
+双机自动写回以 [HANDOFF.md](HANDOFF.md) 为准。下文手工 bridge/confirm 为旧版单 writer 路径，不能与双机模式混用。
+
 ## 设备、丢失和权限
 
 没有默认密码或远程管理端点。仅能从 NAS 管理终端注册，使用每台设备独立的 256 位随机 bearer。以下每条注册只输出随机令牌文件的文件名，文件位于 /data，数据库仅存 SHA-256。
 
 ~~~sh
 docker compose exec -T sync node server.mjs register home writer
-docker compose exec -T sync node server.mjs register laptop editor
+docker compose exec -T sync node server.mjs register laptop writer
 docker compose exec -T sync node server.mjs register phone editor
 ~~~
 
-writer 是唯一允许领取桌面写回任务的设备。editor 可同步读写，reader 只读。设备名不可复用。通过私密通道交付每个文件，下面的 TOKEN_NAME 仅为上一步输出的文件名。请勿将内容粘贴到日志、聊天或命令参数中。
+仅 writer 允许领取桌面写回任务，多个独立 writer 通过两阶段协议竞争。editor 可同步读写，reader 只读。设备名不可复用。通过私密通道交付每个文件，下面的 TOKEN_NAME 仅为上一步输出的文件名。请勿将内容粘贴到日志、聊天或命令参数中。
 
 ~~~sh
 umask 077
@@ -58,7 +60,7 @@ node client.mjs flush
 node client.mjs pull
 ~~~
 
-仅指定 writer 用已保留的基线生成手机方向回写包。首次用 seed 时的原文件，后续用最近一次核对的基线。不要把临时新导出直接冒充旧基线。
+仅在旧式单 writer 模式下用已保留的基线生成手机方向回写包。首次用 seed 时的原文件，后续用最近一次核对的基线。不要把临时新导出直接冒充旧基线。
 
 ~~~sh
 node client.mjs pull
@@ -80,7 +82,7 @@ GET /health 返回 ok。其余均为 POST /v1/方法名，Content-Type 严格使
 |init|空对象|view、rev、cursor、next、epoch、device。空库 view 为 null。view.packet 为桌面包，versions 按 JSON.stringify([kind,id]) 索引，包括墓碑|
 |pull|cursor、可选 limit 1–100|events、more、rev、cursor、next。逐个用 exchange.mjs 的 replay 重放，数据和游标一起落盘。客户端持久化游标，服务端校验设备、代际和范围|
 |push|id、n、epoch 和 seed 或 profile、changes、可选 orders、receipt|返回 rev、retry。首次 seed 必须是完整桌面包，id 等于 transfer。n 从 next 起连续递增。成功的整批只占一个 rev|
-|claim|rev、唯一 request|仅 writer 可领取当前版本，首次 granted，同请求重试 inspect，已结案 done|
+|claim|rev、唯一 request|旧式单 writer 可领取当前版本，首次 granted，同请求重试 inspect，已结案 done|
 |confirm|同一 rev 和 request|外部回读后标记 done，可重试|
 
 原生客户端可将如下虚构变更保存为本地文件，用 node client.mjs queue 文件名 排队，再 flush、pull。替换 profile、ID 和 base。客户端自动补 n 和 epoch。value 为完整行，编辑时须从原行复制并保留扩展，null 表示删除。创建 base=0，首版为 1，后续每次加一。数组顺序与行内 order 分开处理，原生新增默认追加，显式重排通过 orders 的集合名或 companyOrder 传 before、after 两个 ID 数组，旧顺序必须匹配。

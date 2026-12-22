@@ -28,16 +28,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           package-manager-cache: false
       - name: Independent protocol and HTTP tests
-        run: node --test test.mjs
+        run: |
+          export LEGACY_DIR="$RUNNER_TEMP/server-272f2e9"
+          mkdir "$LEGACY_DIR"
+          git archive 272f2e91099f6a59e8c0a26ba9e6ef38bd711ab3 -- Dockerfile .dockerignore server.mjs exchange.mjs client.mjs smoke.mjs | tar -x -C "$LEGACY_DIR"
+          echo "LEGACY_DIR=$LEGACY_DIR" >> "$GITHUB_ENV"
+          LEGACY_SERVER="$LEGACY_DIR/server.mjs" REAL_LEASE=1 node --test test.mjs
+          sha256sum server.mjs exchange.mjs handoff.mjs
       - name: Build and test Linux amd64 with disposable volumes
         run: |
           docker build --platform linux/amd64 --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$LAYOLINK_IMAGE" .
           bash ci/check-image.sh
+          bash ci/upgrade.sh
       - name: Publish private SHA, pull by digest, retest and promote
         env:
           GH_TOKEN: ${{ github.token }}

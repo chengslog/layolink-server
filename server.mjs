@@ -1,4 +1,5 @@
 import {DatabaseSync} from 'node:sqlite'
+import {handoff} from './handoff.mjs'
 import {createServer} from 'node:http'
 import {createHash,randomBytes,randomUUID,createHmac} from 'node:crypto'
 import {mkdirSync,writeFileSync} from 'node:fs'
@@ -21,7 +22,7 @@ db.exec(`
  PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,token TEXT UNIQUE,role TEXT,n INTEGER DEFAULT 0);
- CREATE UNIQUE INDEX IF NOT EXISTS writer ON devices(role) WHERE role='writer' AND token IS NOT NULL;
+ DROP INDEX IF EXISTS writer;
  CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY,id TEXT UNIQUE,device TEXT,n INTEGER,digest TEXT,data TEXT);
  CREATE TABLE IF NOT EXISTS recurrence(source TEXT PRIMARY KEY,child TEXT UNIQUE);
  CREATE TABLE IF NOT EXISTS claims(rev INTEGER PRIMARY KEY,device TEXT,request TEXT UNIQUE,done INTEGER DEFAULT 0);
@@ -35,6 +36,7 @@ function atomic(fn){
   catch(e){db.exec('ROLLBACK');throw e}
 }
 const head=()=>one('SELECT coalesce(max(rev),0) AS rev FROM events').rev
+const desktops=handoff({db,run,one,get,set,head,replay})
 function cursor(device,rev){
   return rev+'.'+createHmac('sha256',get('epoch')).update(json([device,rev])).digest('hex')
 }
@@ -93,6 +95,7 @@ function push(d,b){
   }
   check(d.n+1===b.n,'sequence',409,{expected:d.n+1})
   check(b.epoch===hash(get('epoch')),'reset_required',410)
+  desktops.beforePush(d,b)
   const view=JSON.parse(get('view')??'null')
   const event=build(b,view)
   const next=replay(view,event)
@@ -100,6 +103,8 @@ function push(d,b){
   check(Buffer.byteLength(json(next.packet))<=33554432,'snapshot_too_large',413)
   set('view',json(next))
   const rev=head()+1
+  desktops.afterPush(d,b,rev,next.packet)
+  run('DELETE FROM reservation')
   run('INSERT INTO events VALUES(?,?,?,?,?,?)',rev,b.id,d.id,b.n,digest,json(event))
   run('UPDATE devices SET n=? WHERE id=?',b.n,d.id)
   return {rev,retry:false}
@@ -108,7 +113,10 @@ function route(path,token,b){
   const d=one('SELECT * FROM devices WHERE token=?',hash(token))
   check(d,'unauthorized',401)
   const rev=head()
-  if(path==='/v1/init') return {view:JSON.parse(get('view')??'null'),device:d.id,next:d.n+1,epoch:hash(get('epoch')),cursor:cursor(d.id,rev),rev}
+  if(path==='/v1/init') return {view:JSON.parse(get('view')??'null'),device:d.id,next:d.n+1,epoch:hash(get('epoch')),cursor:cursor(d.id,rev),rev,writeback:desktops.capabilities(d)}
+  if(path==='/v1/capabilities') return {writeback:desktops.capabilities(d)}
+  if(['/v1/writeback','/v1/reserve','/v1/begin','/v1/guard','/v1/claim','/v1/confirm','/v1/reconcile'].includes(path))
+    return desktops.route(path,d,b)
   if(path==='/v1/push') return push(d,b)
   if(path==='/v1/pull'){
     const start=parseCursor(d.id,b.cursor),limit=b.limit??25
@@ -122,19 +130,6 @@ function route(path,token,b){
     }
     const last=start+events.length
     return {events,more:last<rev,rev:last,cursor:cursor(d.id,last),next:d.n+1}
-  }
-  if(path==='/v1/claim'||path==='/v1/confirm'){
-    check(d.role==='writer','forbidden',403)
-    check(valid(b.request)&&Number.isSafeInteger(b.rev)&&b.rev>0)
-    const prior=one('SELECT * FROM claims WHERE request=?',b.request)
-    if(prior){
-      check(prior.device===d.id&&prior.rev===b.rev,'claim_taken',409)
-      if(path==='/v1/confirm') run('UPDATE claims SET done=1 WHERE request=?',b.request)
-      return {state:prior.done||path==='/v1/confirm'?'done':'inspect'}
-    }
-    check(path==='/v1/claim'&&b.rev===rev&&!one('SELECT rev FROM claims WHERE rev=? OR done=0',rev),'claim_taken',409)
-    run('INSERT INTO claims(rev,device,request) VALUES(?,?,?)',rev,d.id,b.request)
-    return {state:'granted'}
   }
   check(false,'not_found',404)
 }
@@ -179,14 +174,24 @@ try{
       writeFileSync(join(dir,hash(arg)+'.token'),token,{flag:'wx',mode:0o600})
     })
     console.log(hash(arg)+'.token')
+  }else if(cmd==='role'){
+    check(valid(arg)&&['editor','writer','reader'].includes(role))
+    atomic(()=>{
+      check(!one('SELECT rev FROM claims WHERE device=? AND done=0',arg))
+      check(run('UPDATE devices SET role=? WHERE id=? AND token IS NOT NULL',role,arg).changes)
+      desktops.invalidate(arg)
+    })
   }else if(cmd==='revoke'){
-    check(run('UPDATE devices SET token=NULL WHERE id=?',arg).changes)
+    atomic(()=>{
+      check(run('UPDATE devices SET token=NULL WHERE id=?',arg).changes)
+      desktops.invalidate(arg)
+    })
+  }else if(['freeze','abandon','settle'].includes(cmd)){
+    atomic(()=>desktops.admin(cmd,arg,role))
   }else if(cmd==='backup'){
     run('VACUUM INTO ?',arg)
   }else if(cmd==='recover'){
     check(one('PRAGMA integrity_check').integrity_check==='ok')
-    atomic(()=>{set('epoch',secret());run('UPDATE devices SET token=NULL')})
-  }else if(cmd==='settle'){
-    check(run('UPDATE claims SET done=1 WHERE rev=? AND done=0',Number(arg)).changes)
+    atomic(()=>{set('epoch',secret());run('UPDATE devices SET token=NULL');desktops.admin('recover')})
   }else throw Error()
 }catch{console.error('command failed');process.exitCode=1}

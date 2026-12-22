@@ -1,0 +1,24 @@
+services:
+  sync:
+    platform: linux/amd64
+    image: layolink-server:handoff-local
+    build: .
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 768m
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-8787}:8787"
+    volumes:
+      - sync_data:/data
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+volumes:
+  sync_data: {}
