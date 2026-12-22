@@ -1,0 +1,58 @@
+name: Private server image
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      offline:
+        description: Include a private offline image archive for three days
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: layolink-server-main
+  cancel-in-progress: false
+
+jobs:
+  verify-publish:
+    if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      LAYOLINK_IMAGE: ghcr.io/chengslog/layolink-server:sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Independent protocol and HTTP tests
+        run: node --test test.mjs
+      - name: Build and test Linux amd64 with disposable volumes
+        run: |
+          docker build --platform linux/amd64 --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$LAYOLINK_IMAGE" .
+          bash ci/check-image.sh
+      - name: Publish private SHA, pull by digest, retest and promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/publish.sh
+      - name: Save optional offline image
+        if: inputs.offline
+        run: |
+          docker save ghcr.io/chengslog/layolink-server:latest | gzip > layolink-server.tar.gz
+          sha256sum layolink-server.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: inputs.offline
+        with:
+          name: layolink-amd64-${{ github.sha }}
+          path: |
+            layolink-server.tar.gz
+            SHA256SUMS
+          retention-days: 3
+          compression-level: 0

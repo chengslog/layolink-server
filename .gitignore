@@ -1,0 +1,8 @@
+data/
+*.db*
+*.token
+*.cx
+*.tmp
+*.json
+.env
+*.key
