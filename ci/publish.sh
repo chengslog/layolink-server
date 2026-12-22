@@ -38,6 +38,9 @@ echo 'Anonymous pull denied'
 docker image rm "$tag"
 docker pull "$image@$published"
 test "$(docker image inspect --format '{{.Id}}' "$image@$published")" = "$original"
+source_url=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$image@$published")
+test "$source_url" = "https://github.com/$GITHUB_REPOSITORY"
+echo "Repo-scoped push and digest pull passed, source=$source_url"
 LAYOLINK_IMAGE="$image@$published" bash ci/check-image.sh
 bash ci/visibility.sh after
 docker tag "$image@$published" "$image:latest"
@@ -50,5 +53,5 @@ echo "Verified $image@$published"
   echo "- $tag"
   echo "- $image:latest"
   echo "- $image@$published"
-  echo '- Package private and linked, anonymous pull denied, authenticated digest and Compose restart passed.'
+  echo '- Package private, repository access and source verified, anonymous pull denied, authenticated digest and Compose restart passed.'
 } >> "$GITHUB_STEP_SUMMARY"
