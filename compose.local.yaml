@@ -2,7 +2,9 @@ services:
   sync:
     platform: linux/amd64
     image: layolink-server:handoff-local
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.legacy
     pull_policy: never
     restart: unless-stopped
     init: true

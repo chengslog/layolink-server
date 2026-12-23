@@ -1,0 +1,347 @@
+"""One real container, no host port publishing and no external network route.
+The fake CA and AliDNS APIs listen only on a throwaway internal bridge.
+"""
+from contextlib import contextmanager
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+
+from package import render, SOURCE
+
+PROJECT = "ll-" + secrets.token_hex(6)
+IMAGE = os.environ["LAYOLINK_IMAGE"]
+assert os.environ.get("GITHUB_ACTIONS") == "true"
+assert re.fullmatch("ll-[0-9a-f]{12}", PROJECT)
+
+
+def run(*cmd, capture=True, check=True):
+    p = subprocess.run(cmd, capture_output=capture, check=False, encoding="utf-8")
+    if check and p.returncode:
+        if cmd[0] == "docker" and p.stderr:
+            print(p.stderr[-1800:], flush=True)
+        p.check_returncode()
+    return (p.stdout or "").strip()
+
+
+def docker(*cmd, **kwargs):
+    return run("docker", *cmd, **kwargs)
+
+
+def sudo(*args):
+    return run("sudo", "-n", *args)
+
+
+def eventually(condition, seconds=45):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            if res := condition():
+                return res
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(1)
+    raise TimeoutError("readiness check timed out")
+
+
+@contextmanager
+def bridge(tmp):
+    name = PROJECT + "-isolated"
+    docker("network", "create", "--internal", name)
+    try:
+        net = json.loads(docker("network", "inspect", name))[0]
+        assert net["Internal"]
+        ip = net["IPAM"]["Config"][0]["Gateway"]
+        assert ipaddress.ip_address(ip).is_private and ip.startswith(("10.", "172.", "192.168."))
+        root = tmp / "root.crt"
+        os.environ.update(FIXTURE_IP=ip, FIXTURE_CA=str(root), FIXTURE_NETWORK=name)
+        (tmp / "mode").write_text("short")
+        proc = subprocess.Popen([os.environ["GO_SERVER"], "-test.run=^TestIsolatedEdge$", "-test.timeout=9m"],
+                                env=dict(os.environ, LAYOLINK_EDGE_IP=ip, LAYOLINK_EDGE_DIR=str(tmp)))
+        try:
+            eventually(lambda: root.is_file() and proc.poll() is None, 15)
+            root.chmod(0o644)
+            yield ip, root
+        finally:
+            (tmp / "stop").touch()
+            code = proc.wait(timeout=20)
+        assert code == 0
+    finally:
+        docker("network", "rm", name)
+
+
+def volume_path(name):
+    assert name.startswith(PROJECT + "_") and re.fullmatch("[a-z0-9_-]+", name)
+    vol = json.loads(docker("volume", "inspect", name))[0]
+    path = Path(vol["Mountpoint"])
+    assert vol["Driver"] == "local" and not vol["Options"] and path.is_absolute()
+    assert path.name == "_data" and path.parent.name == name
+    return path
+
+
+def new_volume(short):
+    name = PROJECT + "_" + short
+    assert docker("volume", "create", name) == name
+    return volume_path(name)
+
+
+@contextmanager
+def old_volumes(tmp):
+    old = tmp / "source"
+    old.mkdir()
+    run("node", "ci/roundtrip.mjs", "seed", old)
+    data = new_volume("sync_data")
+    tls = new_volume("tls_bundle")
+    try:
+        sudo("cp", "-a", str(old / "data") + "/.", str(data))
+        sudo("chown", "-R", "1000:1000", str(data), str(tls))
+        sudo("chmod", "770", str(data), str(tls))
+        def checksums():
+            return sudo("find", str(data), "-type", "f", "-exec", "sha256sum", "{}", ";")
+        before = checksums()
+        assert "sync.db" in before and "sync.db-wal" in before
+        yield old
+        assert checksums() == before, "legacy data changed"
+        print("PASS original bc8dcb7 files and WAL byte-identical")
+    finally:
+        docker("volume", "rm", PROJECT + "_sync_data", PROJECT + "_tls_bundle", check=False)
+
+
+class Stack:
+    def __init__(self, tmp, gateway, root, migration):
+        self.tmp = tmp
+        self.gateway = gateway
+        self.root = root
+        self.file = tmp / ("upgrade.yaml" if migration else "new.yaml")
+        raw = render(IMAGE, migration).replace("name: layolink_", "name: " + PROJECT + "_")
+        self.file.write_text(raw)
+        cfg = json.loads(docker("compose", "-p", PROJECT, "-f", self.file, "config", "--format", "json"))
+        assert list(cfg["services"]) == ["layolink"]
+        spec = cfg["services"]["layolink"]
+        assert not spec.get("build") and spec["image"] == IMAGE
+        assert set((p["host_ip"], str(p["published"]), p["target"]) for p in spec["ports"]) == {
+            ("192.168.1.20", "18444", 18444), ("::", "18443", 8443)}
+        self.password = secrets.token_urlsafe(27)
+        self.csrf, self.cookie = "", ""
+        self.fp = ""
+        self.migration = migration
+
+    def dc(self, *cmd, **kwargs):
+        return docker("compose", "-p", PROJECT, "-f", self.file, "-f", SOURCE / "ci/single.yaml", *cmd, **kwargs)
+
+    def logs(self):
+        proc = subprocess.run(["docker", "logs", self.id], text=True, capture_output=True, check=True)
+        return proc.stdout + proc.stderr
+
+    def start(self, fresh=True):
+        spec = json.loads(self.dc("config", "--format", "json"))
+        assert not spec["services"]["layolink"].get("ports")
+        self.dc("create", "--no-build", "--pull", "never")
+        self.id = self.dc("ps", "-aq")
+        assert self.id and len(self.id.splitlines()) == 1
+        self.data, self.private = [volume_path(PROJECT + "_" + name) for name in ("go_data", "go_private")]
+        if fresh:
+            for volume in [self.data, self.private]:
+                assert sudo("stat", "-c", "%u:%g", str(volume)) == "1000:1000"
+                sudo("chmod", "770", str(volume))  # only disposable test volumes
+            if not self.migration:
+                sudo("chmod", "500", self.private)
+                docker("start", self.id)
+                eventually(lambda: docker("inspect", "--format", "{{.State.Status}}", self.id) == "exited", 15)
+                assert "配置卷不可写" in self.logs() and "认领码" not in self.logs()
+                assert sudo("stat", "-c", "%a", self.private) == "500"
+                sudo("chmod", "770", self.private)
+                print("PASS read-only private volume prevented startup and was not chmodded by service")
+        self.dc("start")
+        detail = json.loads(docker("inspect", self.id))[0]
+        assert detail["Config"]["User"] == "1000:1000"
+        assert detail["Config"]["Entrypoint"] == ["/layolink"]
+        assert detail["HostConfig"]["ReadonlyRootfs"] and not detail["HostConfig"]["PortBindings"]
+        assert list(detail["NetworkSettings"]["Networks"]) == [os.environ["FIXTURE_NETWORK"]]
+        self.ip = next(iter(detail["NetworkSettings"]["Networks"].values()))["IPAddress"]
+        assert ipaddress.ip_address(self.ip).is_private
+        if self.migration:
+            for dest in ["/legacy", "/legacy-tls"]:
+                assert any(m["Destination"] == dest and not m["RW"] for m in detail["Mounts"])
+        fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", self.logs()), 20).group(1)
+        assert not self.fp or self.fp == fp
+        self.fp = fp
+        assert self.admin("health", method="GET") == {"ok": True}
+        docker("exec", self.id, "/layolink", "probe")
+        assert len(self.dc("ps", "-q").splitlines()) == 1
+        assert sudo("stat", "-c", "%a", self.data) == "770"
+        assert sudo("stat", "-c", "%a", self.private) == "770"
+        assert sudo("stat", "-c", "%a", self.private / "layolink/master") == "600"
+        assert self.admin("session", method="GET")["claimed"] == (not fresh)
+        if fresh:
+            code = re.search(r"一次性认领码 ([0-9A-F]{24})", self.logs()).group(1)
+            self.csrf = self.admin("claim", {"code": code, "password": self.password})["csrf"]
+        else:
+            assert "一次性认领码" not in self.logs()
+            self.admin("status", expected=401)
+            self.csrf = self.admin("login", {"password": self.password})["csrf"]
+        status = self.admin("status")
+        assert status["migrated"] == self.migration
+        return status
+
+    def admin(self, action, data=None, method="POST", expected=200):
+        path = "/health" if action == "health" else "/api/" + action
+        return self.send(path, method, data or {}, expected, admin=True)
+
+    def rpc(self, method, token, data=None, expected=200):
+        return self.send("/v1/" + method, "POST", data or {}, expected, token=token)
+
+    def connect(self, admin=False):
+        port, name = (18444, self.gateway) if admin else (8443, "sync.example.test")
+        if admin:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE  # verify the exact fingerprint below
+        else:
+            ctx = ssl.create_default_context(cafile=str(self.root))
+        s = socket.create_connection((self.ip, port), timeout=8)
+        conn = ctx.wrap_socket(s, server_hostname=name)
+        if admin:
+            assert hashlib.sha256(conn.getpeercert(True)).hexdigest().upper() == self.fp
+        return conn
+
+    def send(self, path, method, data, expected, admin=False, token=""):
+        host = f"{self.gateway}:18444" if admin else "sync.example.test:18443"
+        headers = {"Host": host, "Content-Type": "application/json"}
+        if admin:
+            headers.update({"Origin": "https://" + host, "X-LayoLink": "1", "X-CSRF": self.csrf, "Cookie": self.cookie})
+        elif token:
+            headers["Authorization"] = "Bearer " + token
+        conn = http.client.HTTPConnection(self.ip)
+        conn.sock = self.connect(admin)
+        try:
+            conn.request(method, path, json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode(), headers)
+            res = conn.getresponse()
+            assert res.status == expected, (path, res.status, expected)
+            if admin and res.getheader("Set-Cookie"):
+                raw = res.getheader("Set-Cookie")
+                assert "HttpOnly" in raw and "Secure" in raw and "SameSite=Strict" in raw
+                self.cookie = raw.split(";")[0]
+            return json.loads(res.read())
+        finally:
+            conn.close()
+
+    def recreate(self):
+        before = self.id
+        self.dc("kill", "-s", "SIGKILL", "layolink")
+        self.dc("rm", "-f", "layolink")
+        status = self.start(False)
+        assert before != self.id
+        return status
+
+    def ensure_safe_logs(self, *values):
+        logs = self.logs()
+        for text in [self.password, self.csrf, self.cookie, "fake-id-12345", "dummy-password-3456",
+                     "DO-NOT-ECHO", "PRIVATE KEY", "Authorization:", *values]:
+            assert not text or text not in logs, "sensitive log"
+
+    def first_launch(self):
+        state = self.start()
+        assert not state["certificate"]["configured"] and not state["devices"]
+        try:
+            self.connect().close()
+        except ssl.SSLError:
+            pass
+        else:
+            raise AssertionError("TLS was active before signing")
+        data = {"id": "new-phone", "role": "editor", "password": self.password}
+        token = self.admin("register", data)["token"]
+        self.ensure_safe_logs(token)
+        after = self.recreate()
+        assert after["devices"][0]["id"] == "new-phone"
+        self.admin("revoke", data)
+        assert self.admin("status")["devices"][0]["revoked"]
+        self.ensure_safe_logs(token)
+        print("PASS one UID 1000 container, 0770 parent unchanged, private 0600 keys, no published ports, claim and forced recreation")
+
+    def upgrade(self, old):
+        f = json.loads((old / "fixture.json").read_text())
+        state = self.start()
+        assert state["rev"] == 2 and state["pending"]["rev"] == 2 and len(state["devices"]) == 3
+        cfg = {"domain": "sync.example.test", "zone": "example.test", "password": self.password, "wait": 30,
+               "access": "fake-id-12345", "secret": "dummy-password-3456"}
+        self.admin("configure", cfg, expected=422)
+        self.admin("configure", dict(cfg, accepted=True))
+        def checked(stage):
+            status = self.admin("status")["certificate"]
+            if not status["busy"] and "失败" in status["stage"] and stage != status["stage"]:
+                raise RuntimeError("unexpected certificate stage: " + status["stage"])
+            return not status["busy"] and status["stage"] == stage
+        def serial():
+            with self.connect() as sock:
+                return sock.getpeercert()["serialNumber"]
+        eventually(lambda: checked("证书已加载"), 90)
+        first = serial()
+        self.send("/api/session", "GET", {}, 404)
+        self.rpc("init", "", expected=401)
+        a, b, m = f["home"], f["laptop"], f["phone"]
+        ticket, queued = f["ticket"], f["mobileEdit"]
+        assert self.rpc("push", m, queued)["retry"]
+        assert len(self.rpc("pull", m, {"cursor": f["cursor"]})["events"]) == 1
+        assert self.rpc("begin", a, ticket)["state"] == "inspect"
+        self.rpc("begin", b, ticket, 409)
+        packet = self.rpc("init", a)["view"]["packet"]
+        assert self.rpc("confirm", a, dict(ticket, afterPacket=packet))["state"] == "done"
+        (self.tmp / "mode").write_text("add")
+        self.admin("renew")
+        eventually(lambda: checked("添加 TXT失败"))
+        assert first == serial()
+        (self.tmp / "mode").write_text("normal")
+        self.admin("renew")
+        eventually(lambda: checked("证书已加载"), 90)
+        second = serial()
+        assert second != first
+        edit = dict(queued, id="new-edit", n=2, changes=[{"kind": "tasks", "id": "t", "base": 2,
+                                                        "value": dict(packet["snapshot"]["things"]["tasks"][0], title="Go edit")}])
+        assert self.rpc("push", m, edit)["rev"] == 3
+        request = {"rev": 3, "request": "pending-go", "after": 2}
+        assert self.rpc("reserve", b, request)["state"] == "reserved"
+        assert self.rpc("begin", b, request)["state"] == "granted"
+        self.ensure_safe_logs(a, b, m)
+        restored = self.recreate()
+        assert restored["rev"] == 3 and restored["pending"]["rev"] == 3
+        assert second == serial() and self.rpc("begin", b, request)["state"] == "inspect"
+        self.ensure_safe_logs(a, b, m)
+        self.dc("stop")
+        target = self.tmp / "rollback"
+        target.mkdir()
+        shutil.copyfile(old / "fixture.json", target / "fixture.json")
+        sudo("cp", "-a", self.data, target / "data")
+        sudo("chown", "-R", str(os.getuid()) + ":" + str(os.getgid()), target / "data")
+        run("node", "ci/roundtrip.mjs", "rollback", target, capture=False)
+        print("PASS isolated HTTPS ACME + signed AliDNS requests, failed renewal kept serial, hot reload, authenticated sync, dual-writer fencing, restart, safe logs")
+
+    def teardown(self):
+        self.dc("down", "-v", "--remove-orphans", check=False)
+
+
+if __name__ == "__main__":
+    import shutil
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        with bridge(directory) as (gateway, ca):
+            fresh = Stack(directory, gateway, ca, False)
+            try:
+                fresh.first_launch()
+            finally:
+                fresh.teardown()
+            with old_volumes(directory) as source:
+                updated = Stack(directory, gateway, ca, True)
+                try:
+                    updated.upgrade(source)
+                finally:
+                    updated.teardown()

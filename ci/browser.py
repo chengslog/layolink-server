@@ -1,0 +1,241 @@
+"""End-to-end console acceptance with synthetic devices and loopback-only fixtures."""
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(browser, info, directory, screenshots):
+    url = info["url"]
+    password = secrets.token_urlsafe(22)
+    passphrase = secrets.token_urlsafe(21)
+    hostname = "sync.example.test"
+    private = ssl.create_default_context(cadata=info["ca"])
+    host = urlparse(url)
+    with socket.create_connection((host.hostname, host.port)) as sock:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE  # Pin the generated one-time fixture certificate below.
+        with ctx.wrap_socket(sock) as conn:
+            assert hashlib.sha256(conn.getpeercert(True)).hexdigest().upper() == info["fingerprint"]
+    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 980},
+                              locale="zh-CN", accept_downloads=True, service_workers="block")
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(type(e).__name__))
+    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/")
+               or route.request.url.startswith("blob:") else route.abort())
+
+    def field(name):
+        return page.locator(f'input[name="{name}"]:visible').last
+
+    def button(label):
+        return page.get_by_role("button", name=label, exact=True).filter(visible=True).last
+
+    def act(name):
+        page.locator(f'[data-do="{name}"]:visible').first.click()
+
+    def shot(name):
+        if screenshots:
+            assert not page.locator("#once").count()
+            assert not page.locator('input[type=password]').evaluate_all("els=>els.some(el=>el.value)")
+            page.locator("#toast").wait_for(state="hidden")
+            page.screenshot(path=str(screenshots / f"{name}.png"), full_page=True, animations="disabled")
+
+    def rpc(path, token="", body=None, expected=200, method="POST"):
+        with socket.create_connection(("127.0.0.1", info["port"]), 3) as s:
+            with private.wrap_socket(s, server_hostname=hostname) as sock:
+                data = json.dumps(body or {}, separators=(",", ":")).encode()
+                headers = f"{method} {path} HTTP/1.1\r\nHost: {hostname}\r\nContent-Type: application/json\r\n"
+                if token:
+                    headers += "Authorization: Bearer " + token + "\r\n"
+                sock.sendall((headers + f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n").encode() + data)
+                res = http.client.HTTPResponse(sock)
+                res.begin()
+                assert res.status == expected, (path, res.status)
+                return json.loads(res.read())
+
+    page.goto(url)
+    expect(page.get_by_text("认领管理后台", exact=True)).to_be_visible()
+    expect(page.locator(".joinBrand img")).to_have_attribute("src", "/logo-vertical.svg?v=1")
+    page.wait_for_function("document.querySelector('.joinBrand img')?.naturalWidth===671")
+    assert page.locator(".joinBrand img").evaluate("e=>e.naturalHeight===938")
+    shot("01-claim")
+    with socket.create_connection(("127.0.0.1", info["port"]), 3) as s:
+        s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        try:
+            assert b"200 OK" not in s.recv(400)
+        except ConnectionResetError:
+            pass
+    field("code").fill(info["code"])
+    field("password").fill(password)
+    field("repeat").fill(password)
+    button("认领并登录").click()
+    expect(page.locator("#once")).to_be_visible()
+    recovery = page.locator("#once").text_content()
+    assert len(recovery) == 48
+    button("已保存").click()
+    expect(page.locator("#title")).to_have_text("同步概览")
+    expect(page.locator(".brand img")).to_have_attribute("src", "/logo-horizontal.svg?v=1")
+    page.wait_for_function("document.querySelector('.brand img')?.naturalWidth===1502")
+    assert page.locator(".brand img").evaluate("e=>e.naturalHeight===744")
+    assert page.locator("aside").bounding_box()["width"] == 224
+    assert page.locator("body").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(245, 247, 250)"
+    assert page.locator("#headerAction button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(37, 99, 235)"
+    shot("02-setup")
+    act("cert")
+    field("domain").fill(hostname)
+    field("zone").fill("example.test")
+    field("access").fill("fake-id-12345")
+    field("secret").fill("dummy-password-3456")
+    field("password").fill(password)
+    field("accepted").check()
+    button("保存并检查证书").click()
+    expect(page.locator("#cert-status")).to_contain_text("证书已加载", timeout=20000)
+    assert not field("secret").input_value()
+    assert "fake-id-12345" not in page.content()
+    shot("03-certificate")
+    assert rpc("/health", method="GET") == {"ok": True}
+    rpc("/api/session", method="GET", expected=404)
+    rpc("/v1/init", expected=401)
+    act("devices")
+    tokens = {}
+    for name, role in [("家中电脑", "writer"), ("工作笔记本", "writer"), ("iPhone", "editor")]:
+        act("add")
+        field("id").fill(name)
+        page.locator("dialog select").select_option(role)
+        field("password").fill(password)
+        button("生成设备令牌").click()
+        expect(page.locator("#once")).to_be_visible()
+        tokens[name] = page.locator("#once").text_content()
+        assert len(tokens[name]) == 64
+        button("已保存").click()
+        expect(page.get_by_text(name, exact=True)).to_be_visible()
+    writer, laptop, phone = tokens.values()
+    state = rpc("/v1/init", writer)
+    assert state["writeback"]["multiple"] and not state["view"]
+    seed = {"format": 1, "profile": "browser", "direction": "chaoxi-desktop-v1",
+            "transfer": "seed", "companyOrder": ["s1"],
+            "snapshot": {"schema": 1, "complete": True, "source": "siyuan-export-v1",
+                         "zone": "Asia/Shanghai", "day": "2026-12-23", "seq": 1, "feeds": {"market": {}},
+                         "things": {"tasks": [{"id": "t1", "order": 0, "title": "测试", "status": "todo"}],
+                                    "projects": [], "areas": [], "tags": []},
+                         "journal": {"stocks": [{"id": "s1", "name": "模拟", "market": "A", "code": "00001",
+                                                 "currency": "CNY", "status": "holding"}],
+                                     "entries": [], "articles": [], "plans": []}}}
+    initial = {"id": "seed", "seed": seed, "after": 0, "n": 1, "epoch": state["epoch"]}
+    assert rpc("/v1/push", writer, initial)["rev"] == 1
+    assert rpc("/v1/push", writer, initial)["retry"]
+    rpc("/v1/init", phone)
+    mobile = {"id": "mobile", "n": 1, "epoch": state["epoch"], "profile": "browser",
+              "changes": [{"kind": "tasks", "id": "t1", "base": 1,
+                           "value": {"id": "t1", "title": "测试", "status": "done", "order": 0}},
+                          {"kind": "entries", "id": "e1", "base": 0,
+                           "value": {"id": "e1", "stockId": "s1", "type": "buy", "title": "模拟交易",
+                                     "quantity": 2, "price": 4, "date": "2026-12-23", "createdAt": "2026-12-23T01:00:00Z"}}]}
+    assert rpc("/v1/push", phone, mobile)["rev"] == 2
+    ticket = {"rev": 2, "after": 1, "request": "fixture-reservation"}
+    assert rpc("/v1/reserve", laptop, ticket)["state"] == "reserved"
+    rpc("/v1/reserve", writer, dict(ticket, request="second"), 409)
+    assert rpc("/v1/begin", laptop, ticket)["state"] == "granted"
+    act("diagnostics")
+    expect(page.get_by_text("等待写回确认", exact=True)).to_be_visible()
+    shot("04-pending")
+    after = rpc("/v1/init", writer)["view"]["packet"]
+    assert rpc("/v1/confirm", laptop, dict(ticket, afterPacket=after))["state"] == "done"
+    act("overview")
+    expect(page.get_by_text("已确认 2 版", exact=True)).to_be_visible()
+    shot("05-overview")
+    page.set_viewport_size({"width": 390, "height": 844})
+    for section in ("overview", "devices", "cert", "backup", "diagnostics", "security"):
+        act(section)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), section
+        if section == "overview":
+            shot("06-mobile")
+    page.set_viewport_size({"width": 1440, "height": 980})
+    act("devices")
+    shot("07-devices")
+    act("revoke:2")
+    field("password").fill(password)
+    button("确认撤销").click()
+    expect(page.get_by_text("已撤销", exact=True)).to_be_visible()
+    rpc("/v1/init", phone, expected=401)
+    act("backup")
+    shot("08-backup")
+    form = page.locator('form[data-form="backup"]')
+    form.locator('[name="pass"]').fill(passphrase)
+    form.locator('[name="repeat"]').fill(passphrase)
+    form.locator('[name="password"]').fill(password)
+    with page.expect_download() as dl:
+        form.locator('[type="submit"]').click()
+    dest = directory / "snapshot.db.age"
+    dl.value.save_as(dest)
+    assert dest.read_bytes().startswith(b"age-encryption.org/v1")
+    form = page.locator('form[data-form="restore"]')
+    form.locator('[name="file"]').set_input_files(str(dest))
+    form.locator('[name="pass"]').fill(passphrase)
+    form.locator('[name="password"]').fill(password)
+    form.locator('[name="confirm"]').check()
+    form.locator('[type="submit"]').click()
+    expect(page.get_by_text("恢复前的副本", exact=True)).to_be_visible()
+    rpc("/v1/init", writer, expected=401)
+    act("logout")
+    expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
+    field("password").fill(password)
+    button("登录").click()
+    expect(page.locator("#title")).to_have_text("同步概览")
+    act("logout")
+    act("reset")
+    second_password = secrets.token_urlsafe(22)
+    field("code").fill(recovery)
+    field("password").fill(second_password)
+    field("repeat").fill(second_password)
+    button("重置并登录").click()
+    expect(page.locator("#once")).to_be_visible()
+    assert page.locator("#once").text_content() != recovery
+    button("已保存").click()
+    assert not errors, errors
+    ctx.close()
+    print("PASS Chromium: first claim, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile")
+
+
+def run():
+    target = os.getenv("SCREENSHOTS")
+    shots = Path(target).resolve() if target else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        proc = subprocess.Popen(["go", "test", "-count=1", "-timeout", "6m", "-run", "^TestBrowserHost$", "."],
+                                env=dict(os.environ, LAYOLINK_BROWSER_TEST=str(path)))
+        try:
+            for _ in range(1800):
+                if (path / "fixture.json").exists():
+                    break
+                if proc.poll() is not None:
+                    raise RuntimeError("fixture failed to start")
+                time.sleep(.1)
+            info = json.loads((path / "fixture.json").read_text())
+            with sync_playwright() as p:
+                exe = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
+                with p.chromium.launch(executable_path=exe, args=["--disable-background-networking"]) as browser:
+                    exercise(browser, info, path, shots)
+        finally:
+            (path / "stop").touch()
+            assert proc.wait(timeout=30) == 0
+
+
+if __name__ == "__main__":
+    run()

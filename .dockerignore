@@ -1,5 +1,12 @@
 *
-!server.mjs
-!exchange.mjs
-!handoff.mjs
-!tls.mjs
+!go.mod
+!go.sum
+!*.go
+*_test.go
+!web
+web/*
+!web/app.js
+!web/app.css
+!web/index.html
+!web/logo-horizontal.svg
+!web/logo-vertical.svg

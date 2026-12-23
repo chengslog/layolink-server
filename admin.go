@@ -1,0 +1,327 @@
+package main
+
+import (
+	"crypto/subtle"
+	"embed"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/index.html web/app.css web/app.js web/logo-horizontal.svg web/logo-vertical.svg
+var resources embed.FS
+
+const cookieName = "__Host-layolink"
+
+type administrator struct {
+	Salt     string
+	Password []byte
+	Recovery string
+}
+type login struct {
+	csrf          string
+	expires, idle time.Time
+}
+type console struct {
+	host       string
+	s          store
+	v          vault
+	certs      *certificates
+	log        *activity
+	mu         sync.Mutex
+	user       administrator
+	sessions   map[string]login
+	claimHash  string
+	claimUntil time.Time
+	failures   map[string][]time.Time
+	started    time.Time
+	migrated   bool
+}
+
+func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
+	con := &console{host: host, s: s, v: v, certs: c, log: c.log, sessions: map[string]login{}, failures: map[string][]time.Time{}, started: time.Now(), migrated: migrated}
+	code := ""
+	if v.exists("admin") {
+		must(v.load("admin", &con.user))
+		require(len(con.user.Password) == 32 && len(con.user.Salt) == 32)
+	} else {
+		code = strings.ToUpper(secret(12))
+		con.claimHash = hash(code)
+		con.claimUntil = time.Now().Add(15 * time.Minute)
+	}
+	return con, code
+}
+func same(a, b string) bool         { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func source(r *http.Request) string { ip, _, _ := net.SplitHostPort(r.RemoteAddr); return ip }
+func lanIPv4(s string) bool {
+	ip := net.ParseIP(s)
+	return ip != nil && ip.To4() != nil && (ip.IsPrivate() || ip.IsLoopback())
+}
+func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer handle(w, c.log)
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	check(r.TLS != nil && lanIPv4(source(r)) && r.Host == c.host && r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Forwarded-Host") == "", 403, "lan_only")
+	if r.Method == "GET" {
+		switch r.URL.Path {
+		case "/health":
+			must(c.s.Ping())
+			send(w, 200, M{"ok": true})
+		case "/", "/app.css", "/app.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+			name := r.URL.Path
+			if name == "/" {
+				name = "/index.html"
+			}
+			b, err := resources.ReadFile("web" + name)
+			must(err)
+			h.Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+			_, _ = w.Write(b)
+		case "/api/session":
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			_, l := c.session(r)
+			send(w, 200, M{"claimed": len(c.user.Password) > 0, "csrf": l.csrf, "claimUntil": c.claimUntil, "version": revision})
+		default:
+			send(w, 404, M{"error": "not_found"})
+		}
+		return
+	}
+	check(r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Origin") == "https://"+c.host && r.Header.Get("X-LayoLink") == "1" && r.URL.RawQuery == "", 403, "origin")
+	cmd := strings.TrimPrefix(r.URL.Path, "/api/")
+	if cmd == "restore" {
+		c.restoreUpload(w, r)
+		return
+	}
+	check(r.Header.Get("Content-Type") == "application/json", 415, "json_required")
+	b := decode(body(r, 16<<10))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if in(cmd, "login", "claim", "reset") {
+		c.login(w, r, cmd, b)
+		return
+	}
+	key := c.authorize(r, cmd != "status" || b["touch"] == true)
+	var result M
+	switch cmd {
+	case "logout":
+		delete(c.sessions, key)
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+		result = M{"ok": true}
+	case "status":
+		result = c.status()
+	case "password":
+		c.verify(r, str(b["password"]))
+		recovery := c.setPassword(str(b["next"]))
+		csrf := c.issueSession(w)
+		result = M{"csrf": csrf, "recovery": recovery}
+	case "configure":
+		c.verify(r, str(b["password"]))
+		c.certs.configure(b)
+		result = M{"ok": true}
+	case "renew":
+		c.certs.retry()
+		result = M{"ok": true}
+	case "register", "role", "revoke", "freeze", "abandon":
+		c.verify(r, str(b["password"]))
+		id, arg := strings.TrimSpace(str(b["id"])), str(b["role"])
+		if cmd == "freeze" || cmd == "abandon" {
+			arg = str(b["request"])
+			check(b["confirmed"] == true, 422, "confirm")
+		}
+		if cmd == "register" {
+			check(valid(id) && jslen(id) <= 64 && !strings.ContainsAny(id, "\r\n\t"), 422, "device_name")
+		}
+		result = c.s.atomic(func(t tx) M { return t.admin(cmd, id, arg) })
+		c.log.note("设备与写回", map[string]string{"register": "已创建设备，令牌仅本次可见。", "role": "设备权限已更新。", "revoke": "设备令牌已撤销。", "freeze": "写回已冻结，需核对落盘结果。", "abandon": "已解除经人工核实未执行的写回。"}[cmd])
+	case "backup", "previous":
+		c.verify(r, str(b["password"]))
+		path := filepath.Join(c.v.dir, "before-restore.age")
+		if cmd == "backup" {
+			pass := str(b["pass"])
+			check(passOK(pass) && pass != str(b["password"]), 422, "backup_pass")
+			tmp, clean := workspace(c.v.dir)
+			defer clean()
+			path = filepath.Join(tmp, "export.age")
+			c.s.backupFile(c.v.dir, pass, path)
+		}
+		f, err := os.Open(path)
+		must(err)
+		defer f.Close()
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", "attachment; filename=layolink-"+cmd+"-"+time.Now().UTC().Format("20060102-150405")+".db.age")
+		if _, err := io.Copy(w, f); err == nil {
+			c.log.note("加密备份", "已导出加密数据库快照。")
+		}
+		return
+	default:
+		send(w, 404, M{"error": "not_found"})
+		return
+	}
+	send(w, 200, result)
+}
+func (c *console) session(r *http.Request) (string, login) {
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return "", login{}
+	}
+	key := hash(cookie.Value)
+	s, ok := c.sessions[key]
+	if !ok || time.Now().After(s.expires) || time.Now().After(s.idle) {
+		delete(c.sessions, key)
+		return "", login{}
+	}
+	return key, s
+}
+func (c *console) authorize(r *http.Request, touch bool) string {
+	k, s := c.session(r)
+	check(k != "", 401, "login_required")
+	check(same(s.csrf, r.Header.Get("X-CSRF")), 403, "csrf")
+	if touch {
+		s.idle = time.Now().Add(30 * time.Minute)
+		c.sessions[k] = s
+	}
+	return k
+}
+func (c *console) issueSession(w http.ResponseWriter) string {
+	token := secret(32)
+	csrf := secret(32)
+	now := time.Now()
+	for k, v := range c.sessions {
+		if now.After(v.idle) || now.After(v.expires) {
+			delete(c.sessions, k)
+		}
+	}
+	if len(c.sessions) >= 8 {
+		for k := range c.sessions {
+			delete(c.sessions, k)
+			break
+		}
+	}
+	c.sessions[hash(token)] = login{csrf, now.Add(8 * time.Hour), now.Add(30 * time.Minute)}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", MaxAge: 28800, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	return csrf
+}
+func (c *console) attempt(r *http.Request, match func() bool) {
+	ip := source(r)
+	n := time.Now()
+	for k, times := range c.failures {
+		for len(times) > 0 && n.Sub(times[0]) > 5*time.Minute {
+			times = times[1:]
+		}
+		if len(times) == 0 {
+			delete(c.failures, k)
+		} else {
+			c.failures[k] = times
+		}
+	}
+	check(len(c.failures[ip]) < 6 && len(c.failures["all"]) < 40, 429, "slow_down")
+	if !match() {
+		for _, k := range []string{ip, "all"} {
+			c.failures[k] = append(c.failures[k], n)
+		}
+		c.log.note("管理登录", "验证失败，请核对密码或一次性代码。")
+		check(false, 401, "credentials")
+	}
+	delete(c.failures, ip)
+}
+func (c *console) verify(r *http.Request, password string) {
+	c.attempt(r, func() bool {
+		return len(c.user.Password) > 0 && len(password) <= 256 && subtle.ConstantTimeCompare(derive(password, []byte(c.user.Salt)), c.user.Password) == 1
+	})
+}
+func passOK(s string) bool {
+	return len([]rune(s)) >= 12 && len(s) <= 256 && strings.TrimSpace(s) != ""
+}
+func (c *console) setPassword(password string) string {
+	check(passOK(password), 422, "password")
+	recovery := secret(24)
+	u := administrator{Salt: secret(16), Recovery: hash(recovery)}
+	u.Password = derive(password, []byte(u.Salt))
+	must(c.v.save("admin", u))
+	c.user = u
+	c.sessions = map[string]login{}
+	c.claimHash = ""
+	c.claimUntil = time.Time{}
+	return recovery
+}
+func (c *console) login(w http.ResponseWriter, r *http.Request, cmd string, b M) {
+	password, code := str(b["password"]), strings.TrimSpace(str(b["code"]))
+	m := M{}
+	switch cmd {
+	case "claim":
+		check(len(c.user.Password) == 0 && !time.Now().After(c.claimUntil), 403, "claim_unavailable")
+		c.attempt(r, func() bool { return same(c.claimHash, hash(strings.ToUpper(code))) })
+		m["recovery"] = c.setPassword(password)
+		c.log.note("首次认领", "管理员已建立，认领码已作废。")
+	case "reset":
+		c.attempt(r, func() bool { return same(c.user.Recovery, hash(code)) })
+		m["recovery"] = c.setPassword(password)
+		c.log.note("账户安全", "恢复码已使用，原会话和旧恢复码已失效。")
+	case "login":
+		c.verify(r, password)
+	}
+	m["csrf"] = c.issueSession(w)
+	send(w, 200, m)
+}
+func (c *console) status() M {
+	cert := c.certs.status()
+	m := c.s.atomic(func(t tx) M {
+		p := t.pending()
+		if p != nil {
+			p["frozen"] = t.ticket(p["request"])["phase"] == "frozen"
+		}
+		return M{"devices": t.all("SELECT id,role,n,token IS NULL AS revoked FROM devices ORDER BY rowid"), "rev": t.head(), "confirmed": t.checkpoint(), "pending": p, "held": t.held(), "origins": len(t.origins())}
+	})
+	m["certificate"] = cert
+	m["port"] = env("HTTPS_PORT", "18443")
+	m["started"] = c.started
+	m["migrated"] = c.migrated
+	m["previous"] = c.v.exists("before-restore.age")
+	c.log.mu.Lock()
+	defer c.log.mu.Unlock()
+	m["events"] = append([]M{}, c.log.events...)
+	m["last"] = c.log.last
+	for _, d := range m["devices"].([]M) {
+		d["last"] = c.log.devices[str(d["id"])]
+	}
+	return m
+}
+
+// Process the password fields before streaming the encrypted upload. Never
+// use ParseMultipartForm, which can spool arbitrary inputs to shared /tmp.
+func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.authorize(r, true)
+	r.Body = http.MaxBytesReader(w, r.Body, backupMax+16<<20)
+	reader, err := r.MultipartReader()
+	check(err == nil, 400, "invalid")
+	part := func(name string) io.Reader {
+		p, e := reader.NextPart()
+		check(e == nil && p.FormName() == name, 400, "invalid")
+		return p
+	}
+	field := func(name string) string {
+		b, e := io.ReadAll(io.LimitReader(part(name), 257))
+		check(e == nil && len(b) <= 256, 422, "invalid")
+		return string(b)
+	}
+	c.verify(r, field("password"))
+	pass := field("pass")
+	check(passOK(pass) && field("confirm") == "RESTORE", 422, "confirm")
+	c.s.restore(c.v.dir, pass, part("file"))
+	c.log.note("恢复完成", "已更换同步代际并撤销设备，未决写回已冻结。请重新配对并核对数据。")
+	send(w, 200, M{"ok": true})
+}

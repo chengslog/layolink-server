@@ -35,10 +35,13 @@ function harness(t){
   const dir=mkdtempSync(join(tmpdir(),'layolink-'))
   let child,url
   const env={...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0'}
-  const cli=(...args)=>execFileSync(process.execPath,['--no-warnings','server.mjs',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  const adapter=process.env.GO_SERVER
+  if(adapter) env.GO_PROTOCOL_ADAPTER='yes'
+  const cli=(...args)=>execFileSync(adapter||process.execPath,adapter?args:['--no-warnings','server.mjs',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
   const register=(id,role='editor')=>readFileSync(join(dir,cli('register',id,role)),'utf8')
   async function start(entry='server.mjs'){
-    child=spawn(process.execPath,['--no-warnings',entry],{env,stdio:['ignore','pipe','inherit']})
+    const go=adapter&&entry==='server.mjs'
+    child=spawn(go?adapter:process.execPath,go?[]:['--no-warnings',entry],{env,stdio:['ignore','pipe','inherit']})
     const [line]=await once(child.stdout,'data')
     url='http://127.0.0.1:'+line.toString().trim().split(' ')[1]
     assert.equal((await fetch(url+'/health')).status,200)

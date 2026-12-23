@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>叠应同步 · 绿联部署助手</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#0f172a;background:#f5f7fa;font:14px/1.6 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+header{border-bottom:1px solid #e5e7eb;background:white}main,.head{width:min(1100px,94%);margin:auto}
+.head,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.head{padding:10px 0}.head img{width:126px;height:auto}.tag{padding:2px 10px;border:1px solid #a7f3d0;border-radius:30px;color:#047857;background:#ecfdf5;font-size:12px}
+h1{font-size:22px;margin:22px 0 4px}h2{font-size:16px;margin:0}p{color:#475569;margin:4px 0 14px}small{color:#64748b;font-weight:400}
+.grid{display:grid;grid-template-columns:minmax(295px,2fr) minmax(0,3fr);gap:16px;margin:18px auto}
+section{background:white;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 1px 3px #0f172a0a;padding:20px;min-width:0}
+label{display:block;margin:14px 0 0;font-size:13px;font-weight:600}select,input,textarea,button{font:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:9px 11px;background:#fff;color:#0f172a;max-width:100%}
+select,input,textarea{width:100%;margin-top:6px}textarea{font:13px/1.56 Consolas,monospace;resize:vertical;background:#f8fafc;min-height:360px;white-space:pre}
+input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:#3b82f6}
+button{font-weight:500;cursor:pointer}button.primary{color:white;border:0;background:#2563eb}button:disabled{opacity:.5;cursor:not-allowed}
+.note,output{display:block;background:#eff6ff;color:#1e40af;padding:10px 12px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
+#result{color:#047857;min-height:22px;margin:5px 0 0;font-size:13px}
+ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:36px}
+@media(max-width:770px){.grid{grid-template-columns:1fr}section{padding:15px}.head img{width:100px}button{padding:8px 10px}}
+</style></head>
+<body>
+<header><div class="head"><img alt="叠应同步" src="data:image/svg+xml;base64,@@LOGO@@"><span class="tag">离线配置 · 不联网</span></div></header>
+<main><h1>绿联单容器部署</h1><p>填写 NAS 局域网地址，复制右侧配置到绿联 Docker 的新项目。此页不接收密码或密钥。</p>
+<div class="grid"><section>
+<h2>1　选择安装方式</h2>
+<label>安装方式<select id="mode"><option value="0">全新安装</option><option value="1">从双容器版本只读迁移</option></select></label>
+<label>NAS 的局域网 IPv4<input id="ip" placeholder="例如 192.168.1.20" inputmode="decimal" autocomplete="off"></label>
+<label>IPv6 同步端口<input id="port" type="number" min="1025" max="65535" value="18443"></label>
+<div id="legacy" hidden>
+<label>原业务数据卷名<input id="db" value="layolink_sync_data"></label>
+<label>原证书卷名<input id="tls" value="layolink_tls_bundle"></label>
+<p class="note">先停用旧项目的两个容器，并在绿联核对卷名。旧卷只读保留，迁移只在新项目首次启动时执行。</p>
+</div>
+<output id="address">请输入 NAS 局域网 IPv4。</output>
+</section>
+<section><div class="row"><h2>2　项目配置</h2><button id="copy" class="primary" disabled>复制 Compose</button></div>
+<p id="result" role="status"></p>
+<textarea id="yaml" aria-label="Compose 配置" readonly spellcheck="false" wrap="off"></textarea>
+<small>已固定私有镜像摘要。只创建一个服务，数据与配置由 Docker 命名卷持久化。</small>
+</section></div>
+<section id="guide"><h2>3　在绿联继续</h2><ol>
+<li>用有读取权限的账号在绿联 Docker 镜像仓库中登录 ghcr.io。请勿将仓库访问令牌填入项目配置。</li>
+<li>创建新项目，例如 layolink-go。粘贴并部署后，打开该容器的日志，找到管理证书指纹和一次性认领码。</li>
+<li>浏览器打开上方管理地址并比对 SHA-256 指纹。认领后保存恢复码，在「域名与证书」里设置专用 RAM 凭据。</li>
+<li>保持绿联 DDNS。仅允许所需设备访问同步端口，切勿把 18444 管理端口转发到公网。迁移时请先核对同步版本与原设备。</li>
+</ol></section></main>
+<script>
+'use strict'
+const templates=@@TEMPLATES@@
+const $=id=>document.getElementById(id)
+function update(){
+ const migration=$('mode').value==='1',ip=$('ip').value.trim(),port=$('port').value
+ const db=$('db').value.trim(),tls=$('tls').value.trim()
+ $('legacy').hidden=!migration
+ $('copy').disabled=true;$('result').textContent='';$('yaml').value=''
+ const nums=ip.split('.').map(Number)
+ if(nums.length!==4||nums.join('.')!==ip||nums.some(n=>!Number.isInteger(n)||n<0||n>255)||!(nums[0]===10||nums[0]===172&&nums[1]>=16&&nums[1]<=31||nums[0]===192&&nums[1]===168)){
+  $('address').textContent='请输入 NAS 的私有 IPv4 地址，例如 192.168.1.20。';return
+ }
+ if(!/^[1-9][0-9]{3,4}$/.test(port)||Number(port)<1025||Number(port)>65535||port==='18444'){
+  $('address').textContent='请输入 1025 到 65535 之间的端口，避开管理端口 18444。';return
+ }
+ if(migration&&(db===tls||![db,tls].every(name=>/^[A-Za-z0-9][A-Za-z0-9_.-]{1,127}$/.test(name)))){
+  $('address').textContent='请核对两个原卷名。只接受字母、数字、点、短横线和下划线。';return
+ }
+ const replacements={'192.168.1.20':ip,'layolink_sync_data':JSON.stringify(db),'layolink_tls_bundle':JSON.stringify(tls)}
+ $('yaml').value=templates[Number(migration)].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
+  .replace('[::]:18443:','[::]:'+port+':').replace(/192\.168\.1\.20|layolink_sync_data|layolink_tls_bundle/g,match=>replacements[match])
+ $('address').textContent='管理地址　https://'+ip+':18444'
+ $('copy').disabled=false
+}
+document.addEventListener('input',update)
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('yaml').value);$('result').textContent='已复制，请在绿联新项目中粘贴。'}
+ catch{$('yaml').select();$('result').textContent='已选中全部配置，请手动复制。'}
+}
+update()
+</script></body></html>

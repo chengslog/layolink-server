@@ -3,7 +3,7 @@ set -euo pipefail
 : "${LAYOLINK_IMAGE:?tested image required}" "${LEGACY_DIR:?baseline required}"
 export COMPOSE_PROJECT_NAME="layolink-upgrade-${GITHUB_RUN_ID:-local}-$$"
 export HOST_PORT=0 BIND_IP=127.0.0.1
-dc() { docker compose -f compose.yaml -f ci/no-ports.yaml "$@"; }
+dc() { docker compose -f compose.legacy.yaml -f ci/no-ports.yaml "$@"; }
 trap 'dc down -v --remove-orphans' EXIT
 new="$LAYOLINK_IMAGE"
 export LAYOLINK_IMAGE=layolink-legacy:272f2e9

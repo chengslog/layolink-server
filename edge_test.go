@@ -1,0 +1,70 @@
+package main
+
+import (
+	"crypto/tls"
+	"encoding/pem"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Runs on the GitHub runner's isolated bridge only. The container has no
+// external route. Its hosts file points both fixed service names here.
+func TestIsolatedEdge(t *testing.T) {
+	dir := os.Getenv("LAYOLINK_EDGE_DIR")
+	if dir == "" {
+		t.Skip("started by ci/container.py")
+	}
+	ip := net.ParseIP(os.Getenv("LAYOLINK_EDGE_IP"))
+	if !ip.IsPrivate() || ip.To4() == nil {
+		t.Fatal("private Docker bridge address required")
+	}
+	f := testCA()
+	f.base = "https://acme-v02.api.letsencrypt.org"
+	key, private, err := genKey()
+	must(err)
+	leaf := f.sign([]string{"acme-v02.api.letsencrypt.org", "alidns.aliyuncs.com"}, &key.PublicKey, false)
+	pair, err := tls.X509KeyPair(leaf, []byte(keyPEM(private)))
+	must(err)
+	l, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), "443"))
+	must(err)
+	server := tlsService(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mode, err := os.ReadFile(filepath.Join(dir, "mode"))
+		if err != nil {
+			http.Error(w, "fixture state missing", 400)
+			return
+		}
+		flag := strings.TrimSpace(string(mode))
+		f.mode(flag, flag == "short")
+		switch r.Host {
+		case "alidns.aliyuncs.com":
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+		case "acme-v02.api.letsencrypt.org":
+			if r.URL.Path == "/" {
+				http.NotFound(w, r)
+				return
+			}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, 10*time.Second)
+	go server.ServeTLS(l, "", "")
+	defer server.Close()
+	must(atomicFile(filepath.Join(dir, "root.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw})))
+	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
+			f.assert(t, 3, 2, 2)
+			return
+		}
+	}
+	t.Fatal("isolated bridge fixture timeout")
+}

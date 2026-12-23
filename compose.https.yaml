@@ -23,7 +23,9 @@ services:
   sync:
     depends_on: [issuer]
     platform: linux/amd64
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.legacy
     command: ["node","server.mjs","https"]
     restart: unless-stopped
     init: true

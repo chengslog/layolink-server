@@ -1,0 +1,73 @@
+"""Exercise the offline GUI and validate its exact clipboard YAML without a daemon."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from playwright.sync_api import sync_playwright
+from package import IMAGE, package
+
+
+def validate(page, directory, image, migration):
+    body = page.locator("#yaml").input_value()
+    assert image in body and ":go" not in body and not page.locator("#copy").is_disabled()
+    file = directory / "generated.yaml"
+    file.write_bytes(body.encode("utf8"))
+    command = [os.environ["COMPOSE_BIN"]] if os.getenv("COMPOSE_BIN") else ["docker", "compose"]
+    model = json.loads(subprocess.check_output(command + ["-p", "ll-check", "-f", str(file), "config", "--format", "json"]))
+    assert list(model["services"]) == ["layolink"]
+    app = model["services"]["layolink"]
+    assert app["image"] == image and app["platform"] == "linux/amd64"
+    assert not app.get("build") and not app.get("secrets")
+    assert app["user"] == "1000:1000" and app["read_only"]
+    assert app["environment"]["ADMIN_IP"] == "10.23.4.57" and app["environment"]["HTTPS_PORT"] == "20443"
+    assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == {
+        ("10.23.4.57", "18444", 18444), ("::", "20443", 8443)}
+    assert {v["target"] for v in app["volumes"] if not v.get("read_only")} == {"/private", "/data"}
+    if migration:
+        assert app["environment"]["IMPORT_LEGACY"] == "yes"
+        assert {v["target"] for v in app["volumes"] if v.get("read_only")} == {"/legacy", "/legacy-tls"}
+        assert {v["name"] for v in model["volumes"].values() if v.get("external")} == {
+            "test18443_sync_data", "001"}
+    else:
+        assert len(app["volumes"]) == 2 and "IMPORT_LEGACY" not in app["environment"]
+
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
+        folder = Path(tmp) / "installer"
+        image = IMAGE + "@sha256:18443" + "e" * 59
+        package(folder, image, "1" * 40)
+        exe = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
+        with p.chromium.launch(executable_path=exe, args=["--disable-background-networking"]) as browser:
+            page = browser.new_page(viewport={"width": 1440, "height": 960})
+            page.set_default_timeout(5000)
+            page.context.set_offline(True)
+            page.goto((folder / "install.html").as_uri())
+            assert page.locator("img").evaluate("el=>el.naturalWidth===1502")
+            assert page.locator("#copy").is_disabled()
+            for address in ("1.1.1.1", "::", "localhost", "10.256.3.4", "127.0.0.1", "192.168.1.2#"):
+                page.locator("#ip").fill(address)
+                assert not page.locator("#yaml").input_value()
+            page.locator("#ip").fill("10.23.4.57")
+            for port in ("443", "18444", "65536"):
+                page.locator("#port").fill(port)
+                assert page.locator("#copy").is_disabled()
+            page.locator("#port").fill("20443")
+            validate(page, folder, image, False)
+            page.locator("#mode").select_option("1")
+            for bad in ("", "abc:def", "abc#def", "../../data", "layolink_tls_bundle"):
+                page.locator("#db").fill(bad)
+                assert page.locator("#copy").is_disabled()
+            page.locator("#db").fill("test18443_sync_data")
+            page.locator("#tls").fill("001")
+            validate(page, folder, image, True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            print("PASS offline GUI installer, validation, immutable digest, IPv6 and read-only migration manifests")
+
+
+if __name__ == "__main__":
+    run()

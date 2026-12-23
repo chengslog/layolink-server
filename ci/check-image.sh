@@ -3,7 +3,7 @@ set -euo pipefail
 : "${LAYOLINK_IMAGE:?image required}"
 export COMPOSE_PROJECT_NAME="layolink-test-${GITHUB_RUN_ID:-local}-$$"
 export HOST_PORT=0 BIND_IP=127.0.0.1
-file=compose.yaml
+file=compose.legacy.yaml
 if [[ "$LAYOLINK_IMAGE" = layolink-server:handoff-local ]]; then file=compose.local.yaml; fi
 dc() { docker compose -f "$file" -f ci/no-ports.yaml "$@"; }
 trap 'dc down -v --remove-orphans' EXIT

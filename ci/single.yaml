@@ -1,0 +1,17 @@
+services:
+  layolink:
+    restart: "no"
+    ports: !reset []
+    environment:
+      ADMIN_IP: ${FIXTURE_IP:?}
+      SSL_CERT_FILE: /isolated-root.crt
+      SSL_CERT_DIR: /isolated-roots-only
+    extra_hosts:
+      - "acme-v02.api.letsencrypt.org:${FIXTURE_IP:?}"
+      - "alidns.aliyuncs.com:${FIXTURE_IP:?}"
+    volumes:
+      - ${FIXTURE_CA:?}:/isolated-root.crt:ro
+networks:
+  default:
+    external: true
+    name: ${FIXTURE_NETWORK:?}

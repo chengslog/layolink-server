@@ -1,6 +1,8 @@
 # 绿联 NAS 升级与回退
 
-适用于 Linux amd64、Docker Compose v2。新安装使用 compose.yaml 默认的私有镜像，固定版本可把附件 compose.pinned.yaml 另存为 compose.yaml，二选一。首次运行前在 NAS 上执行 docker login ghcr.io -u 你的GitHub用户名，按提示输入有私有包读取权限的经典 PAT，仅需 read:packages。勿将凭据放到 Compose 或聊天中。绿联 GUI 和 SSH 的登录可能独立，请用同一方式拉取和启动。
+> 本页记录历史部署，仅供旧版和回退参考。Go 单容器请使用[绿联网页安装与迁移](INSTALL.md)。
+
+适用于 Linux amd64、Docker Compose v2。历史代理部署使用 compose.legacy.yaml 中的私有镜像，固定版本可把附件 compose.pinned.yaml 另存为 compose.yaml，二选一。首次运行前在 NAS 上执行 docker login ghcr.io -u 你的GitHub用户名，按提示输入有私有包读取权限的经典 PAT，仅需 read:packages。勿将凭据放到 Compose 或聊天中。绿联 GUI 和 SSH 的登录可能独立，请用同一方式拉取和启动。
 
 ## 已有服务先离线备份
 

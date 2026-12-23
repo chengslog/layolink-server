@@ -1,6 +1,8 @@
 # 绿联 DXP4800 · LayoLink 直连 HTTPS
 
-GitHub Actions 的 layolink-https-提交号 附件适用于 Linux amd64、Docker Compose v2。解压后只有一个 compose.yaml，sync 和 issuer 均按私有 GHCR 镜像摘要固定，无需本地构建。REVISION 记录提交号。无需 Lucky、Cloudflare 或额外定时任务。仓库源码中的 compose.https.yaml 仅用于自行构建，compose.yaml 和 compose.local.yaml 继续供旧代理使用，不能与 HTTPS 配置合并。
+> 本页记录历史部署，仅供旧版和回退参考。Go 单容器请使用[绿联网页安装与迁移](INSTALL.md)。
+
+GitHub Actions 的 layolink-https-提交号 附件适用于 Linux amd64、Docker Compose v2。解压后只有一个 compose.yaml，sync 和 issuer 均按私有 GHCR 镜像摘要固定，无需本地构建。REVISION 记录提交号。无需 Lucky、Cloudflare 或额外定时任务。仓库源码中的 compose.https.yaml 仅用于自行构建，compose.legacy.yaml 和 compose.local.yaml 继续供旧代理使用，不能与 HTTPS 配置合并。
 
 ## 首次配置
 
