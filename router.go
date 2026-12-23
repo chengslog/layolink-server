@@ -26,6 +26,54 @@ func runRouter(ctx context.Context, call routerCall, pass string) (routerReadbac
 
 type lanDial func(context.Context, string, string) (net.Conn, error)
 
+var errRouterKeyChanged = errors.New("router key mismatch")
+
+// The AX9000 pins a raw host key. Its Dropbear closes the connection on
+// the much larger proposal that includes SSH certificate algorithms. Use
+// explicit raw keys only here, leaving the exchange, cipher and MAC defaults
+// unchanged. Keep the stock firmware's ssh-rsa signature as the last choice.
+func ax9000SSHConfig(fingerprint string) *ssh.ClientConfig {
+	return &ssh.ClientConfig{
+		User: "root",
+		HostKeyAlgorithms: []string{
+			ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512,
+			ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+			ssh.KeyAlgoED25519, ssh.KeyAlgoRSA,
+		},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if !same(ssh.FingerprintSHA256(key), fingerprint) {
+				return errRouterKeyChanged
+			}
+			return nil
+		},
+	}
+}
+
+// Never expose server banners or the underlying network error to the UI.
+func routerHandshakeCode(err error) string {
+	if errors.Is(err, errRouterKeyChanged) {
+		return "port_key_changed"
+	}
+	var mismatch *ssh.AlgorithmNegotiationError
+	if errors.As(err, &mismatch) {
+		return "port_algorithms"
+	}
+	var network net.Error
+	if errors.As(err, &network) {
+		if network.Timeout() {
+			return "port_timeout"
+		}
+		return "port_interrupted"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "port_interrupted"
+	}
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		return "port_password"
+	}
+	return "port_handshake"
+}
+
 // Each button press creates exactly one short-lived SSH connection. Do not
 // keep passwords in the saved port book, a command line, logs or a session.
 func routerSSH(ctx context.Context, call routerCall, pass string, dial lanDial) (routerReadback, string) {
@@ -54,29 +102,11 @@ func routerSSH(ctx context.Context, call routerCall, pass string, dial lanDial) 
 	if conn.SetDeadline(end) != nil {
 		return nil, "port_offline"
 	}
-	rejected := errors.New("router key mismatch")
-	// The stock AX9000 advertises an RSA host key with the legacy signature
-	// algorithm. Accept it only here and pin the full SHA-256 key fingerprint.
-	config := &ssh.ClientConfig{
-		User:              "root",
-		HostKeyAlgorithms: append(ssh.SupportedAlgorithms().HostKeys, ssh.KeyAlgoRSA),
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if !same(ssh.FingerprintSHA256(key), call.Fingerprint) {
-				return rejected
-			}
-			return nil
-		},
-		Auth: []ssh.AuthMethod{ssh.Password(pass)},
-	}
+	config := ax9000SSHConfig(call.Fingerprint)
+	config.Auth = []ssh.AuthMethod{ssh.Password(pass)}
 	transport, channels, requests, err := ssh.NewClientConn(conn, addr, config)
 	if err != nil {
-		if errors.Is(err, rejected) {
-			return nil, "port_key_changed"
-		}
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, "port_password"
-		}
-		return nil, "port_handshake"
+		return nil, routerHandshakeCode(err)
 	}
 	client := ssh.NewClient(transport, channels, requests)
 	defer client.Close()

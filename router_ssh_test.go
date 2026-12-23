@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -15,8 +18,60 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Exercise the actual wire protocol exclusively over loopback. Limit the
-// fixture to the legacy host signature supported by the stock AX9000.
+// Older Dropbear on the target AX9000 reset the connection with the 1264-byte
+// client proposal but accepted the 848-byte one. Use a conservative test
+// budget, not a claim about a particular firmware's exact cutoff. Only read
+// the framing of the initial SSH packet, even across fragmented reads.
+type dropbearFixtureConn struct {
+	net.Conn
+	identified bool
+	header     [4]byte
+	seen       int
+}
+
+func (c *dropbearFixtureConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n == 0 || c.seen == len(c.header) {
+		return n, err
+	}
+	data := b[:n]
+	if !c.identified {
+		end := bytes.IndexByte(data, '\n')
+		if end < 0 {
+			return n, err
+		}
+		data = data[end+1:]
+		c.identified = true
+	}
+	c.seen += copy(c.header[c.seen:], data)
+	if c.seen == len(c.header) && binary.BigEndian.Uint32(c.header[:]) > 1024-4 {
+		_ = c.Conn.Close()
+		return 0, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func TestRouterHandshakeCode(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errRouterKeyChanged, "port_key_changed"},
+		{&ssh.AlgorithmNegotiationError{What: "host key"}, "port_algorithms"},
+		{context.DeadlineExceeded, "port_timeout"},
+		{&net.OpError{Op: "read", Err: errors.New("connection reset")}, "port_interrupted"},
+		{io.EOF, "port_interrupted"},
+		{io.ErrUnexpectedEOF, "port_interrupted"},
+		{errors.New("ssh: unable to authenticate"), "port_password"},
+		{errors.New("unrecognized remote data"), "port_handshake"},
+	} {
+		if got := routerHandshakeCode(fmt.Errorf("ssh: handshake failed: %w", tc.err)); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+// Exercise the actual wire protocol exclusively over loopback.
 func TestPinnedRouterSSH(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(err)
@@ -33,19 +88,32 @@ func TestPinnedRouterSSH(t *testing.T) {
 		{"changed host", fixturePin, dummy, "", "port_key_changed", false, false},
 		{"wrong password", pin, "invalid", "", "port_password", true, false},
 		{"open", pin, dummy, "LLPORTS 1\ntcp 20100 open\nOK\n", "", true, true},
+		{"prefer SHA-2", pin, dummy, "LLPORTS 1\ntcp 20100 open\nOK\n", "", true, true},
 		{"invalid reply", pin, dummy, "unrelated diagnostics\n", "port_unknown", true, true},
 		{"excess output", pin, dummy, strings.Repeat("x", 8200), "port_unknown", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var attempted atomic.Int32
-			config := &ssh.ServerConfig{PasswordCallback: func(md ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-				attempted.Add(1)
-				if md.User() != "root" || string(pass) != dummy {
-					return nil, errors.New("denied")
-				}
-				return nil, nil
-			}}
-			config.AddHostKey(signer)
+			config := &ssh.ServerConfig{
+				ServerVersion: "SSH-2.0-dropbear",
+				Config: ssh.Config{
+					KeyExchanges: []string{ssh.KeyExchangeCurve25519},
+					Ciphers:      []string{ssh.CipherAES128CTR, ssh.CipherAES256CTR},
+					MACs:         []string{ssh.HMACSHA256},
+				},
+				PasswordCallback: func(md ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+					attempted.Add(1)
+					if md.User() != "root" || string(pass) != dummy {
+						return nil, errors.New("denied")
+					}
+					return nil, nil
+				},
+			}
+			if tc.name == "prefer SHA-2" {
+				config.AddHostKey(raw)
+			} else {
+				config.AddHostKey(signer)
+			}
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
 			must(err)
 			defer listener.Close()
@@ -59,11 +127,17 @@ func TestPinnedRouterSSH(t *testing.T) {
 				}
 				defer conn.Close()
 				_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
-				server, chans, requests, err := ssh.NewServerConn(conn, config)
+				server, chans, requests, err := ssh.NewServerConn(&dropbearFixtureConn{Conn: conn}, config)
 				if err != nil {
 					return
 				}
 				defer server.Close()
+				if tc.name == "prefer SHA-2" {
+					meta, ok := server.Conn.(ssh.AlgorithmsConnMetadata)
+					if !ok || !in(meta.Algorithms().HostKey, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512) {
+						return
+					}
+				}
 				go ssh.DiscardRequests(requests)
 				ch, received := <-chans
 				if !received || ch.ChannelType() != "session" {
