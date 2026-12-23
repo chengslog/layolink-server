@@ -190,7 +190,8 @@ func (c *console) portAction(r *http.Request, b M) M {
 			p.publish(c.v, book)
 			return M{"ok": true}
 		case "open":
-			check(k.Protocol != "tcp" || k.Port != p.davLocalPort, 422, "dav_local_port")
+			check(k.Protocol != "tcp" || (k.Port != p.davLocalPort && k.Port != 5006), 422, "dav_local_port")
+			check(k.Protocol != "tcp" || c.services == nil || !c.services.targetPort(k.Port), 422, "route_private")
 			name := strings.TrimSpace(str(b["name"]))
 			check(name != "" && jslen(name) <= 40 && strings.IndexFunc(str(b["name"]), unicode.IsControl) < 0, 422, "port_name")
 			check(idx < 0 || book.Rules[idx].State == "closed", 409, "port_duplicate")
@@ -236,7 +237,7 @@ func (c *console) portAction(r *http.Request, b M) M {
 	if code != "" {
 		// No journal is written if the host identity or login is rejected.
 		// Once a change has started, insist on a fresh inspection.
-		c.log.note("端口操作失败", "未确认端口状态，请在 NAS 端口中重新核对。")
+		c.log.note("端口操作失败", "未确认端口状态，请在防火墙中重新核对。")
 		check(false, 502, code)
 	}
 	p.failed = nil

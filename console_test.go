@@ -96,7 +96,7 @@ func TestConsoleSecurity(t *testing.T) {
 	serve(makeRequest("claim", claim, nil, ""), 403)
 	serve(makeRequest("status", M{}, cookie, "wrong"), 403)
 	serve(makeRequest("status", M{}, cookie, csrf), 200)
-	for _, action := range []string{"register", "role", "revoke", "configure", "renew", "freeze", "abandon", "backup", "restore", "previous", "ports", "webdav", "password"} {
+	for _, action := range []string{"register", "role", "revoke", "configure", "renew", "freeze", "abandon", "backup", "restore", "previous", "ports", "webdav", "services", "password"} {
 		serve(makeRequest(action, M{}, nil, csrf), 401)
 		serve(makeRequest(action, M{}, cookie, "wrong"), 403)
 	}
@@ -149,6 +149,7 @@ func TestConsoleSecurity(t *testing.T) {
 		serve(makeRequest("role", M{"id": "home", "role": "reader"}, short, key), 401)
 		serve(makeRequest("ports", M{}, short, key), 401)
 		serve(makeRequest("webdav", M{}, short, key), 401)
+		serve(makeRequest("services", M{}, short, key), 401)
 	}
 	serve(makeRequest("role", M{"id": "home", "role": "reader"}, cookie, csrf), 200)
 	serve(makeRequest("revoke", M{"id": "home"}, cookie, csrf), 200)
@@ -337,9 +338,14 @@ func TestBrowserHost(t *testing.T) {
 	admin.dav = newDAV(v, admin.ports, certs)
 	admin.dav.target = backend.Listener.Addr().String()
 	defer admin.dav.replace(nil)
+	web := httptest.NewServer(http.HandlerFunc(serviceSite))
+	defer web.Close()
+	admin.services = newServiceHub(v, admin.ports, certs, admin.dav)
+	defer admin.services.close()
+	loopbackServices(admin.services, f, admin.dav.target, web.Listener.Addr().String())
 	pair, fp := localCertificate(v, "127.0.0.1")
 	srv := tlsService(admin, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, time.Minute)
-	syncSrv := tlsService(s.syncHandler(log), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12}, time.Minute)
+	syncSrv := tlsService(admin.services.handler(s.syncHandler(log)), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, time.Minute)
 	defer srv.Close()
 	defer syncSrv.Close()
 	go srv.ServeTLS(local, "", "")
@@ -347,6 +353,8 @@ func TestBrowserHost(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go certs.run(ctx)
+	stopServices := serveServiceHub(t, admin)
+	defer stopServices()
 	args, err := json.Marshal(M{"url": "https://" + local.Addr().String(), "code": code, "port": port, "fingerprint": fp, "routerPin": fixturePin, "routerPass": sshPass, "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw}))})
 	must(err)
 	must(atomicFile(filepath.Join(dir, "fixture.json"), args))

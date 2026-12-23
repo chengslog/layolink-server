@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -44,6 +44,7 @@ type console struct {
 	migrated   bool
 	ports      *portControl
 	dav        *davRelay
+	services   *serviceHub
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
@@ -51,6 +52,7 @@ func newConsole(host string, s store, v vault, c *certificates, migrated bool) (
 	code := ""
 	con.ports = newPortControl(host, v)
 	con.dav = newDAV(v, con.ports, c)
+	con.services = newServiceHub(v, con.ports, c, con.dav)
 	if v.exists("admin") {
 		must(v.load("admin", &con.user))
 		require(len(con.user.Password) == 32 && len(con.user.Salt) == 32)
@@ -83,7 +85,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/health":
 			must(c.s.Ping())
 			send(w, 200, M{"ok": true})
-		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
 				name = "/index.html"
@@ -114,6 +116,10 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, c.davAction(r, b))
 		return
 	}
+	if cmd == "services" {
+		send(w, 200, c.serviceAction(r, b))
+		return
+	}
 	if cmd == "ports" {
 		send(w, 200, c.portAction(r, b))
 		return
@@ -139,7 +145,16 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		csrf := c.issueSession(w)
 		result = M{"csrf": csrf, "recovery": recovery}
 	case "configure":
+		h := c.services
+		check(h.op.TryLock(), 409, "route_busy")
+		defer h.op.Unlock()
+		if len(h.active.Load().book.Rules) != 0 || h.broken {
+			cfg := c.certs.snapshot()
+			check(strings.EqualFold(strings.TrimSpace(str(b["domain"])), cfg.Domain) && strings.EqualFold(strings.TrimSpace(str(b["zone"])), cfg.Zone), 409, "route_base")
+		}
 		c.certs.configure(b)
+		h.pending = nil
+		h.notify()
 		result = M{"ok": true}
 	case "renew":
 		c.certs.retry()
@@ -298,6 +313,7 @@ func (c *console) status() M {
 	m["port"] = env("HTTPS_PORT", "18443")
 	m["ports"] = c.ports.status()
 	m["webdav"] = c.dav.status()
+	m["services"] = c.services.status()
 	m["started"] = c.started
 	m["migrated"] = c.migrated
 	m["previous"] = c.v.exists("before-restore.age")

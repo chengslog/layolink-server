@@ -7,7 +7,7 @@ const portErrors={
  port_offline:'无法连接 AX9000。请检查路由器地址、局域网和 SSH 服务。',
  port_algorithms:'路由器与后台没有共同的 SSH 协商算法。请检查设备和固件版本，保留主机指纹校验。',
  port_timeout:'已连接路由器，但 SSH 握手超时。请检查局域网和路由器负载。',
- port_interrupted:'SSH 握手期间连接中断。请在同步诊断中确认服务端已更新，并检查路由器的 SSH 服务。',
+ port_interrupted:'SSH 握手期间连接中断。请在服务信息中确认服务端已更新，并检查路由器的 SSH 服务。',
  port_handshake:'SSH 握手失败。请检查路由器 SSH 服务和固件兼容性。',
  port_key_changed:'路由器的 SSH 指纹不匹配。已停止连接，未发送 SSH 密码。请从可信设备核对主机身份。',
  port_password:'SSH 验证未通过。请核对路由器 root 的 SSH 密码。',
@@ -41,23 +41,18 @@ function portRow(rule,i,pending){
 }
 function portView(){
  const {gateway,nas,broken,book}=state.ports
- if(!gateway||broken)return info('端口管理暂不可用',broken?'无法读取配置卷里的端口记录，请核对原配置卷。':'当前仅支持使用局域网 IPv4 地址、网关末段为 1 的 AX9000。','warn')
- const rules=book.rules||[], bound=!!book.fingerprint
- const stamp=book.checked?'上次核对 '+fmt(book.checked):'还没有读取路由器'
- const verify=button(bound?'重新核对':'验证路由器','port-inspect',bound?'refresh':'security',bound?'ghost':'primary')
- const connection=`<section class="connection port-router"><span class="tile">${icon('router',22)}</span><div class="grow"><h2>小米 AX9000</h2>
- <p><span>${esc(gateway)}</span><span>${esc(stamp)}</span></p></div>${verify}</section>`
- const list=rules.length?`<ul class="port-list">${rules.map((rule,i)=>portRow(rule,i,book.pending)).join('')}</ul>`:
-   empty(bound?'还没有添加服务':'先核对这台路由器',bound?'点击「添加端口」，选择协议并填写 NAS 上的服务端口。':'首次验证只读取配置。核对 SSH 指纹后，就能管理这台 NAS 的附加端口。','ports')
- const heading=book.pending?'等待核对':bound?rules.filter(r=>r.state==='open').length+' 个已放行':''
- const safety=book.pending?info('上次变更结果待核对','请点「重新核对」读取路由器的实际状态。核对前暂停所有开关。','warn'):
-   rules.some(r=>r.state==='partial')?info('发现未完成的规则','保存配置和运行状态不一致。请先撤销残留规则，再决定是否重新放行。','warn'):''
- const target=dl([['目标 NAS',esc(nas)],['入站方向','公网 IPv6 → LAN1'],['原同步端口','TCP '+esc(state.port)+' · 受保护']])
- const detail=bound?`<details class="port-detail"><summary>已验证的 SSH 指纹</summary><code>${esc(book.fingerprint)}</code></details>`:''
- return `${connection}${safety}<div class="grid home port-layout">
- ${card('服务端口',list+'<p class="port-tip">只显示叠应管理的附加规则。普通刷新读取本地记录，核对和开关操作才会连接路由器。</p>',heading?badge(heading):'')}
- <div class="stack">${card('放行范围',target+detail)}
- ${info('只开放需要的服务','每次仅修改一个端口。普通端口只调整防火墙。绿联 IPv4 WebDAV 请先到「WebDAV」配置转发，只放行它的外网端口。')}</div></div>`
+ if(!gateway||broken)return info('防火墙管理暂不可用',broken?'请核对原项目的私有配置卷。':'当前支持使用局域网 IPv4 地址、网关末段为 1 的 AX9000。','warn')
+ const rules=book.rules||[],bound=!!book.fingerprint
+ const verify=button(bound?'重新核对':'验证路由器','port-inspect',bound?'refresh':'security',bound&&!book.pending?'ghost':'primary')
+ const connection=block(`<div class="line static router-head">${tile('router')}<div class="grow"><b>小米 AX9000</b>
+ <small>${book.checked?'上次核对 '+shortTime(book.checked):esc(gateway)+' · 尚未验证'}</small></div>${verify}</div>`)
+ const warning=book.pending?info('上次变更待核对','请重新读取路由器状态。核对前暂停所有开关。','warn'):rules.some(r=>r.state==='partial')?info('存在未完成的规则','请先撤销残留，再决定是否重新放行。','warn'):''
+ const shared=`<div class="line static">${tile('security','neutral')}<span class="grow"><b>共享 HTTPS 入口</b><small>TCP ${esc(state.port)}</small></span>${badge('受保护')}</div>`
+ const list=rules.length?`<ul class="port-list">${rules.map((r,i)=>portRow(r,i,book.pending)).join('')}</ul>`:bound?'<p>暂无独立端口规则。</p>':''
+ const count=bound?'独立放行 '+rules.filter(r=>r.state==='open').length+' 个':''
+ return connection+warning+card(caption('IPv6 入站规则',count),shared+list,portHeader())+
+ help('放行范围与 SSH 验证',dl([['目标 NAS',esc(nas)],['路由器',esc(gateway)],['入站方向','公网 IPv6 → LAN1']])+
+ '<p>列表只记录叠应管理的额外端口。重新核对和开关操作才会连接路由器。共享端口上的域名无需单独放行。</p>'+(bound?'<code>'+esc(book.fingerprint)+'</code>':''))
 }
 function portDialog(type,index){
  const {book,gateway}=state.ports, initial=!book.fingerprint, rule=index==null?null:book.rules[Number(index)]

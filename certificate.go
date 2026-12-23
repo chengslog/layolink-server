@@ -136,6 +136,10 @@ type certificates struct {
 	dnsTransport dara.HttpClient
 	pause        func(context.Context, time.Duration) error
 	legacyTLS    string
+	// Each virtual host has its own certificate and TXT journal. Only the
+	// ACME account is shared. No copy of the RAM secret is persisted per host.
+	accountVault *vault
+	label        string
 }
 
 func newCertificates(v vault, a *activity) *certificates {
@@ -181,7 +185,7 @@ func (c *certificates) get(hello *tls.ClientHelloInfo) (*tls.Certificate, error)
 func (c *certificates) status() M {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	m := M{"domain": c.cfg.Domain, "zone": c.cfg.Zone, "configured": c.cfg.valid(), "wait": c.cfg.Wait, "accepted": c.cfg.Accepted, "stage": c.stage, "hint": c.hint, "busy": c.busy, "ready": false}
+	m := M{"domain": c.cfg.Domain, "zone": c.cfg.Zone, "configured": c.cfg.valid(), "wait": c.cfg.Wait, "accepted": c.cfg.Accepted, "stage": c.stage, "hint": c.hint, "busy": c.busy, "failed": !c.busy && (c.plan.Delay > 0 || strings.Contains(c.stage, "失败")), "ready": false}
 	if !c.plan.Next.IsZero() {
 		m["next"] = c.plan.Next
 	}
@@ -231,8 +235,12 @@ func (c *certificates) progress(stage, hint string) {
 	c.mu.Lock()
 	c.stage = stage
 	c.hint = hint
+	domain := c.cfg.Domain
 	c.mu.Unlock()
-	c.log.note(stage, hint)
+	c.log.noteFor(domain, stage, hint)
+	if c.label != "" {
+		stage = c.label + " · " + stage
+	}
 	fmt.Println("证书 ·", stage, "·", hint)
 }
 
@@ -289,20 +297,29 @@ func (c *certificates) run(ctx context.Context) {
 		cfg := c.cfg
 		c.busy = true
 		c.mu.Unlock()
-		ok := c.check(ctx, cfg)
-		c.mu.Lock()
-		if ok {
-			c.plan = renewal{Next: time.Now().Add(12 * time.Hour)}
-		} else {
-			delay := min(6*time.Hour, max(15*time.Minute, 2*c.plan.Delay))
-			c.plan = renewal{Next: time.Now().Add(delay), Delay: delay}
-		}
-		if c.v.save("schedule", c.plan) != nil {
-			c.log.note("计划保存失败", "请检查配置卷权限和剩余空间。")
-		}
-		c.busy = false
-		c.mu.Unlock()
+		c.finish(c.check(ctx, cfg))
 	}
+}
+
+func (c *certificates) snapshot() dnsSettings {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg
+}
+
+func (c *certificates) finish(ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ok {
+		c.plan = renewal{Next: time.Now().Add(12 * time.Hour)}
+	} else {
+		delay := min(6*time.Hour, max(15*time.Minute, 2*c.plan.Delay))
+		c.plan = renewal{Next: time.Now().Add(delay), Delay: delay}
+	}
+	if c.v.save("schedule", c.plan) != nil {
+		c.log.note("计划保存失败", "请检查配置卷权限和剩余空间。")
+	}
+	c.busy = false
 }
 func pauseDNS(ctx context.Context, d time.Duration) error {
 	select {
@@ -320,18 +337,54 @@ func (c *certificates) check(ctx context.Context, cfg dnsSettings) (ok bool) {
 	}()
 	return c.cycle(ctx, cfg)
 }
+
+// The root and child renewal loops may both be starting for the first time.
+var accountMu sync.Mutex
+
+func (c *certificates) accountKey() (*ecdsa.PrivateKey, error) {
+	accountMu.Lock()
+	defer accountMu.Unlock()
+	v := c.v
+	if c.accountVault != nil {
+		v = *c.accountVault
+	}
+	var der []byte
+	var err error
+	if v.exists("account") {
+		if err = v.load("account", &der); err != nil {
+			return nil, err
+		}
+	} else {
+		_, der, err = genKey()
+		if err != nil {
+			return nil, err
+		}
+		if err = v.save("account", der); err != nil {
+			return nil, err
+		}
+	}
+	return x509.ParseECPrivateKey(der)
+}
+
+func (c *certificates) dnsClient(cfg dnsSettings) (*dns.Client, error) {
+	cli, err := dns.NewClient((&openapi.Config{}).SetAccessKeyId(cfg.ID).SetAccessKeySecret(cfg.Secret).SetEndpoint("alidns.aliyuncs.com").SetProtocol("https").SetConnectTimeout(10000).SetReadTimeout(30000).SetHttpClient(c.dnsTransport))
+	if err != nil {
+		return nil, err
+	}
+	// Keep structured error codes. Never log signed request details.
+	cli.Client.DisableSDKError = dara.Bool(true)
+	return cli, nil
+}
+
 func (c *certificates) cycle(ctx context.Context, cfg dnsSettings) (ok bool) {
 	if !cfg.valid() {
 		return c.failure("配置", "请核对域名、解析区、密钥与服务协议。", nil)
 	}
 	c.progress("本地预检", "正在检查证书与持久化配置。")
-	cli, err := dns.NewClient((&openapi.Config{}).SetAccessKeyId(cfg.ID).SetAccessKeySecret(cfg.Secret).SetEndpoint("alidns.aliyuncs.com").SetProtocol("https").SetConnectTimeout(10000).SetReadTimeout(30000).SetHttpClient(c.dnsTransport))
+	cli, err := c.dnsClient(cfg)
 	if err != nil {
 		return c.failure("AliDNS 初始化", "请重新填写专用 RAM 凭据。", err)
 	}
-	// Keep the structured API code. The SDK's legacy error adapter flattens it
-	// into a string containing signed request details that must never be logged.
-	cli.Client.DisableSDKError = dara.Bool(true)
 	clean := c.cleanup(cli)
 	if c.active.Load() == nil && c.legacyTLS != "" {
 		raw, err := os.ReadFile(filepath.Join(c.legacyTLS, "bundle.json"))
@@ -356,18 +409,7 @@ func (c *certificates) cycle(ctx context.Context, cfg dnsSettings) (ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Wait)*time.Second+10*time.Minute)
 	defer cancel()
-	var der []byte
-	if c.v.exists("account") {
-		if err = c.v.load("account", &der); err != nil {
-			return c.failure("账户读取", "请核对配置卷和加密主密钥。", err)
-		}
-	} else {
-		_, der, err = genKey()
-		if err != nil || c.v.save("account", der) != nil {
-			return c.failure("账户保存", "请检查配置卷写权限及剩余空间。", err)
-		}
-	}
-	key, err := x509.ParseECPrivateKey(der)
+	key, err := c.accountKey()
 	if err != nil {
 		return c.failure("账户校验", "请检查账户密钥完整性。", err)
 	}

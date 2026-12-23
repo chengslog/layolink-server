@@ -33,6 +33,9 @@ var fakeConfig = dnsSettings{Domain: fakeDomain, Zone: fakeZone, ID: "fake-id-12
 // Implements only the RFC 8555 endpoints exercised by this service, plus the
 // signed AliDNS SDK requests. All records, the private CA and account are ephemeral.
 type fixtureCA struct {
+	domain                                  string
+	aliases                                 map[string]string
+	aliasAdds                               int
 	mu                                      sync.Mutex
 	root                                    *x509.Certificate
 	signer                                  *ecdsa.PrivateKey
@@ -52,7 +55,7 @@ func testCA() *fixtureCA {
 	must(err)
 	root, err := x509.ParseCertificate(der)
 	must(err)
-	return &fixtureCA{root: root, signer: key}
+	return &fixtureCA{root: root, signer: key, domain: fakeDomain}
 }
 func (f *fixtureCA) roots() *x509.CertPool { p := x509.NewCertPool(); p.AddCert(f.root); return p }
 func (f *fixtureCA) sign(names []string, pub any, short bool) []byte {
@@ -101,8 +104,34 @@ func (f *fixtureCA) handleDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch a {
+	case "DescribeDomainRecords":
+		label := r.Form.Get("KeyWord")
+		if f.aliases == nil || !dnsLabel.MatchString(label) || r.Form.Get("DomainName") != fakeZone || r.Form.Get("SearchMode") != "EXACT" {
+			f.reject(w, "unexpected DNS read")
+			return
+		}
+		if f.failure == "lookup" {
+			send(w, 403, M{"Code": "Forbidden.RAM", "Message": "DO-NOT-ECHO " + fakeConfig.Secret, "RequestId": "unit"})
+			return
+		}
+		records := A{}
+		if host, ok := f.aliases[label]; ok {
+			records = append(records, M{"DomainName": fakeZone, "RR": label, "Type": "CNAME", "Line": "default", "Value": host, "Status": "ENABLE", "RecordId": "56789001234567"})
+		}
+		send(w, 200, M{"TotalCount": len(records), "DomainRecords": M{"Record": records}, "RequestId": "unit"})
 	case "AddDomainRecord":
-		if r.Form.Get("DomainName") != fakeZone || r.Form.Get("RR") != "_acme-challenge.sync" || r.Form.Get("Type") != "TXT" || r.Form.Get("TTL") != "600" || f.txt != "" {
+		if r.Form.Get("Type") == "CNAME" {
+			label := r.Form.Get("RR")
+			if f.aliases == nil || !dnsLabel.MatchString(label) || f.aliases[label] != "" || r.Form.Get("DomainName") != fakeZone || r.Form.Get("Value") != fakeDomain || r.Form.Get("TTL") != "600" {
+				f.reject(w, "unexpected alias or already exists")
+				return
+			}
+			f.aliases[label] = fakeDomain
+			f.aliasAdds++
+			send(w, 200, M{"RecordId": "56789001234567", "RequestId": "unit"})
+			return
+		}
+		if r.Form.Get("DomainName") != fakeZone || r.Form.Get("RR") != "_acme-challenge."+strings.TrimSuffix(f.domain, "."+fakeZone) || r.Form.Get("Type") != "TXT" || r.Form.Get("TTL") != "600" || f.txt != "" {
 			f.reject(w, "DNS action or parameters")
 			return
 		}
@@ -164,7 +193,17 @@ func (f *fixtureCA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := parse(string(un64(jws["payload"])))
-	ident := M{"type": "dns", "value": fakeDomain}
+	if r.URL.Path == "/new" && f.aliases != nil {
+		if ids, ok := payload["identifiers"].(A); ok && len(ids) == 1 {
+			if item, ok := ids[0].(M); ok {
+				name := str(item["value"])
+				if name == fakeDomain || (strings.HasSuffix(name, "."+fakeZone) && f.aliases[strings.TrimSuffix(name, "."+fakeZone)] == fakeDomain) {
+					f.domain = name
+				}
+			}
+		}
+	}
+	ident := M{"type": "dns", "value": f.domain}
 	order := M{"status": "pending", "identifiers": A{ident}, "authorizations": A{base + "/auth"}, "finalize": base + "/final"}
 	auth := M{"identifier": ident, "status": "pending"}
 	ch := M{"type": "dns-01", "url": base + "/answer", "status": "pending", "token": f.token}
@@ -226,7 +265,7 @@ func (f *fixtureCA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, order)
 	case "/final":
 		csr, err := x509.ParseCertificateRequest(un64(str(payload["csr"])))
-		if err != nil || csr.CheckSignature() != nil || !f.valid || len(csr.DNSNames) != 1 || csr.DNSNames[0] != fakeDomain {
+		if err != nil || csr.CheckSignature() != nil || !f.valid || len(csr.DNSNames) != 1 || csr.DNSNames[0] != f.domain {
 			f.reject(w, "CSR not authorized")
 			return
 		}

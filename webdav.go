@@ -184,7 +184,7 @@ func (c *console) davAction(r *http.Request, b M) M {
 		must(c.v.save(davFile, next))
 		d.replace(nil)
 		d.binding = next
-		c.log.note("WebDAV", "已停用转发。路由器规则需在 NAS 端口中单独关闭。")
+		c.log.note("WebDAV", "已停用转发。路由器规则需在防火墙中单独关闭。")
 		return M{"ok": true}
 	}
 	check(in(op, "inspect", "enable"), 422, "invalid")

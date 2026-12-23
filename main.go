@@ -178,7 +178,7 @@ func main() {
 	lan := new(managementTLS)
 	lan.current.Store(&pair)
 	adminSrv := tlsService(admin, &tls.Config{GetCertificate: lan.get, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}, 10*time.Minute)
-	publicSrv := tlsService(s.syncHandler(activity), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
+	publicSrv := tlsService(admin.services.handler(s.syncHandler(activity)), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
 	stage = "端口监听失败，请检查管理和同步端口是否冲突"
 	adminListener, err := net.Listen("tcp4", "0.0.0.0:"+port)
 	must(err)
@@ -217,7 +217,13 @@ func main() {
 	go func() { errs <- publicSrv.ServeTLS(netutil.LimitListener(publicListener, 64), "", "") }()
 	go lan.run(ctx, v, ip, activity)
 	done := make(chan struct{})
-	go func() { defer close(done); certs.run(ctx) }()
+	go func() {
+		defer close(done)
+		routesDone := make(chan struct{})
+		go func() { defer close(routesDone); admin.services.run(ctx) }()
+		certs.run(ctx)
+		<-routesDone
+	}()
 	select {
 	case <-ctx.Done():
 	case err := <-errs:
@@ -232,6 +238,7 @@ func main() {
 		admin.dav.replace(nil)
 		_ = davSrv.Close()
 	}
+	admin.services.close()
 	_ = publicSrv.Shutdown(closing)
 	_ = adminSrv.Shutdown(closing)
 	select {

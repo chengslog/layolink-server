@@ -49,6 +49,7 @@ def exercise(browser, info, directory, screenshots):
         return page.get_by_role("button", name=label, exact=True).filter(visible=True).last
 
     def act(name):
+        expect(page.locator("body[aria-busy]")).to_have_count(0)
         page.locator(f'[data-do="{name}"]:visible').first.click()
 
     def shot(name):
@@ -56,7 +57,7 @@ def exercise(browser, info, directory, screenshots):
             assert not page.locator("#once").count()
             assert not page.locator('input[type=password]').evaluate_all("els=>els.some(el=>el.value)")
             page.locator("#toast").wait_for(state="hidden")
-            page.screenshot(path=str(screenshots / f"{name}.png"), full_page=True, animations="disabled")
+            page.screenshot(path=str(screenshots / f"{name}.png"), full_page=False, animations="disabled")
 
     def rpc(path, token="", body=None, expected=200, method="POST"):
         with socket.create_connection(("127.0.0.1", info["port"]), 3) as s:
@@ -91,15 +92,15 @@ def exercise(browser, info, directory, screenshots):
     recovery = page.locator("#once").text_content()
     assert len(recovery) == 48
     button("已保存").click()
-    expect(page.locator("#title")).to_have_text("同步概览")
+    expect(page.locator("#title")).to_have_text("概览")
     expect(page.locator(".brand img")).to_have_attribute("src", "/logo-horizontal.svg?v=2")
     page.wait_for_function("document.querySelector('.brand img')?.naturalWidth===1502")
     assert page.locator(".brand img").evaluate("e=>e.naturalHeight===744")
     assert page.locator("aside").bounding_box()["width"] == 224
     assert page.locator("body").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(245, 247, 250)"
-    assert page.locator("#headerAction button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(37, 99, 235)"
+    assert page.locator(".welcome button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(37, 99, 235)"
     shot("02-setup")
-    act("cert")
+    act("config")
     field("domain").fill(hostname)
     field("zone").fill("example.test")
     field("access").fill("fake-id-12345")
@@ -108,7 +109,7 @@ def exercise(browser, info, directory, screenshots):
     field("accepted").check()
     button("保存并检查证书").click()
     expect(page.locator("#cert-status")).to_contain_text("证书已加载", timeout=20000)
-    assert not field("secret").input_value()
+    expect(field("secret")).to_have_count(0)
     assert "fake-id-12345" not in page.content()
     shot("03-certificate")
     assert rpc("/health", method="GET") == {"ok": True}
@@ -119,7 +120,7 @@ def exercise(browser, info, directory, screenshots):
     for name, role in [("家中电脑", "writer"), ("工作笔记本", "writer"), ("iPhone", "editor")]:
         act("add")
         field("id").fill(name)
-        page.locator("dialog select").select_option(role)
+        page.locator('form[data-form="register"] select').select_option(role)
         expect(field("password")).to_have_count(0)
         button("生成设备令牌").click()
         expect(page.locator("#once")).to_be_visible()
@@ -157,23 +158,58 @@ def exercise(browser, info, directory, screenshots):
     act("diagnostics")
     expect(page.get_by_text("等待写回确认", exact=True)).to_be_visible()
     if os.getenv("RELEASE_VERSION"):
-        expect(page.get_by_text(os.environ["RELEASE_VERSION"], exact=True)).to_be_visible()
+        act("about")
+        expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
         expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
+        act("diagnostics")
     shot("04-pending")
     after = rpc("/v1/init", writer)["view"]["packet"]
     assert rpc("/v1/confirm", laptop, dict(ticket, afterPacket=after))["state"] == "done"
+    act("handoff")
+    expect(page.locator("dd").filter(has_text="可用")).to_be_visible()
     act("overview")
-    expect(page.get_by_text("已确认 2 版", exact=True)).to_be_visible()
+    expect(page.locator(".numbers strong").first).to_have_text("2")
     shot("05-overview")
-    page.set_viewport_size({"width": 390, "height": 844})
-    for section in ("overview", "devices", "cert", "backup", "diagnostics", "ports", "security", "webdav"):
-        act(section)
-        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), section
-        if section == "overview":
-            shot("06-mobile")
-    page.set_viewport_size({"width": 1440, "height": 980})
+
+    def size(width=430, height=932):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        if width <= 760:
+            # A small painted icon must still have a finger-sized hit area.
+            small = page.evaluate("""() => [...document.querySelectorAll('#app button, #app summary')]
+                .filter(e => e.checkVisibility() && e.getClientRects().length && e.offsetParent !== null)
+                .filter(e => e.offsetWidth < 44 || e.offsetHeight < 44)
+                .map(e => e.dataset.do?.split(':')[0] || e.tagName)""")
+            assert not small, (width, small)
+
+    def widths():
+        for w in (320, 375, 390, 430, 720, 761, 768, 900, 1024, 1440):
+            size(w, 844)
+        size()
+
+    widths()
+    shot("06-mobile")
+    expect(page.locator('.tabbar [aria-current=page]')).to_have_text("概览")
+    # Keep the final row visible above the safe-area-aware bottom tabs.
+    size(375, 480)
+    page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+    assert page.evaluate("""() => document.querySelector('#view').getBoundingClientRect().bottom <=
+        document.querySelector('.tabbar').getBoundingClientRect().top + 1""")
+    size()
+    for tab, sub in (("devices", "handoff"),("services","cert"),("system","backup"),("system","security"),("system","diagnostics")):
+        act(tab)
+        expect(page.locator(".tabbar")).to_be_visible()
+        expect(page.locator('.tabbar [aria-current=page]')).to_have_attribute("data-do", tab)
+        size(320,640)
+        act(sub)
+        expect(page.locator(".tabbar")).not_to_be_visible()
+        expect(page.locator("#title")).to_be_focused()
+        widths()
+        act("back")
+        expect(page.locator(".tabbar")).to_be_visible()
+    size(1440,980)
     act("ports")
-    expect(page.get_by_text("先核对这台路由器", exact=True)).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("尚未验证")
     assert rpc("/api/ports", phone, expected=404)["error"] == "not_found"
 
     def port_submit(bad=False, forget=False):
@@ -195,11 +231,15 @@ def exercise(browser, info, directory, screenshots):
         return reply.value.status
 
     act("port-inspect")
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).not_to_be_visible()
+    expect(page.locator('[data-do="port-inspect"]:visible').first).to_be_focused()
+    page.keyboard.press("Enter")
     field("fingerprint").fill(info["routerPin"])
     port_submit(bad=True)
     expect(page.locator("dialog .error")).to_contain_text("SSH 验证未通过")
     assert port_submit() == 200
-    expect(page.get_by_text("还没有添加服务", exact=True)).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("暂无独立端口规则")
     for name, proto, port_number in [("家庭影音","tcp",20960), ("相册备份","tcp",21910), ("家庭游戏","udp",25025)]:
         act("port-add")
         field("name").fill(name)
@@ -214,6 +254,7 @@ def exercise(browser, info, directory, screenshots):
     for width in (320, 375, 430, 768, 1024, 390):
         page.set_viewport_size({"width": width, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+    size()
     shot("10-mobile-ports")
     act("port-add")
     field("name").fill("家庭共享")
@@ -245,7 +286,7 @@ def exercise(browser, info, directory, screenshots):
     field("name").fill("回执中断")
     field("port").fill("21998")
     assert port_submit() == 502
-    expect(page.get_by_text("上次变更结果待核对", exact=True)).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("上次变更待核对")
     expect(page.locator(".port-toggle")).to_have_count(0)
     act("port-inspect")
     assert port_submit() == 200
@@ -253,8 +294,10 @@ def exercise(browser, info, directory, screenshots):
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
     assert info["routerPass"] not in page.content()
     page.set_viewport_size({"width": 1440, "height": 980})
-    act("webdav")
-    expect(page.locator("#title")).to_have_text("WebDAV")
+    act("services")
+    expect(page.locator('[data-nav="webdav"]')).to_have_count(0)
+    act("legacy")
+    expect(page.locator("#title")).to_have_text("旧入口详情")
     assert rpc("/api/webdav", phone, expected=404)["error"] == "not_found"
     expect(page.locator('#view [data-do="dav-port"]')).to_have_count(0)
     act("dav-inspect")
@@ -265,31 +308,98 @@ def exercise(browser, info, directory, screenshots):
     assert not page.locator("dialog form").evaluate("f=>f.checkValidity()")
     page.locator('dialog input[name="confirmed"]').check()
     button("确认并启用").click()
-    expect(page.locator("#view")).to_contain_text("转发已启用")
-    expect(page.locator("#view")).to_contain_text("https://sync.example.test:18445/")
-    act("dav-port")
-    expect(field("port")).to_have_value("18445")
-    expect(field("name")).to_have_value("绿联 WebDAV")
+    expect(page.locator("#view")).to_contain_text("已启用")
+    expect(page.locator("#view")).to_contain_text("sync.example.test:18445")
+    act("ports")
+    act("port-add")
+    field("name").fill("绿联 WebDAV")
+    field("port").fill("18445")
     assert port_submit() == 200
     expect(page.locator("#view")).to_contain_text("已放行")
+    act("services")
+    expect(page.locator("#view")).to_contain_text("旧入口")
+    assert rpc("/api/services", phone, expected=404)["error"] == "not_found"
+    act("template")
+    act("choose:webdav")
+    expect(field("subdomain")).to_have_value("webdav")
+    expect(field("ip")).to_have_value("192.168.7.21")
+    expect(page.locator("#full-url")).to_contain_text("webdav.example.test:18443")
+    field("port").fill("5006")
+    shot("14-add-service")
+    widths()
+    shot("15-mobile-add-service")
+    field("name").fill("家庭文件")
+    button("检查并预览").click()
+    expect(page.locator("#title")).to_have_text("确认转发")
+    expect(page.locator("#view")).to_contain_text("新增 CNAME")
+    assert not page.locator("#view form").evaluate("f=>f.checkValidity()")
+    page.go_back()
+    expect(field("name")).to_have_value("家庭文件")
+    field("name").fill("绿联 WebDAV")
+    button("检查并预览").click()
+    expect(page.locator("#title")).to_have_text("确认转发")
+    widths()
+    shot("16-mobile-check-service")
+    page.locator('#view input[name="confirmed"]').check()
+    button("确认并启用").click()
+    expect(page.locator("#title")).to_have_text("外网访问")
+    expect(page.locator('[data-do="route:0"]')).to_contain_text("已启用",timeout=16000)
+    act("template")
+    act("choose:web")
+    field("name").fill("家庭相册")
+    field("subdomain").fill("photos")
+    field("port").fill("8888")
+    page.locator('select[name="scheme"]').select_option("http")
+    field("websocket").check()
+    button("检查并预览").click()
+    expect(page.locator("#view")).to_contain_text("内网一段使用 HTTP")
+    field("confirmed").check()
+    button("确认并启用").click()
+    expect(page.locator('[data-do="route:1"]')).to_contain_text("已启用",timeout=16000)
+    size(1440,980)
     shot("12-webdav")
-    for width in (320, 375, 430, 720, 721, 768, 900, 1024, 390):
-        page.set_viewport_size({"width": width, "height": 844})
-        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+    widths()
     shot("13-mobile-webdav")
+    size(375,480)
+    page.evaluate("window.scrollTo(0,95)")
+    before = page.evaluate("window.scrollY")
+    act("route:0")
+    expect(page.locator("#view")).to_contain_text("https://webdav.example.test:18443/")
+    expect(page.locator(".tabbar")).not_to_be_visible()
+    act("back")
+    expect(page.locator(".tabbar")).to_be_visible()
+    assert abs(page.evaluate("window.scrollY") - before) <= 1
+    size()
+    act("route:1")
+    expect(page.locator("#view")).to_contain_text("WebSocket")
+    act("service-off:1")
+    button("确认停用").click()
+    expect(page.locator("#view")).to_contain_text("已停用")
+    act("service-remove:1")
+    button("确认移除").click()
+    expect(page.locator("#title")).to_have_text("外网访问")
+    act("cert")
+    expect(page.locator("#view")).to_contain_text("webdav.example.test")
+    act("service-cert:0")
+    act("filter-cert")
+    expect(page.locator("#log-filter")).to_have_value("cert")
+    expect(page.locator("#domain-filter")).to_have_value("webdav.example.test")
+    size(1440,980)
+    act("services")
+    act("legacy")
     act("dav-disable")
     expect(page.locator('input[type="password"]')).to_have_count(0)
     page.locator('dialog input[name="confirmed"]').check()
     button("确认停用").click()
     expect(page.locator("#view")).to_contain_text("未启用")
-    expect(page.locator("#view")).to_contain_text("已放行")
-    button("关闭端口").click()
+    act("ports")
+    act("port-close:0")
     assert port_submit() == 200
     expect(page.locator("#view")).to_contain_text("已关闭")
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
-    page.set_viewport_size({"width": 1440, "height": 980})
     act("devices")
     shot("07-devices")
+    act("device:2")
     act("revoke:2")
     expect(field("password")).to_have_count(0)
     button("确认撤销").click()
@@ -297,7 +407,6 @@ def exercise(browser, info, directory, screenshots):
     rpc("/v1/init", phone, expected=401)
     act("backup")
     shot("08-backup")
-    restore_file = page.locator('form[data-form="restore"] [name="file"]').element_handle()
     form = page.locator('form[data-form="backup"]')
     form.locator('[name="pass"]').fill(passphrase)
     form.locator('[name="repeat"]').fill(passphrase)
@@ -307,11 +416,14 @@ def exercise(browser, info, directory, screenshots):
     dest = directory / "snapshot.db.age"
     dl.value.save_as(dest)
     assert dest.read_bytes().startswith(b"age-encryption.org/v1")
+    act("restore")
+    restore_file = page.locator('form[data-form="restore"] [name="file"]').element_handle()
     form = page.locator('form[data-form="restore"]')
     form.locator('[name="file"]').set_input_files(str(dest))
     form.locator('[name="pass"]').fill(passphrase)
     expect(form.locator('[name="password"]')).to_have_count(0)
     form.locator('[name="confirm"]').check()
+    act("refresh")
     assert restore_file.evaluate("e=>e.isConnected && e.files.length===1")
     assert form.evaluate("f=>f.checkValidity() && f.elements.file.files.length===1"), "restore input lost"
     with page.expect_response(lambda r: r.url == url + "/api/restore", timeout=45000) as restored:
@@ -319,13 +431,13 @@ def exercise(browser, info, directory, screenshots):
     if restored.value.status != 200:
         print("restore HTTP status", restored.value.status)
         raise AssertionError("restore failed")
-    expect(page.get_by_text("恢复前的副本", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_text("下载恢复前的副本", exact=True)).to_be_visible(timeout=15000)
     rpc("/v1/init", writer, expected=401)
     act("logout")
     expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
     field("password").fill(password)
     button("登录").click()
-    expect(page.locator("#title")).to_have_text("同步概览")
+    expect(page.locator("#title")).to_have_text("概览")
     act("logout")
     act("reset")
     second_password = secrets.token_urlsafe(22)
@@ -338,7 +450,7 @@ def exercise(browser, info, directory, screenshots):
     button("已保存").click()
     assert not errors, errors
     ctx.close()
-    print("PASS Chromium: session reuse, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation, WebDAV pin and independent firewall")
+    print("PASS Chromium: session reuse, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
 
 
 def run():

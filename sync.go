@@ -18,13 +18,14 @@ type activity struct {
 	devices map[string]string
 }
 
-func (a *activity) note(stage, msg string) {
+func (a *activity) note(stage, msg string) { a.noteFor("", stage, msg) }
+func (a *activity) noteFor(domain, stage, msg string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.events) > 0 && a.events[0]["msg"] == msg && a.events[0]["stage"] == stage {
+	if len(a.events) > 0 && a.events[0]["msg"] == msg && a.events[0]["stage"] == stage && a.events[0]["domain"] == domain {
 		return
 	}
-	a.events = append([]M{{"at": time.Now().UnixMilli(), "stage": stage, "msg": msg}}, a.events...)
+	a.events = append([]M{{"at": time.Now().UnixMilli(), "stage": stage, "msg": msg, "domain": domain}}, a.events...)
 	if len(a.events) > 80 {
 		a.events = a.events[:80]
 	}

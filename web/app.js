@@ -2,8 +2,25 @@
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
 let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
-const titles={overview:'同步概览',cert:'域名与证书',ports:'NAS 端口',webdav:'WebDAV',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
+const titles={
+ overview:'概览',devices:'同步管理',services:'外网访问',system:'系统设置',
+ pair:'添加设备',device:'设备详情',handoff:'写回状态',cert:'域名与证书',config:'配置域名与凭据',certDetail:'证书详情',
+ ports:'防火墙',legacy:'旧入口详情',route:'服务详情',template:'添加服务',editService:'填写服务',confirmService:'确认转发',
+ diagnostics:'诊断与日志',backup:'加密备份',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
+}
+const tabs={overview:'概览',devices:'同步',services:'外网访问',system:'系统'}
+const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','diagnostics','backup','restore','security','change','about']}
+const groupOf=k=>Object.entries(groups).find(([,set])=>set.includes(k))?.[0]||'overview'
 const paths={
+ services:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
+ system:'M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2M12 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+ next:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',
+ about:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v5m0-9v.4',
+ more:'M4 12h1m6.5 0h1m6.5 0h1',
+ web:'M3 6q0-2 2-2h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2zM3 9h18M6 6.5h.1M9 6.5h.1',
+ edit:'m5 15 11-11 4 4-11 11-5 1zM14 6l4 4',
+ pulse:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0m5 0 3 3 5-6',
+ handoff:'M4 7h16M16 3l4 4-4 4M20 17H4m4 4-4-4 4-4',
  webdav:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h8m-3-3 3 3-3 3',
  ports:'M3 7h13m-5-4 5 4-5 4M21 17H8m5 4-5-4 5-4M3 14v6m18-16v6',
  router:'M4 13h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 13V6M18 13V6M6 17h.2M10 17h.2M14 17h4M9 5a5 5 0 0 1 6 0M11 8a2 2 0 0 1 2 0',
@@ -30,16 +47,16 @@ const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-
 const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
 const message={
- ...portErrors,...davErrors,
+ ...portErrors,...davErrors,...serviceErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
  origin:'请从局域网管理地址重新打开页面。',lan_only:'此入口仅允许使用配置的局域网 IP 访问。',dns_config:'请检查域名、解析区、凭据、等待时间和服务协议。密钥必须成对填写。',
  invalid:'请检查输入内容和当前状态。',duplicate:'此设备名称已使用，撤销后的名称也不能重复。',device_name:'设备名称无效，请使用 1 至 64 个字符。',
  issuing:'证书任务正在运行，请稍后查看。',backup_pass:'备份口令至少 12 个字符，且须与管理密码不同。',backup_invalid:'口令错误、备份损坏或数据库格式不兼容。原数据库未替换。',
- pending_restore:'当前有写回或预约，请完成核对再恢复。',backup_size:'该数据库超过 4 GiB，无法通过网页恢复。',too_large:'文件过大。',unavailable:'操作未完成，请在同步诊断中检查卷权限及可用空间。'
+ pending_restore:'当前有写回或预约，请完成核对再恢复。',backup_size:'该数据库超过 4 GiB，无法通过网页恢复。',too_large:'文件过大。',unavailable:'操作未完成，请在诊断与日志中检查卷权限及可用空间。'
 }
 function notify(text,bad=false){
- toast.textContent=text;toast.className=bad?'bad':'';toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,4300)
+ toast.textContent=text;toast.className=bad?'bad':'';toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,bad?5100:2300)
 }
 async function api(cmd,data={},download=false){
  const headers={'X-LayoLink':'1','X-CSRF':csrf}, options=cmd==='session'?{}:{method:'POST',headers}
@@ -54,7 +71,7 @@ async function api(cmd,data={},download=false){
  }
  const result=await r.json()
  if(!r.ok){
-  if(['login_required','csrf'].includes(result.error)){csrf='';state=null;closeModal();auth('login')}
+  if(['login_required','csrf'].includes(result.error)){signOut()}
   throw Error(message[result.error]||'操作未完成，请检查输入和服务状态。')
  }
  return result
@@ -82,134 +99,306 @@ modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
 function dialog(title,content){
  closeModal()
  modal.innerHTML=`<div class="top"><h2>${title}</h2>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
+ modal.setAttribute('aria-label',title)
  modal.showModal()
+ modal.scrollTop=0
 }
 function reveal(value,recovery=false){
  dialog(recovery?'保存管理员恢复码':'复制设备令牌',`<p>${recovery?'请将恢复码保存到密码管理器。忘记管理密码时可用它重置，使用一次后失效。':'请通过安全通道交给对应设备，勿替换已有的 CX1 配对密钥。令牌无法再次查看。'}</p>
  <div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy')}</div>
- <small>窗口将在 2 分钟后关闭。请勿截图、转发或粘贴到聊天中。</small><div class="actions">${button('已保存','cancel','','primary')}</div>`)
+ <small>2 分钟后自动关闭，请勿截图或转发。</small><div class="actions">${button('已保存','cancel','','primary')}</div>`)
  secretTimer=setTimeout(closeModal,120000)
-}
-function pairForm(){
- dialog('添加设备',`<form data-form="register">${field('设备名称','id','text','required maxlength="64" placeholder="例如：家中电脑" autocomplete="off"','每台设备单独命名，撤销后名称不可复用。')}
- <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
- ${primary('生成设备令牌')}</form>`)
 }
 function confirmAction(cmd,title,desc,label,inputs=''){
  dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label)}</form>`)
 }
-function shell(){
- const nav=items=>items.map(k=>button(titles[k],k,k,'navitem')).join('')
- app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','ports','webdav','backup','security'])}</nav>
- <div class="foot"><div class="mini">${icon('security',17)} 局域网管理</div><small>${esc(release)} · 协议 2</small>${button('退出登录','logout','logout','text')}</div></aside>
- <div class="main"><header><div class="headerInner"><div class="crumb">管理后台 <span>/</span> <b id="crumb"></b></div><div class="row">${badge('管理在线','good')}${button('刷新','refresh','refresh','ghost')}${button('<span class="sr">退出登录</span>','logout','logout','mobile icon')}</div></div></header>
- <div class="content"><div class="top page-title"><h1 id="title"></h1><div id="headerAction"></div></div><div id="view"></div></div></div></div>`
-}
 const active=()=>state.devices.filter(d=>!d.revoked)
 const endpoint=()=>`https://${state.certificate.serving||state.certificate.domain}:${state.port}`
-const hintStatus=c=>badge(c.busy?'处理中':c.stage,c.stage.includes('失败')?'warn':c.ready?'good':'')
 const dl=rows=>`<dl>${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`
 const card=(t,body,action='',cls='')=>`<section class="card ${cls}"><div class="top"><h2>${t}</h2>${action}</div>${body}</section>`
 const empty=(t,desc,ico)=>`<div class="empty">${icon(ico,31)}<strong>${t}</strong><p>${desc}</p></div>`
-const metrics=()=>`<div class="metrics">${[
- ['data','同步版本',state.rev,'已确认 '+state.confirmed+' 版','diagnostics'],
- ['devices','已配对设备',active().length,active().filter(d=>d.role==='writer').length+' 台可写回','devices'],
- ['clock','待确认写回',state.pending?1:0,state.pending?(state.pending.frozen?'已冻结，等待核对':'正在写入'):state.held?'已预约':'无占用','diagnostics'],
- ['cert','证书剩余天数',state.certificate.ready?Math.max(0,Math.ceil((Date.parse(state.certificate.expires)-Date.now())/86400000)):'—',state.certificate.ready?date(state.certificate.expires)+' 到期':'等待签发','cert']
- ].map(([ic,t,n,sub,target])=>`<button class="metric" data-do="${target}"><span>${t}<span class="tile">${icon(ic,17)}</span></span><strong>${n}</strong><small>${sub}</small></button>`).join('')}</div>`
-function deviceRows(list,full){
- return list.map(d=>`<div class="device"><span class="tile">${icon(d.role==='editor'?'phone':'desktop')}</span><div class="grow"><b>${esc(d.id)}</b><small>${d.revoked?'已撤销':d.last?'最近访问 '+fmt(d.last):'本次启动后尚无访问'}</small></div>
- ${badge(roles[d.role])}${full&&!d.revoked?`<div class="row">${button('权限','role:'+state.devices.indexOf(d),'','text')}${button('撤销','revoke:'+state.devices.indexOf(d),'','text danger')}</div>`:''}</div>`).join('')
+// Browser history stores only opaque entry IDs. Drafts are in-memory and
+// scoped to a single session. Never capture passwords, file inputs or tokens.
+const frame=(key,arg='')=>({key,arg,id:++entryID,y:0})
+let entryID=0, trail=[], current=frame('overview'), tabScroll={}, filter='all', logDomain='', refreshID=0
+if('scrollRestoration' in window.history)window.history.scrollRestoration='manual'
+function remember(){
+ current.y=window.scrollY
+ if(tabs[page])tabScroll[page]=current.y
+ const fields=app.querySelectorAll('form[data-draft] [name]')
+ current.draft={}
+ for(const el of fields){
+  if(!['name','subdomain','ip','port','scheme','websocket','manualDNS','id','role','domain','zone','wait'].includes(el.name)||['password','file','hidden'].includes(el.type))continue
+  current.draft[el.name]=el.type==='checkbox'?el.checked:el.value
+ }
 }
-function history(n=80){
- const events=state.events.slice(0,n)
- return events.length?`<ol class="events">${events.map(e=>`<li class="${/失败|冲突|存储/.test(e.stage)?'warning':''}"><div class="top"><b>${esc(e.stage)}</b><time>${fmt(e.at)}</time></div><p>${esc(e.msg)}</p></li>`).join('')}</ol>`:empty('暂无事件','证书进度、冲突和恢复结果将显示在这里。','diagnostics')
+function appear(){
+ page=current.key
+ paint()
+ for(const el of app.querySelectorAll('form[data-draft] [name]')){
+  if(!Object.hasOwn(current.draft||{},el.name))continue
+  if(el.type==='checkbox')el.checked=current.draft[el.name]
+  else el.value=current.draft[el.name]
+ }
+ if(page==='editService')updateServiceForm()
+ window.scrollTo(0,current.y)
+ const h=document.querySelector('#title')
+ h?.focus({preventScroll:true})
+}
+function go(key,arg='',root=false,fields={}){
+ if(!Object.hasOwn(titles,key))return
+ remember()
+ if(root||Object.hasOwn(tabs,key)){
+  trail=[]
+  current=frame(key,arg)
+  current.y=tabScroll[key]||0
+  window.history.replaceState({entry:current.id},'')
+ }else{
+  trail.push(current)
+  current=Object.assign(frame(key,arg),fields)
+  if(key==='editService')current.rev=state.services.revision
+  window.history.pushState({entry:current.id},'')
+ }
+ appear()
+}
+function back(){
+ if(trail.length)window.history.back()
+ else go(groupOf(page),'',true)
+}
+window.addEventListener('popstate',e=>{
+ if(modal.open){closeModal();window.history.pushState({entry:current.id},'');return}
+ if(!csrf||!state)return
+ const i=trail.findIndex(v=>v.id===e.state?.entry)
+ if(i<0){window.history.replaceState({entry:current.id},'');return}
+ remember()
+ current=trail[i]
+ trail.length=i
+ appear()
+})
+function signOut(){
+ csrf='';state=null;refreshID++
+ current=frame('overview');trail=[];tabScroll={};filter='all';logDomain='';page='overview'
+ closeModal();auth('login')
+}
+const iconBtn=(label,action,name,cls='')=>button(' <span class="sr">'+esc(label)+'</span>',action,name,'icon '+cls)
+const tile=(ic,tone='')=>`<span class="tile ${tone}">${icon(ic,20)}</span>`
+const more=()=>`<span class="chevron">${icon('next',16)}</span>`
+const line=(ic,title,sub,action,extra='',tone='')=>`<button type="button" data-do="${action}" class="line">${tile(ic,tone)}<span class="grow"><b>${esc(title)}</b>${sub?' <small>'+esc(sub)+'</small>':''}</span>${extra}${more()}</button>`
+const help=(name,content)=>`<details class="help"><summary>${esc(name)}</summary><div>${content}</div></details>`
+const block=html=>`<section class="card flat">${html}</section>`
+const narrow=html=>`<div class="narrow">${html}</div>`
+const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'暂无记录'
+const serviceList=()=>state.services.rules
+const certified=c=>c.ready&&c.domain===c.serving
+function shell(){
+ const n=(key,label,ic=key)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem">${icon(ic,19)}<span>${label}</span></button>`
+ app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航">
+ ${n('overview','概览')}
+ <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
+ <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
+ <h2>系统设置</h2>${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
+ </nav><div class="foot">${icon('security',17)}<div class="grow">局域网管理<small>${esc(release)}</small></div>${iconBtn('退出登录','logout','logout')}</div></aside>
+ <div class="main"><header><div class="headerInner">
+ <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('刷新状态','refresh','refresh')}</div>
+ </div></header><div class="content"><div id="view"></div></div></div>
+ <nav class="tabbar" aria-label="底部导航">${Object.entries(tabs).map(([k,v])=>n(k,v)).join('')}</nav></div>`
+}
+function paint(){
+ if(!app.querySelector('.layout'))shell()
+ const group=groupOf(page), root=Object.hasOwn(tabs,page)
+ const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',restore:'backup'})[page]||page
+ document.querySelectorAll('nav [data-nav]').forEach(el=>{
+  const selected=el.dataset.nav===(el.closest('aside')?currentNav:group)
+  if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')
+ })
+ const title=page==='editService'&&current.editing?'编辑服务':titles[page]
+ document.title=title+' · 叠应同步'
+ app.querySelector('.layout').classList.toggle('subpage',!root)
+ const trailLabel=trail.at(-1)?.key||group
+ document.querySelector('#crumb').innerHTML=root?(page==='overview'?brand.replace('class="brand"','class="small-brand"'):''):button(`<span><span class="sr">返回</span>${titles[trailLabel]}</span>`,'back','back','back')
+ document.querySelector('#title').textContent=title
+ document.querySelector('#view').innerHTML=renderers[page]()
+ if(page==='editService')updateServiceForm()
+}
+const caption=(title,note)=>title+(note?' <small class="port-caption">'+esc(note)+'</small>':'')
+
+function deviceLine(d){
+ const id=state.devices.indexOf(d)
+ return line(d.role==='editor'?'phone':'desktop',d.id,d.revoked?'已撤销':d.last?'上次访问 '+shortTime(d.last):'等待首次连接','device:'+id,d.revoked?'':badge(roles[d.role]),'neutral')
+}
+function issues(){
+ const list=[], c=state.certificate, w=state.webdav
+ const add=(ic,name,sub,action,tone='warn')=>list.push({ic,name,sub,action,tone})
+ if(c.configured&&!c.busy&&(!certified(c)||c.failed||/失败/.test(c.stage)))add('cert',c.stage,c.hint||'请核对域名和签发进度。','cert-main',c.failed||/失败/.test(c.stage)?'warn':'')
+ if(state.pending)add('handoff',state.pending.frozen?'写回已冻结':'等待写回确认',state.pending.device+' · 第 '+state.pending.rev+' 版','handoff',state.pending.frozen?'warn':'')
+ if(state.services.broken)add('services','无法加载转发配置','请核对原项目地址和私有卷。','services')
+ serviceList().forEach((r,i)=>{
+  if(r.cleanup||r.spec.enabled&&(r.problem||r.certificate.failed||(!r.ready&&!r.certificate.busy)))add('services',r.spec.name,r.problem?message[r.problem]:r.cleanup?'仍有证书验证记录需要清理。':r.certificate.hint||r.certificate.stage,'route:'+i,r.problem||r.certificate.failed||r.cleanup?'warn':'')
+ })
+ if(w.issue!=='unmapped'&&(w.issue||w.enabled&&(!w.ready||w.problem)))add('webdav','旧 WebDAV 入口需检查',message[w.problem]||'请核对旧端口和内网证书。','legacy')
+ const p=state.ports
+ if(p.broken||p.book.pending||p.book.rules?.some(r=>r.state==='partial'))add('router','防火墙待核对','请重新读取 AX9000 配置。','ports')
+ return list
+}
+function issueRows(items){
+ return items.map(x=>line(x.ic,x.name,x.sub,x.action,'',x.tone)).join('')
 }
 function overview(){
- const c=state.certificate, dev=active()
- return `${metrics()}
- <section class="connection"><div class="grow"><div class="row"><h2>${c.ready?'HTTPS 同步地址':c.busy?'正在申请证书':c.configured?'等待有效证书':'配置同步域名'}</h2>${c.ready?badge('可用','good'):hintStatus(c)}</div>
- <p>${c.ready?esc(endpoint()):c.hint?esc(c.hint):'设置阿里云 DNS 凭据后，服务会自动申请和续签证书。'}</p></div>
- ${c.ready?button('复制同步地址','copy-url','copy','ghost'):button(c.configured?'查看进度':'配置域名与证书','cert','arrow','primary')}</section>
- ${state.pending?info('有一笔写回需要关注','请在同步诊断中核对状态。切勿在另一台电脑重复执行。','warn'):''}
- <div class="grid home">${card('已配对设备',dev.length?deviceRows(dev.slice(0,4),false):empty('尚未配对设备','为每台电脑和手机分别创建一个令牌。','devices'),button('设备管理','devices','arrow','text'))}
- ${card('证书状态',dl([['当前进度',hintStatus(c)],['同步域名',esc(c.domain||'未配置')],['有效期至',date(c.expires)],['下次检查',c.next?fmt(c.next):'待配置']]),button('管理','cert','arrow','text'))}</div>
- ${card('近期动态',history(3),button('全部诊断','diagnostics','arrow','text'))}`
-}
-function certificate(){
- const c=state.certificate
- return `<div class="grid uneven"><div class="stack">${card('同步域名',`<form data-form="configure">
- ${field('完整域名','domain','text',`required maxlength="253" placeholder="sync.layolink.com" value="${esc(c.domain)}"`,'保留绿联 DDNS 对 AAAA 的更新，此处不含端口和协议。')}
- ${field('阿里云解析区','zone','text',`required maxlength="253" placeholder="layolink.com" value="${esc(c.zone)}"`)}
- <div class="divider"></div><h3>专用 RAM 凭据</h3><p>仅授权该解析区的 AddDomainRecord 和 DeleteDomainRecord。${c.configured?'保留现有凭据时，两项均留空。':''}</p>
- ${field('AccessKey ID','access','password',`autocomplete="off" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
- ${field('AccessKey Secret','secret','password',`autocomplete="new-password" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
- ${field('DNS 传播等待时间（秒）','wait','number',`min="30" max="1800" required value="${c.wait||180}"`,'建议 180 秒。验证超时可增至 600 秒。')}
- <label class="check"><input type="checkbox" required name="accepted" ${c.accepted?'checked':''}><span>我同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer noopener">Let's Encrypt 服务协议</a>，授权自动签发和续签，并知悉域名将公开到证书透明度日志。</span></label>
- ${primary('保存并检查证书')}</form>`)}</div>
- <div class="stack"><div id="cert-status">${certificateStatus()}</div>
- ${info('仅使用 DNS-01','只增删本次挑战的 TXT 记录。无需开放 80 或 443，公网只需同步端口。')}
- ${card('签发记录',`<div id="cert-log">${history(6)}</div>`)}</div></div>`
-}
-function certificateStatus(){
- const c=state.certificate
- return card('自动续签',`<p class="explain">${esc(c.hint||'保存后自动检查。剩余有效期不超过总寿命三分之一时续签。')}</p>${dl([['正在服务',esc(c.ready?c.serving:'未启用')],['有效期至',date(c.expires)],['下次检查',c.next?fmt(c.next):'待配置']])}
- ${c.configured&&!c.busy?button('立即检查','renew','refresh','ghost'):''}` ,hintStatus(c))
+ const c=state.certificate, devices=active(), first=!certified(c)&&!devices.length&&!state.last, needDevice=certified(c)&&!devices.length
+ if(first||needDevice){
+  const wait=first&&c.configured
+  const next=first?(wait?'查看签发进度':'配置域名与证书'):'添加设备'
+  const heading=needDevice?'连接第一台设备':wait?(c.failed?'检查证书签发':'正在准备同步入口'):'设置同步地址'
+  const sub=needDevice?endpoint():wait?(c.hint||c.stage):'填写绿联 DDNS 域名，后台会自动申请和续签证书。'
+  return `<section class="welcome card"><span class="stepcount">首次设置 · ${first?1:2} / 2</span>
+  <div class="steps"><i></i><i class="${needDevice?'on':''}"></i></div>
+  ${tile(needDevice?'devices':'cert')}<h2>${heading}</h2><p>${esc(sub)}</p>
+  ${button(next,needDevice?'add':wait?'cert-main':'config','arrow','primary')}</section>`
+ }
+ const problems=issues(), warning=!certified(c)||!!state.pending?.frozen
+ const status=!certified(c)?c.busy?'证书签发中':'同步入口待配置':state.pending?.frozen?'写回已冻结':state.pending?'等待写回确认':state.last?'同步服务已就绪':'等待设备连接'
+ const recent=devices.slice().sort((a,b)=>(Date.parse(b.last)||0)-(Date.parse(a.last)||0)).slice(0,4)
+ const numbers=[['同步版本',state.rev,'handoff'],['已配对设备',devices.length,'devices'],['已启用转发',serviceList().filter(r=>r.spec.enabled).length+Number(!!state.webdav.enabled),'services']]
+ return `<section class="summary card"><div class="summary-head">${tile(warning?'alert':'diagnostics',warning?'warn':'good')}
+ <div class="grow"><h2>${status}</h2><p>${state.last?'最近访问 '+fmt(state.last):'本次启动后暂无同步请求'}</p></div>
+ ${certified(c)?button('复制同步地址','copy-url','copy','ghost'):button('查看证书','cert-main','cert','ghost')}</div>
+ <div class="numbers">${numbers.map(([key,value,target])=>`<button data-do="${target}" type="button"><span>${key}${more()}</span><strong>${esc(value)}</strong></button>`).join('')}</div></section>
+ ${problems.length?card('当前事项',issueRows(problems.slice(0,3)),problems.length>3?button('全部 '+problems.length,'diagnostics','','text'):''):''}
+ <div class="grid">${card('最近设备',recent.length?recent.map(deviceLine).join(''):empty('暂无设备','请到同步管理添加设备。','devices'),button('管理','devices','next','text after'))}
+ ${card('近期日志',eventList(state.events.slice(0,4),true),button('全部日志','diagnostics','next','text after'))}</div>`
 }
 function devices(){
- return `${card('设备列表',state.devices.length?deviceRows(state.devices,true):empty('添加第一台设备','请选择对应的设备类型，每台设备使用独立令牌。','devices'),button('添加设备','add','plus','primary'))}
- ${info('配对顺序','空库只由一台资料完整的桌面初始化，再连接另一台桌面和 iPhone。原库升级请沿用旧令牌。撤销不会远程抹除设备已下载的数据。')}
- ${state.certificate.ready?card('客户端地址',`<div class="row"><code class="grow">${esc(endpoint())}</code>${button('复制','copy-url','copy')}</div>`):''}`
+ const rows=active(),disabled=state.devices.filter(d=>d.revoked)
+ const actions='<div class="device-actions">'+(certified(state.certificate)?button('复制同步地址','copy-url','copy','ghost'):'')+button('添加设备','add','plus','primary')+'</div>'
+ return card(caption('已配对设备',rows.length+' 台'),rows.length?rows.map(deviceLine).join(''):empty('暂无设备','添加设备后，通过专属令牌连接。','devices'),actions)+
+ block(line('handoff','写回状态',null,'handoff',badge(state.pending?'待确认':state.held?'已预约':'可用',state.pending?'warn':'good')))+
+ (disabled.length?help('已撤销的设备（'+disabled.length+'）',disabled.map(deviceLine).join('')):'')
+}
+function device(){
+ const d=state.devices.find(item=>item.id===current.device)
+ if(!d)return missing('devices')
+ const ix=state.devices.indexOf(d)
+ return narrow(card(esc(d.id),dl([['同步权限',esc(roles[d.role])],['上次访问',fmt(d.last)],['设备游标',esc(d.n)]]),badge(d.revoked?'已撤销':'已配对',d.revoked?'':'good'))+
+ (!d.revoked?block(line('edit','更改权限','','role:'+ix)+line('trash','撤销设备','','revoke:'+ix,'','danger')):''))
+}
+function pair(){
+ const intro=state.rev?'在新设备的同步设置中填写服务地址和本次生成的令牌。已有设备继续使用原令牌。':'为第一台设备生成专属令牌。其他设备连接时，请沿用同一套配对密钥。'
+ return narrow(card('设备信息',`<form data-form="register" data-draft>
+ ${field('设备名称','id','text','required maxlength="64" placeholder="例如，家中的电脑" autocomplete="off"')}
+ <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
+ <p>${intro}</p>${primary('生成设备令牌')}</form>`))
+}
+function handoff(){
+ const p=state.pending,held=state.held
+ return narrow(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['当前版本',state.rev],['已确认版本',state.confirmed],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
+ (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''))+
+ block(line('diagnostics','查看同步日志','','filter-sync')))
+}
+const categories={all:'全部',sync:'同步',service:'转发',cert:'证书',ports:'防火墙',system:'系统'}
+function category(e){
+ if(e.domain||/^证书|TXT|ACME|DNS|验证|^本地预检|^签发|^生成私钥/.test(e.stage))return 'cert'
+ if(/服务转发|WebDAV/.test(e.stage))return 'service'
+ if(/端口|防火墙/.test(e.stage))return 'ports'
+ if(/同步|设备|写回/.test(e.stage))return 'sync'
+ return 'system'
+}
+function eventList(events,compact=false){
+ return events.length?`<ol class="events ${compact?'brief':''}">${events.map(e=>`<li class="${/失败|冲突|异常|存储/.test(e.stage)?'warning':''}">
+ <div class="top"><b>${esc(compact&&e.stage==='同步冲突'?'发生过同步冲突':e.stage)}</b><time>${shortTime(e.at)}</time></div>
+ ${e.domain?'<small>'+esc(e.domain)+'</small>':''}${compact?'':`<p>${esc(e.msg)}</p>`}</li>`).join('')}</ol>`:empty('暂无记录','本次运行还没有符合条件的事件。','clock')
 }
 function diagnostics(){
- const p=state.pending, held=state.held
- return `${metrics()}<div class="grid">${card('写回互斥',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
- (p?`<div class="explain">${p.frozen?'已写入时，请在桌面桥核对回读结果。仅在确认从未写入时才能解除。':'中断的写回不会自动转交。请先由原设备核对，设备丢失时可冻结。'}</div>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''))}
- ${card('服务信息',dl([['运行版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2']]))}</div>
- ${card('脱敏事件日志',history(),'<small>本次启动 · 最近 80 条</small>')}`
+ const currentIssues=issues()
+ const events=state.events.filter(e=>(filter==='all'||category(e)===filter)&&(!logDomain||e.domain===logDomain))
+ const picker=`<div class="filters"><label><span class="sr">日志分类</span><select id="log-filter">${Object.entries(categories).map(([k,v])=>`<option value="${k}" ${k===filter?'selected':''}>${v}</option>`).join('')}</select></label>${filter==='cert'?domainPicker():''}</div>`
+ return (currentIssues.length?card('当前事项',issueRows(currentIssues)):block(`<div class="line static">${tile('pulse','good')}<span><b>暂无待处理问题</b><small>以下日志包含本次启动以来的历史记录。</small></span></div>`))+
+ card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
+}
+function system(){
+ return narrow(block(line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
+ block(line('security','管理安全','','security')+line('about','服务信息','','about','<small>'+esc(release)+'</small>'))+button('退出登录','logout','','full ghost'))
+}
+function about(){
+ return narrow(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]])))
 }
 function backup(){
- return `<div class="grid">${card('下载加密备份',`<p>保存 SQLite 快照，包括同步记录、设备摘要与写回状态。管理密码、RAM 凭据和证书不在备份中。</p><form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}${primary('下载加密备份')}</form>`)}
- ${card('从备份恢复',`<p>仅限灾备。恢复后将撤销全部设备令牌、重置游标并冻结未决写回。旧项目升级请用只读迁移。</p>
- <form data-form="restore">${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
- <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复')}</form>`)}</div>
- ${state.previous?card('恢复前的副本','<p>仅保留最近一次恢复前的数据库，使用当次恢复时的备份口令解密。</p>',button('下载副本','previous','backup','ghost')):''}
- ${info('请单独保管备份口令','备份使用 age 加密。请将文件和口令分开保存。恢复前会自动生成加密副本，保存在私有配置卷中。')}`
+ return narrow(card('下载加密备份',`<form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}
+ <p>口令需与管理密码不同。请将口令与备份文件分开保存。</p>${primary('下载加密备份')}</form>`)+
+ block((state.previous?line('backup','下载恢复前的副本','使用上次恢复时的备份口令解密。','previous'):'')+line('upload','从备份恢复','','restore'))+
+ help('备份中有哪些内容？','<p>加密快照包含同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则单独保存在配置卷中。</p>'))
+}
+function restore(){
+ return narrow(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
+ ${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
+ <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复')}</form>`))
 }
 function security(){
- return `<div class="grid">${card('修改管理密码',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}${primary('修改并生成新恢复码')}</form>`)}
- <div class="stack">${info('管理入口','只允许局域网 IPv4 访问。请勿将管理端口转发到公网。首次访问时核对容器日志中的 SHA-256 指纹。')}
- ${card('会话与恢复码','<p>登录后日常操作无需重复输入管理密码。30 分钟无操作或登录满 8 小时需要重新登录。修改密码会退出其他会话，原恢复码同时失效。</p>',button('退出登录','logout','logout','ghost'))}</div></div>`
+ return narrow(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost'))
 }
-const renderers={overview,cert:certificate,ports:portView,webdav:davView,devices,diagnostics,backup,security}
-function paint(){
- if(!document.querySelector('#view'))shell()
- document.querySelector('#title').textContent=titles[page]
- document.querySelector('#crumb').textContent=titles[page]
- document.querySelector('#headerAction').innerHTML=page==='ports'?portHeader():page==='overview'?button('添加设备','add','plus','primary'):''
- document.querySelectorAll('.navitem').forEach(b=>b.setAttribute('aria-current',b.dataset.do===page?'page':'false'))
- document.querySelector('#view').innerHTML=renderers[page]()
+function change(){
+ return narrow(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码')}</form>`))
 }
+
+
+const renderers={overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,about,change}
+const formPages=['editService','confirmService','pair','config','backup','restore','change']
 async function refresh(touch=false,preserve=false){
- const ticket=csrf
+ const ticket=csrf,seq=++refreshID,from=current
  const data=await api('status',{touch})
- if(ticket!==csrf||!csrf)return
- const samePorts=state?.ports?.book?.revision===data.ports?.book?.revision&&(page==='ports'||page==='webdav'&&JSON.stringify(state?.webdav)===JSON.stringify(data.webdav))
+ if(ticket!==csrf||!csrf||seq!==refreshID)return
+ if(preserve&&(!touch&&(busy||modal.open)||current!==from))return
+ const changed=JSON.stringify(data)!==JSON.stringify(state)
  state=data
- if(preserve&&samePorts)return
- if(preserve&&page==='cert'&&document.querySelector('#cert-status')){
-  document.querySelector('#cert-status').innerHTML=certificateStatus()
-  document.querySelector('#cert-log').innerHTML=history(6)
- }else if(!preserve||['overview','diagnostics','devices','ports','webdav'].includes(page))paint()
+ if(!preserve){paint();return}
+ if(!changed||formPages.includes(page))return
+ const expanded=[...app.querySelectorAll('details[open] summary')].map(n=>n.textContent)
+ const focused=document.activeElement?.dataset.do
+ const y=window.scrollY
+ paint()
+ for(const el of app.querySelectorAll('details summary'))if(expanded.includes(el.textContent))el.parentElement.open=true
+ if(focused)[...app.querySelectorAll('button[data-do]')].find(n=>n.dataset.do===focused&&n.offsetWidth)?.focus({preventScroll:true})
+ window.scrollTo(0,y)
 }
+async function copyText(value){
+ try{await navigator.clipboard.writeText(value);notify('地址已复制')}
+ catch{dialog('复制地址','<p>请长按或选中下方地址复制。</p><code class="secret">'+esc(value)+'</code>')}
+}
+document.addEventListener('input',e=>{
+ if(e.target.closest('form[data-form=service]'))updateServiceForm()
+})
+document.addEventListener('change',e=>{
+ if(e.target.id==='log-filter'){filter=e.target.value;logDomain=''}
+ else if(e.target.id==='domain-filter')logDomain=e.target.value
+ else return
+ paint()
+ document.getElementById(e.target.id)?.focus({preventScroll:true})
+})
 async function act(action){
  const [type,ix]=action.split(':')
- if(Object.hasOwn(titles,type)){page=type;paint();window.scrollTo(0,0);await refresh(true,true);return}
+ if(type==='back'){back();return}
+ if(type==='device')return go('device','',false,{device:state.devices[Number(ix)].id})
+ if(type==='route')return go('route',serviceList()[Number(ix)].spec.domain)
+ if(type==='cert-main')return state.certificate.configured?go('certDetail',state.certificate.domain):go('config')
+ if(type==='choose')return go('editService','',false,{kind:ix})
+ if(type==='filter-sync'||type==='filter-cert'){
+  filter=type.slice(7)
+  logDomain=filter==='cert'?current.arg:''
+  go('diagnostics')
+  return
+ }
+ if(type.startsWith('service-'))return serviceAction(type,ix)
+ if(Object.hasOwn(titles,type)){
+  if(type==='diagnostics'){filter='all';logDomain=''}
+  if(type===page&&Object.hasOwn(tabs,type)){window.scrollTo(0,0);return}
+  go(type)
+  await refresh(true,true)
+  return
+ }
  if(type.startsWith('dav-')){await davAct(type);return}
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
  if(type==='cancel'){closeModal();return}
- if(type==='logout'){await api('logout');csrf='';state=null;page='overview';auth('login');return}
+ if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
  if(type==='copy-url'||type==='copy-secret'){
   try{await navigator.clipboard.writeText(type==='copy-url'?endpoint():document.querySelector('#once').textContent)}
@@ -218,7 +407,7 @@ async function act(action){
   else notify('已复制，请注意剪贴板安全')
   return
  }
- if(type==='add'){pairForm();return}
+ if(type==='add')return go('pair')
  if(type==='renew'){await api('renew');await refresh(true,true);notify('已安排证书检查');return}
  if(type==='previous'){confirmAction(type,'下载恢复前副本','请使用当次恢复时填写的备份口令解密。','下载副本');return}
  if(type==='revoke'||type==='role'){
@@ -243,6 +432,7 @@ document.addEventListener('submit',async e=>{
  const out=form.querySelector('.error'),submit=form.querySelector('[type=submit]')
  out.hidden=true;busy=true;document.body.setAttribute('aria-busy','true');submit.disabled=true;submit.setAttribute('aria-busy','true')
  try{
+  if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
   if(cmd==='ports')portPayload(b)
   if(cmd==='configure'){b.wait=Number(b.wait);b.accepted=!!b.accepted}
@@ -264,17 +454,21 @@ document.addEventListener('submit',async e=>{
   }
   const result=await reply
   if(result.csrf)csrf=result.csrf
-  if(['claim','reset','login'].includes(cmd))page='overview'
+  if(['claim','reset','login'].includes(cmd)){page='overview';current=frame(page);window.history.replaceState({entry:current.id},'')}
   form.reset();closeModal()
   if(cmd==='webdav'&&b.operation==='inspect'){davDialog('enable',result);return}
-  if(cmd==='webdav')notify(b.operation==='enable'?'已启用 WebDAV 转发，请核对防火墙规则':'已停用 WebDAV 转发')
+  if(cmd==='webdav')notify(b.operation==='enable'?'旧入口已启用，请核对防火墙规则':'旧入口已停用')
   else if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
   else if(cmd==='ports')notify(({inspect:'已核对路由器配置和运行状态',open:'已放行并核对规则',close:'已撤销并核对规则',forget:'已移除本地记录'})[b.operation])
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')
-  // Downloading does not change any form. A late status render would clear
-  // the restore file chosen immediately after saving a backup.
-  if(cmd!=='backup'&&cmd!=='previous')await refresh(true)
+  if(!['backup','previous'].includes(cmd)){
+   await refresh(true)
+   if(cmd==='register')go('devices','',true)
+   if(cmd==='password')go('security','',true)
+   if(cmd==='restore')go('backup','',true)
+   if(cmd==='configure'){go('cert','',true);go('certDetail',state.certificate.domain)}
+  }
  }catch(err){
   if(cmd==='ports'){
    for(const el of form.querySelectorAll('input[type=password]'))el.value=''
@@ -295,7 +489,7 @@ document.addEventListener('submit',async e=>{
 async function boot(){
  try{
   const s=await api('session');version=s.version;release=s.release&&s.release!=='development'?s.release:version==='development'?'测试版本':version.slice(0,7);csrf=s.csrf
-  if(csrf)await refresh(true)
+  if(csrf){window.history.replaceState({entry:current.id},'');await refresh(true)}
   else auth(s.claimed?'login':'claim')
  }catch(e){app.innerHTML=`<div class="empty"><h2>无法连接管理服务</h2><p>${esc(e.message)}</p><a href="/">重新连接</a></div>`}
 }
