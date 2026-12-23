@@ -6,3 +6,9 @@ data/
 *.json
 .env
 *.key
+
+.testenv/
+__pycache__/
+secrets/
+*.pem
+*.zip

@@ -1,0 +1,14 @@
+services:
+  issuer:
+    restart: "no"
+    command: ["python","-Bu","test_https.py"]
+    environment:
+      COMPOSE_TEST: isolated
+    volumes:
+      - ${TEST_SCRIPT:?}:/app/test_https.py:ro
+  sync:
+    restart: "no"
+    environment:
+      NODE_EXTRA_CA_CERTS: /tls/test-ca.pem
+    extra_hosts:
+      - "sync.example.test:127.0.0.1"

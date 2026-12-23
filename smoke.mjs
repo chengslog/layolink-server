@@ -21,7 +21,8 @@ async function call(route,body={},authorized=true,expected=authorized?200:401){
   const headers={'content-type':'application/json'}
   if(authorized) headers.authorization='Bearer '+(authorized===true?token:
     readFileSync('/data/'+createHash('sha256').update(authorized).digest('hex')+'.token','utf8'))
-  const r=await fetch('http://127.0.0.1:8787/v1/'+route,{method:'POST',headers,body:JSON.stringify(body)})
+  const base=process.env.SMOKE_TLS==='1'?'https://sync.example.test:8443':'http://127.0.0.1:8787'
+  const r=await fetch(base+'/v1/'+route,{method:'POST',headers,body:JSON.stringify(body)})
   assert.equal(r.status,expected)
   return r.json()
 }

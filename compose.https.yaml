@@ -1,0 +1,58 @@
+services:
+  issuer:
+    platform: linux/amd64
+    build: ./issuer
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777,noexec,nosuid,nodev,size=16m"]
+    environment:
+      TLS_DOMAIN: ${TLS_DOMAIN:?set TLS_DOMAIN}
+      ALIDNS_ZONE: ${ALIDNS_ZONE:?set ALIDNS_ZONE}
+      ACCEPT_LE_TOS: ${ACCEPT_LE_TOS:?set ACCEPT_LE_TOS}
+      DNS_WAIT: ${DNS_WAIT:-180}
+    secrets: [alidns]
+    volumes:
+      - acme_state:/state
+      - tls_bundle:/tls
+    logging: &logs
+      options: {max-size: "5m", max-file: "2"}
+  sync:
+    depends_on: [issuer]
+    platform: linux/amd64
+    build: .
+    command: ["node","server.mjs","https"]
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 768m
+    environment:
+      TLS_DOMAIN: ${TLS_DOMAIN:?set TLS_DOMAIN}
+      HOST: "0.0.0.0"
+      PORT: "8443"
+    ports:
+      - "[${HTTPS_IPV6:-::}]:${HTTPS_PORT:-18443}:8443/tcp"
+    volumes:
+      - sync_data:/data
+      - tls_bundle:/tls:ro
+    healthcheck:
+      test: ["CMD","node","tls.mjs","probe"]
+      start_period: 6m
+      interval: 30s
+      timeout: 8s
+      retries: 3
+    logging: *logs
+secrets:
+  alidns:
+    file: ./secrets/alidns
+volumes:
+  sync_data: {}
+  acme_state: {}
+  tls_bundle: {}

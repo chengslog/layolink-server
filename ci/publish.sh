@@ -23,35 +23,51 @@ push_image() {
   digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
   [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 }
-original=$(docker image inspect --format '{{.Id}}' "$tag")
-push_image "$tag"
-published="$digest"
-bash ci/visibility.sh after
+test "$ISSUER_IMAGE" = "$image:issuer-sha-$GITHUB_SHA"
 anon="$RUNNER_TEMP/anonymous"
 mkdir -m 700 "$anon"
-if docker --config "$anon" pull "$image@$published" > "$RUNNER_TEMP/anonymous.log" 2>&1; then
-  echo 'Unexpected anonymous access'
-  exit 1
-fi
-grep -Eiq 'denied|unauthorized|forbidden' "$RUNNER_TEMP/anonymous.log"
-echo 'Anonymous pull denied'
-docker image rm "$tag"
-docker pull "$image@$published"
-test "$(docker image inspect --format '{{.Id}}' "$image@$published")" = "$original"
-source_url=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$image@$published")
-test "$source_url" = "https://github.com/$GITHUB_REPOSITORY"
-echo "Repo-scoped push and digest pull passed, source=$source_url"
-LAYOLINK_IMAGE="$image@$published" bash ci/check-image.sh
+publish_candidate() {
+  local candidate="$1" original ref
+  original=$(docker image inspect --format '{{.Id}}' "$candidate")
+  bash ci/visibility.sh after
+  push_image "$candidate"
+  ref="$image@$digest"
+  bash ci/visibility.sh after
+  if docker --config "$anon" pull "$ref" > "$RUNNER_TEMP/anonymous.log" 2>&1; then
+    echo 'Unexpected anonymous access'
+    exit 1
+  fi
+  grep -Eiq 'denied|unauthorized|forbidden' "$RUNNER_TEMP/anonymous.log"
+  echo "Anonymous pull denied for $candidate"
+  docker image rm "$candidate"
+  docker pull "$ref"
+  test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$original"
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = linux/amd64
+  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$ref")" = "https://github.com/$GITHUB_REPOSITORY"
+  test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+  echo "Verified $candidate $ref"
+}
+publish_candidate "$tag"
+export LAYOLINK_IMAGE="$image@$digest"
+publish_candidate "$ISSUER_IMAGE"
+export ISSUER_IMAGE="$image@$digest"
+test "$LAYOLINK_IMAGE" != "$ISSUER_IMAGE"
+bash ci/check-image.sh
+bash ci/https.sh
+bash ci/bundle.sh dist
+test "$(grep -Ec 'image: ghcr.io/chengslog/layolink-server@sha256:[a-f0-9]{64}$' dist/compose.yaml)" = 2
+promote() {
+  bash ci/visibility.sh after
+  docker tag "$1" "$image:$2"
+  push_image "$image:$2"
+  test "$image@$digest" = "$1"
+}
+promote "$ISSUER_IMAGE" issuer
+promote "$LAYOLINK_IMAGE" latest
 bash ci/visibility.sh after
-docker tag "$image@$published" "$image:latest"
-push_image "$image:latest"
-test "$published" = "$digest"
-bash ci/visibility.sh after
-echo "Verified $image@$published"
 {
   echo '### Linux amd64 · private GHCR'
-  echo "- $tag"
-  echo "- $image:latest"
-  echo "- $image@$published"
-  echo '- Package private, repository access and source verified, anonymous pull denied, authenticated digest and Compose restart passed.'
+  echo "- $tag (latest) $LAYOLINK_IMAGE"
+  echo "- $image:issuer-sha-$GITHUB_SHA (issuer) $ISSUER_IMAGE"
+  echo '- Private package, anonymous pull denied, authenticated digest pulls, isolated TLS and Compose restart passed.'
 } >> "$GITHUB_STEP_SUMMARY"

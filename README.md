@@ -1,5 +1,7 @@
 # 叠应 LayoLink Server
 
+**绿联直连 HTTPS**　使用 [DNS-01 自动申请、续签与回滚说明](HTTPS.md) 和独立的 [compose.https.yaml](compose.https.yaml)。下方原部署方式仍适用于已有反向代理。
+
 **已有卷升级** 请先看[绿联升级及回退](UPGRADE.md)和[双桌面交接](HANDOFF.md)。协议 2 需配套桌面桥，旧版 272f2e9 只允许一个 writer。
 
 面向绿联 DXP4800 的单户同步服务，使用 Linux amd64 和独立 SQLite 卷。NAS 在线时无需保持电脑开机。原思源仓库、WebDAV 和插件目录均无需挂载。

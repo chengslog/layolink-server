@@ -137,7 +137,8 @@ function send(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'})
   res.end(json(data))
 }
-const server=createServer({requestTimeout:30000,headersTimeout:10000},async(req,res)=>{
+const options={requestTimeout:30000,headersTimeout:10000}
+const handler=async(req,res)=>{
   try {
     if(req.url==='/health'&&req.method==='GET'){
       head()
@@ -160,10 +161,14 @@ const server=createServer({requestTimeout:30000,headersTimeout:10000},async(req,
     const bad=e instanceof TypeError||e instanceof SyntaxError||e instanceof RangeError
     send(res,bad?400:503,{error:bad?'invalid':'unavailable'})
   }
-})
+}
 const [cmd='serve',arg,role]=process.argv.slice(2)
 try{
-  if(cmd==='serve'){
+  if(cmd==='https'){
+    const {serve}=await import('./tls.mjs')
+    await serve(options,handler)
+  }else if(cmd==='serve'){
+    const server=createServer(options,handler)
     server.maxConnections=64
     server.listen(Number(process.env.PORT??8787),process.env.HOST??'127.0.0.1',()=>console.log('ready',server.address().port))
   }else if(cmd==='register'){
