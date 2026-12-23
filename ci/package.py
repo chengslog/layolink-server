@@ -1,4 +1,4 @@
-"""Build a credential-free, offline, digest-pinned GUI installation bundle."""
+"""Build one-service manifests for the stable channel and a pinned fallback."""
 import base64
 import hashlib
 import json
@@ -12,22 +12,26 @@ IMAGE = "ghcr.io/chengslog/layolink-server"
 SOURCE = Path(__file__).resolve().parent.parent
 
 
-def render(image, migration=False):
-    assert re.fullmatch(re.escape(IMAGE) + r"(@sha256:[0-9a-f]{64}|:go-sha-[0-9a-f]{40}|:go)", image)
+def render(image, migration=False, *, include_tls=True):
+    assert re.fullmatch(re.escape(IMAGE) + r"(@sha256:[0-9a-f]{64}|:go-sha-[0-9a-f]{40}|:go|:latest)", image)
     text = (SOURCE / "compose.yaml").read_text(encoding="utf-8").rstrip() + "\n"
-    assert text.count(IMAGE + ":go") == 1
-    text = text.replace(IMAGE + ":go", image)
+    assert text.count(IMAGE + ":latest") == 1
+    text = text.replace(IMAGE + ":latest", image)
+    if image != IMAGE + ":latest":
+        text = text.replace("    pull_policy: always\n", "")
     if migration:
-        text = "# 旧项目请先停止。核对文末原数据卷、证书卷名称，保持只读。\n" + text
+        text = "# 先停旧项目，使用全新项目名。核对文末原卷名称，保持只读。\n" + text
         text = text.replace("    environment:\n", '    environment:\n      IMPORT_LEGACY: "yes"\n')
-        text = text.replace("    logging:\n", """      - legacy_data:/legacy:ro
-      - legacy_tls:/legacy-tls:ro
-    logging:
-""")
+        mounts = "      - legacy_data:/legacy:ro\n"
+        if include_tls:
+            mounts += "      - legacy_tls:/legacy-tls:ro\n"
+        text = text.replace("    logging:\n", mounts + "    logging:\n")
         text += """  legacy_data:
     external: true
     name: layolink_sync_data
-  legacy_tls:
+"""
+        if include_tls:
+            text += """  legacy_tls:
     external: true
     name: layolink_tls_bundle
 """
@@ -35,15 +39,16 @@ def render(image, migration=False):
 
 
 def package(path, image, revision):
-    assert re.fullmatch(IMAGE + r"@sha256:[0-9a-f]{64}", image)
+    assert re.fullmatch(re.escape(IMAGE) + r"@sha256:[0-9a-f]{64}", image)
     assert re.fullmatch("[a-f0-9]{40}", revision)
     path.mkdir(exist_ok=False, parents=True)
-    fresh = render(image)
-    migration = render(image, True)
+    templates = [[render(ref), render(ref, True), render(ref, True, include_tls=False)]
+                 for ref in (IMAGE + ":latest", image)]
     logo = base64.b64encode((SOURCE / "web/logo-horizontal.svg").read_bytes()).decode()
     html = (SOURCE / "ci/installer.html").read_text(encoding="utf-8")
-    html = html.replace("@@LOGO@@", logo).replace("@@TEMPLATES@@", json.dumps([fresh, migration], ensure_ascii=False))
-    for name, data in {"compose.yaml": fresh, "compose.migrate.yaml": migration,
+    html = html.replace("@@LOGO@@", logo).replace("@@TEMPLATES@@", json.dumps(templates, ensure_ascii=False))
+    for name, data in {"compose.yaml": templates[0][0], "compose.migrate.yaml": templates[0][1],
+                       "compose.migrate-data.yaml": templates[0][2], "compose.pinned.yaml": templates[1][0],
                        "install.html": html, "REVISION": revision + "\n", "IMAGE": image + "\n"}.items():
         (path / name).write_bytes(data.encode())
     for name in ["INSTALL.md", "BRAND.md"]:

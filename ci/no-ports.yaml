@@ -1,6 +1,0 @@
-services:
-  sync:
-    ports: !reset []
-networks:
-  default:
-    internal: true

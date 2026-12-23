@@ -10,9 +10,11 @@ from playwright.sync_api import sync_playwright
 from package import IMAGE, package
 
 
-def validate(page, directory, image, migration):
+def validate(page, directory, image, mode):
     body = page.locator("#yaml").input_value()
     assert image in body and ":go" not in body and not page.locator("#copy").is_disabled()
+    page.locator("#copy").click()
+    page.wait_for_function("window.copied===document.querySelector('#yaml').value")
     file = directory / "generated.yaml"
     file.write_bytes(body.encode("utf8"))
     command = [os.environ["COMPOSE_BIN"]] if os.getenv("COMPOSE_BIN") else ["docker", "compose"]
@@ -20,17 +22,19 @@ def validate(page, directory, image, migration):
     assert list(model["services"]) == ["layolink"]
     app = model["services"]["layolink"]
     assert app["image"] == image and app["platform"] == "linux/amd64"
+    assert (app.get("pull_policy") == "always") == image.endswith(":latest")
     assert not app.get("build") and not app.get("secrets")
     assert app["user"] == "1000:1000" and app["read_only"]
     assert app["environment"]["ADMIN_IP"] == "10.23.4.57" and app["environment"]["HTTPS_PORT"] == "20443"
     assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == {
         ("10.23.4.57", "18444", 18444), ("::", "20443", 8443)}
     assert {v["target"] for v in app["volumes"] if not v.get("read_only")} == {"/private", "/data"}
-    if migration:
+    if mode:
         assert app["environment"]["IMPORT_LEGACY"] == "yes"
-        assert {v["target"] for v in app["volumes"] if v.get("read_only")} == {"/legacy", "/legacy-tls"}
-        assert {v["name"] for v in model["volumes"].values() if v.get("external")} == {
-            "test18443_sync_data", "001"}
+        mounts = {"/legacy", "/legacy-tls"} if mode == 1 else {"/legacy"}
+        assert {v["target"] for v in app["volumes"] if v.get("read_only")} == mounts
+        names = {"test18443_sync_data", "001"} if mode == 1 else {"test18443_sync_data"}
+        assert {v["name"] for v in model["volumes"].values() if v.get("external")} == names
     else:
         assert len(app["volumes"]) == 2 and "IMPORT_LEGACY" not in app["environment"]
 
@@ -45,7 +49,9 @@ def run():
             page = browser.new_page(viewport={"width": 1440, "height": 960})
             page.set_default_timeout(5000)
             page.context.set_offline(True)
+            page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>{window.copied=s}}})")
             page.goto((folder / "install.html").as_uri())
+            assert page.locator("#channel").input_value()=="0"
             assert page.locator("img").evaluate("el=>el.naturalWidth===1502")
             assert page.locator("#copy").is_disabled()
             for address in ("1.1.1.1", "::", "localhost", "10.256.3.4", "127.0.0.1", "192.168.1.2#"):
@@ -56,14 +62,19 @@ def run():
                 page.locator("#port").fill(port)
                 assert page.locator("#copy").is_disabled()
             page.locator("#port").fill("20443")
-            validate(page, folder, image, False)
+            validate(page, folder, IMAGE + ":latest", 0)
             page.locator("#mode").select_option("1")
             for bad in ("", "abc:def", "abc#def", "../../data", "layolink_tls_bundle"):
                 page.locator("#db").fill(bad)
                 assert page.locator("#copy").is_disabled()
             page.locator("#db").fill("test18443_sync_data")
             page.locator("#tls").fill("001")
-            validate(page, folder, image, True)
+            for channel, ref in [("0", IMAGE + ":latest"), ("1", image)]:
+                page.locator("#channel").select_option(channel)
+                for mode in (1,2,0):
+                    page.locator("#mode").select_option(str(mode))
+                    assert page.locator("#tls-field").is_visible() == (mode == 1)
+                    validate(page, folder, ref, mode)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             print("PASS offline GUI installer, validation, immutable digest, IPv6 and read-only migration manifests")

@@ -19,6 +19,8 @@ jobs:
     if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/main' && github.event.repository.private == true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.promote.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -74,7 +76,8 @@ jobs:
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" -t "$LAYOLINK_IMAGE" .
           sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
           python ci/container.py
-      - name: Publish private SHA, pull by digest, retest and promote
+      - name: Publish private fixed version, retest by digest and promote go and latest
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/publish.sh
@@ -87,7 +90,7 @@ jobs:
       - name: Save optional offline image
         if: inputs.offline
         run: |
-          docker save ghcr.io/chengslog/layolink-server:go | gzip > layolink-server.tar.gz
+          docker save ghcr.io/chengslog/layolink-server:latest ghcr.io/chengslog/layolink-server:go | gzip > layolink-server.tar.gz
           sha256sum layolink-server.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: inputs.offline
@@ -98,3 +101,35 @@ jobs:
             SHA256SUMS
           retention-days: 3
           compression-level: 0
+
+  fresh-latest:
+    needs: verify-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      EXPECTED_DIGEST: ${{ needs.verify-publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify private aliases and perform authenticated latest pull without local images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/verify-latest.sh
+      - name: Start the pulled single-container image and use its embedded console
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fresh"
+          "$RUNNER_TEMP/fresh/bin/pip" install playwright==1.66.0
+          "$RUNNER_TEMP/fresh/bin/python" ci/latest.py
+      - name: Verify private package after startup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash ci/visibility.sh after
+          source ci/channel.sh
+          check_channel "$EXPECTED_DIGEST"
+          inventory
+          echo "Clean authenticated latest pull and console passed for $EXPECTED_DIGEST" >> "$GITHUB_STEP_SUMMARY"

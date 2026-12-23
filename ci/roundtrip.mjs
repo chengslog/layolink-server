@@ -10,7 +10,8 @@ const stage=process.argv[2]||'roundtrip'
 assert.ok(['seed','rollback','roundtrip'].includes(stage))
 const base=stage==='roundtrip'?mkdtempSync(join(tmpdir(),'layolink-compat-')):resolve(process.argv[3])
 const dir=join(base,'data'), info=join(base,'fixture.json')
-const old=resolve(process.env.PRIOR_SERVER||'server.mjs')
+assert.ok(process.env.PRIOR_SERVER,'Use the bc8dcb7 Git archive as the migration fixture')
+const old=resolve(process.env.PRIOR_SERVER)
 const env={...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0'}
 const adapter=process.env.GO_SERVER
 const register=(id,role)=>{

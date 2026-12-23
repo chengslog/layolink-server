@@ -42,7 +42,7 @@ func copyCold(src, dst string, optional bool) {
 	must(err)
 	require(n == st.Size() && end.Size() == st.Size() && end.ModTime() == st.ModTime())
 }
-func healthy(db *sql.DB) bool {
+func healthy(db *sql.DB, allowSingleWriter bool) bool {
 	var result string
 	if db.QueryRow("PRAGMA integrity_check").Scan(&result) != nil || result != "ok" {
 		return false
@@ -52,7 +52,21 @@ func healthy(db *sql.DB) bool {
 	if db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type NOT IN ('index','table') OR upper(sql) LIKE '%VIRTUAL TABLE%'").Scan(&unsafe) != nil || unsafe != 0 {
 		return false
 	}
+	// Only the cold-copy migration may accept the pre-protocol-2 schema.
+	// Insist on its original unique writer index and both new tables absent.
+	// openStore upgrades the new copy, never the original database.
+	var singleWriter int
+	if allowSingleWriter {
+		if db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='index' AND tbl_name='devices' AND name='writer'
+			AND sql=? AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name IN ('requests','reservation','single_pending'))`,
+			"CREATE UNIQUE INDEX writer ON devices(role) WHERE role='writer' AND token IS NOT NULL").Scan(&singleWriter) != nil {
+			return false
+		}
+	}
 	for _, table := range backupTables {
+		if singleWriter == 1 && (table == "reservation" || table == "requests") {
+			continue
+		}
 		var n int
 		if db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&n) != nil || n != 1 {
 			return false
@@ -107,7 +121,7 @@ func migrate(oldDir, newDir string) bool {
 	db, err := sql.Open("sqlite", staged+"?_pragma=trusted_schema(OFF)")
 	must(err)
 	defer db.Close()
-	require(healthy(db))
+	require(healthy(db, true))
 	dest := filepath.Join(tmp, "ready.db")
 	_, err = db.Exec("VACUUM INTO ?", dest)
 	must(err)
@@ -167,7 +181,7 @@ func decryptSnapshot(r io.Reader, pass, path string) {
 	db, err := sql.Open("sqlite", path+"?_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
 	must(err)
 	defer db.Close()
-	check(healthy(db), 422, "backup_invalid")
+	check(healthy(db, false), 422, "backup_invalid")
 }
 func (s store) restore(dir, pass string, r io.Reader) {
 	tmp, clean := workspace(dir)

@@ -1,43 +1,22 @@
 # 叠应同步服务双桌面交接协议 2
 
-> 协议 2 同样适用于 Go 版。下文的服务端命令仅适用于历史镜像。Go 单容器请使用[绿联网页安装与迁移](INSTALL.md)。
+> 绿联上用[单容器安装与迁移](INSTALL.md)，所有管理员操作均在局域网管理网页完成。
 
 每台受信 Windows 桌面使用独立 writer 令牌，手机只用 editor。原思源 WebDAV 仍负责两台 Windows 间的插件副本同步，不挂载思源库。需配套实现协议 2 的桌面桥。旧版单 writer 和本仓库手工文件客户端可以在单机模式继续用，不能作为双机桥。初次切换先核对同一工作区、两个插件和原同步均已就绪，核对未传队列、归档、废纸篓及历史交易 ID。仅一台有完整资料的电脑可明确初始化空库。
 
-## 本地源码和隔离验收
+## 旧卷迁移和交接
 
-Node 24，运行模块为 server.mjs、exchange.mjs、handoff.mjs，无 npm 依赖。仅用空临时目录，默认地址为 127.0.0.1:8787。目录内的 .token 文件只可私下转交，交付后清除副本。以下为 Linux shell 示例，切勿在正式数据目录执行测试。
+先停旧项目，备份原卷，选择部署助手中的只读迁移。新项目在单独的卷里校验并升级副本。单 writer 老版本新增预约和请求表，原设备、令牌摘要、游标代际、操作幂等和删除记录保留。首次读取公共基线时从已结案的旧 claims 恢复。若过去用 settle 跳过了实际写回，须人工检查相关批次和两个本地库。
 
-~~~sh
-export DATA_DIR="$(mktemp -d)"
-node server.mjs register home writer
-node server.mjs register laptop writer
-node server.mjs register phone editor
-node server.mjs serve
-~~~
+先以原有 writer 核验。有未决写回时，由原设备先核对并完成。两台桌面桥升级后，在「设备配对」将第二台调整为写回设备，沿用独立令牌和序号。不清楚归属时先撤销，再用新名称重新配对。多 writer 时不能再发起旧式 claim。退回单 writer 时先停两端、核对未决写回，在网页将另一台调整为编辑权限。
 
-独立源码包解压后可用下面的命令测试。若从 Git 根运行，先用 git archive 272f2e91099f6a59e8c0a26ba9e6ef38bd711ab3 导出旧版 server.mjs 和 exchange.mjs 至 legacy 目录。省略 LEGACY_SERVER 和 REAL_LEASE 则跳过旧程序建库和真实等待测试。
+## 开发者验收
 
-~~~sh
-LEGACY_SERVER="$PWD/legacy/server.mjs" REAL_LEASE=1 node --test test.mjs
-docker compose -f compose.local.yaml build
-LAYOLINK_IMAGE=layolink-server:handoff-local bash ci/check-image.sh
-docker compose -f compose.local.yaml -p layolink-lab up -d --no-build --pull never
-docker compose -f compose.local.yaml -p layolink-lab ps
-~~~
-
-compose.local.yaml 仅使用本地构建标签，不会尝试拉取旧服务镜像。ci/check-image.sh 针对隔离的临时项目建库、强杀重建并删除其临时卷，不接触正式项目。验收实例默认只绑定回环地址。正式桌面桥要求 HTTPS，使用可信证书和内网反向代理，转发 Authorization，不记录令牌或请求正文。服务端请求上限 36 MiB，附带完整回读视图时须计入总大小。数据库、备份和密钥目录须限制访问。
-
-## 旧卷升级和回退
-
-1. 两端暂停自动同步，等待原 WebDAV 完成。先处理旧未决写入并备份桌面数据。停旧容器，离线备份整个 /data，保留 WAL、旧镜像摘要、项目名、卷名及旧 Compose。绝不执行 down -v。参见 [升级操作](UPGRADE.md)。
-2. 保持项目名和 sync_data 卷名不变，单实例启动。启动时迁移 SQLite，删除旧的单 writer 索引，增加单未决写回唯一索引、预约和请求记录。旧设备、令牌摘要、游标代际、操作幂等和删除记录保留。首次读公共基线时从已结案的旧 claims 恢复，若此前曾用 settle 跳过实际写回，必须人工检查该批次和两个本地库。旧库没有足够信息区分这种情况。
-3. 先以单 writer 核验。旧版 claim 首次 granted，重试 inspect，旧 confirm 仍可使用。核对两台设备均已升级再给第二台授权。旧笔记本有独立 editor 时可在 NAS 管理端执行 node server.mjs role laptop writer，保留原令牌和序号。不清楚令牌归属时撤销并重新注册新设备名。不能共用手机或主机令牌。多 writer 时拒绝新旧式 claim，已有未决旧领取仍能由原持有者核实并结束。role 不允许变更未决持有者，revoke 会令其待核实写入冻结。
-4. 退回单 writer 时先停两端并完成核对，在新服务上执行 node server.mjs role laptop editor，确认只有一台 writer，再切换客户端。若必须回到旧二进制，恢复升级前备份到新卷，不能将旧程序直接指向已升级的双 writer 库。保留升级后卷供差异核对，尤其是已落盘交易。恢复时需重新核对设备撤销清单，必要时先隔离网络并 recover 后重新注册。
+使用 Go 与 Node 24。运行 `go test -race .` 和 `node --test test.mjs`。完整迁移验收还需从固定 Git 历史导出旧服务端，设置 LEGACY_SERVER、PRIOR_SERVER 和 REAL_LEASE，详见[流水线](.github/workflows/publish.yml)。仅使用临时数据，旧代码不随容器发布。正式服务仅支持 HTTPS，服务端请求上限 36 MiB，须计入完整回读视图。
 
 ## HTTP 契约
 
-除 GET /health 外均为 POST /v1/方法名，JSON 对象，Content-Type 为 application/json，Authorization 为 Bearer 加空格及本设备令牌。校验和状态变化都在 SQLite BEGIN IMMEDIATE 内完成。身份来自数据库，客户端传 role 不生效。能力查询和 init 对已认证设备开放，领取类接口仅 writer。角色和恢复管理仅限本机 CLI。
+除 GET /health 外均为 POST /v1/方法名，JSON 对象，Content-Type 为 application/json，Authorization 为 Bearer 加空格及本设备令牌。校验和状态变化都在 SQLite BEGIN IMMEDIATE 内完成。身份来自数据库，客户端传 role 不生效。能力查询和 init 对已认证设备开放，领取类接口仅 writer。角色和恢复管理仅限局域网管理网页。
 
 |方法|请求|响应和约束|
 |---|---|---|
@@ -58,5 +37,5 @@ compose.local.yaml 仅使用本地构建标签，不会尝试拉取旧服务镜�
 
 - 正常流程由桥在拉取后先读 writeback，比对本地历史锚点、公共 packet 与最新快照，未追平的旧副本要等待原 WebDAV。不能因缺行直接删除或重建。含本地并发修改时保存差异，核对后合并。服务端看不到原始工作区，不能验证桥所报内容是否真实，也不能替代桥的预览、垃圾箱检查、写前重读、原同步互斥、稳定 ID 和插件版本条件。
 - 仅预约后断线，可等 30 秒重新竞争。UUID 一次性，过期、撤销、替换或旧预览失效后不得复用。begin 后可能已经写入，不允许超时自动重发。重启后原设备看到 inspect 只做回读，不能重新调用插件写入。未确认会阻止其他写回，手机仍可提交。
-- 持有者丢失、挂起或状态不明时先停止旧进程及原同步，确保不会有外部写操作继续。核对 writeback.pending 的 rev、request 后执行 node server.mjs freeze REV REQUEST，丢失设备还需 revoke 设备名。若另一台已通过 WebDAV 收到完整目标，可在桥的恢复流程中按真实回读 reconcile。若部分落盘，先备份双端，逐个比较原持有者保留的目标、交易 ID、重复来源和废纸篓，人工修复到目标后核销。
-- 只有确证没有任何外部写入且旧进程已彻底停止时，方可在冻结后执行 node server.mjs abandon REV REQUEST，旧 UUID 永久失效。保留旧端队列和副本，重新核对后由另一台用全新 UUID 竞争。旧 settle 仅用于旧协议，不能跳过新协议的回读。无法确认就保持冻结。服务端无法撤销已送达外部的写指令，尤其是 guard 成功后插件已发起的操作；两插件与 WebDAV 没有跨库事务，不能保证物理意义上的恰好一次。
+- 持有者丢失、挂起或状态不明时先停止旧进程及原同步，确保不会有外部写操作继续。核对 writeback.pending 的 rev、request 后在「同步诊断」冻结该批次，丢失设备还需在「设备配对」撤销令牌。若另一台已通过 WebDAV 收到完整目标，可在桥的恢复流程中按真实回读 reconcile。若部分落盘，先备份双端，逐个比较原持有者保留的目标、交易 ID、重复来源和废纸篓，人工修复到目标后核销。
+- 只有确证没有任何外部写入且旧进程已彻底停止时，方可在冻结后通过「同步诊断」核实并解除，旧 UUID 永久失效。保留旧端队列和副本，重新核对后由另一台用全新 UUID 竞争。旧 settle 仅用于旧协议，不能跳过新协议的回读。无法确认就保持冻结。服务端无法撤销已送达外部的写指令，尤其是 guard 成功后插件已发起的操作；两插件与 WebDAV 没有跨库事务，不能保证物理意义上的恰好一次。

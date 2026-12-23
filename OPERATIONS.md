@@ -1,29 +1,10 @@
-# 同步客户端和恢复说明
+# 同步协议与可选的文件客户端
 
-> 本页记录历史部署，仅供旧版和回退参考。Go 单容器请使用[绿联网页安装与迁移](INSTALL.md)。
-
-双机自动写回以 [HANDOFF.md](HANDOFF.md) 为准。下文手工 bridge/confirm 为旧版单 writer 路径，不能与双机模式混用。
+管理与部署请看[绿联单容器说明](INSTALL.md)。下方的 Node 24 命令仅供可选的本地文件客户端，在受信的电脑上使用。绿联 Docker 项目只需 Go 单容器。
 
 ## 设备、丢失和权限
 
-没有默认密码或远程管理端点。仅能从 NAS 管理终端注册，使用每台设备独立的 256 位随机 bearer。以下每条注册只输出随机令牌文件的文件名，文件位于 /data，数据库仅存 SHA-256。
-
-~~~sh
-docker compose exec -T sync node server.mjs register home writer
-docker compose exec -T sync node server.mjs register laptop writer
-docker compose exec -T sync node server.mjs register phone editor
-~~~
-
-仅 writer 允许领取桌面写回任务，多个独立 writer 通过两阶段协议竞争。editor 可同步读写，reader 只读。设备名不可复用。通过私密通道交付每个文件，下面的 TOKEN_NAME 仅为上一步输出的文件名。请勿将内容粘贴到日志、聊天或命令参数中。
-
-~~~sh
-umask 077
-docker compose cp "sync:/data/$TOKEN_NAME" ./device.token
-chmod 600 ./device.token
-# 安全转交并验证后清除容器内待领取的令牌副本
-docker compose exec -T sync rm "/data/$TOKEN_NAME"
-# 仅设备丢失时执行撤销，例如 docker compose exec -T sync node server.mjs revoke laptop
-~~~
+在「设备配对」中为两台支持协议 2 的桌面桥分别建立独立 writer，为手机建立 editor。只读设备使用 reader。令牌仅显示一次，数据库保留摘要。私下交付，勿截图、写日志或放入命令参数中。设备名不能复用。
 
 撤销立即阻断后续请求，已下载的本地副本无法远程抹除。丢失时同时停用对应的中转、移除云端授权并按需要更换配对密钥，使用新设备名重新注册、全量初始化。若 writer 丢失，先撤销，再人工核查未完成的写回，才可交接。原插件本身不受本服务的授权控制，不要在另一台 Windows 手工重复导入同一批。
 
@@ -32,7 +13,7 @@ docker compose exec -T sync rm "/data/$TOKEN_NAME"
 使用 Node.js 24.22 或更新的 24.x。在私有工作目录保存每设备独立 STATE，一个文件只允许一个客户端进程操作。TOKEN_FILE 指向该设备令牌文件。CX_KEY_FILE 指向 29 版已有的 64 位十六进制配对密钥文件，仅文件转换需要。两种密钥分开保管。示例路径均需换成本机私有路径。
 
 ~~~sh
-export SERVER=http://127.0.0.1:8787
+export SERVER=https://sync.layolink.com:18443
 export TOKEN_FILE=/private/device.token STATE=/private/client.json CX_KEY_FILE=/private/pair.key
 node client.mjs init
 # 仅空库首次执行，在指定 writer 上保留这份最初基线
@@ -73,7 +54,7 @@ node client.mjs confirm
 node client.mjs anchor /private/readback.cx
 ~~~
 
-若进程在领取后中断，不会自动再次签发。核查本地 STATE.claim、回写包、桌面废纸篓和交易 ID。已写入且核对成功再 confirm。若设备丢失或包未落盘，管理端核对后可执行 node server.mjs settle REV 封存该次授权，后续新版本再合并。旧授权不会重新打开。保留原 STATE 备查，另建状态 init、核对后再 anchor。两个插件之间没有共享事务，不能保证外部写入恰好一次。
+若进程在领取后中断，不会自动再次签发。核查本地 STATE.claim、回写包、桌面废纸篓和交易 ID。已写入且核对成功再 confirm。设备丢失请在网页撤销并冻结未决写回，核实原设备落盘结果后，按[双桌面交接](HANDOFF.md)处理。旧授权不会重新打开。保留原 STATE 备查，另建状态 init、核对后再 anchor。两个插件之间没有共享事务，不能保证外部写入恰好一次。
 
 ## 接口与冲突处理
 
@@ -99,42 +80,9 @@ GET /health 返回 ok。其余均为 POST /v1/方法名，Content-Type 严格使
 - 删除后同 ID 不得重建，恢复业务内容使用新 ID 并同时修复关联。重复任务由客户端生成，完成原任务与添加下一期应同批提交。recurrenceSourceId 永久唯一，即使子项后来删除也拒绝再次生成。服务端不会自动安排日历或推算下一期。
 - 事务使用 SQLite WAL、FULL 同步，保存当前全量视图和追加事件。暂不清理历史，定期检查磁盘。小型个人资料库适用，单请求上限 36 MiB，快照及每个 CX1 明文上限 32 MiB。旧版手机包包括两份快照，需留余量。
 
-## 外出中转，默认关闭
-
-不设置 RELAY_DIR、不运行中转命令时完全走局域网。为每台设备建立专用空目录，远端和 NAS 各自设置 RELAY_DIR，NAS 为该设备配置同一份 TOKEN_FILE，指向本地服务。只在专用目录存放随机文件名的 up.cx 与 down.cx。每个设备令牌经 HKDF 派生独立中转密钥，复用 CX1 的 AES-256-GCM、12 字节 nonce 和方向认证，方向为 layolink-request-v1 / layolink-response-v1，不能当旧手机文件打开。
-
-1. 外出端先在局域网 init，离线登记后 queue 或 phone，再运行 node client.mjs relay。拉取则用 relay-pull，每次一批。
-2. 目录可经独立的 Google Drive 同步文件夹传送，或使用可选 drive.mjs。后者调用预装、预授权的 rclone Google Drive remote。两端设置 DRIVE_REMOTE 为专用路径，例如 gdrive:LayoLink/deviceA。外出端运行 node drive.mjs send，NAS 运行 node drive.mjs inbox。只增量复制匹配方向的文件，不删除远端文件。
-3. NAS 运行 node client.mjs pump，使用相同 API 写入，随后 node drive.mjs reply。外出端 node drive.mjs fetch，再 node client.mjs receive。若提示 more，继续 relay-pull 流程。使用同步文件夹时略过 drive.mjs。可将 NAS 步骤放在独立定时任务，NAS 上需有 Node 24 或独立容器执行，基础服务镜像不带 rclone。
-4. 离线或缺前序时保留原文件重试 pump。发生冲突按上节处理。若响应丢失，核对 STATE.pending 后用 node client.mjs forget-request 请求ID 清除本地等待并重发原批次，操作 ID 不变。相同变更也能同时走 LAN flush。只在确认后人工清理两端对应文件。令牌撤销后历史密文仍可用旧令牌解密。
-
-已验证目录模拟和 rclone 命令构造。未连接 Google，未测试 OAuth、真实文件延迟或云端限额。无内置 Google 登录或后台常驻任务。
-
 ## 备份、恢复与升级
 
-使用在线 SQLite VACUUM INTO 创建一致副本。每次使用新文件名，单独加密保存到另一块受控磁盘，不复制活动数据库主文件替代备份。备份不含客户端令牌文件、配对密钥和未提交队列。
-
-~~~sh
-umask 077
-docker compose exec -T sync node server.mjs backup /data/checkpoint.db
-docker compose cp sync:/data/checkpoint.db ./checkpoint.db
-chmod 600 checkpoint.db
-sha256sum checkpoint.db > checkpoint.sha256
-sha256sum -c checkpoint.sha256
-docker compose exec -T sync rm /data/checkpoint.db
-~~~
-
-恢复时停旧服务、保留旧卷。使用新的、从未启动过的项目名和空卷，以下 restore01 仅为示例。recover 检查完整性、轮换游标代际并撤销所有旧设备。离线比较备份时间以后未覆盖的修改，特别是已在桌面落地的交易，再重新注册、init。不能从已丢失的磁盘恢复未备份的数据。
-
-~~~sh
-docker compose stop
-sha256sum -c checkpoint.sha256
-docker compose -p restore01 pull
-docker compose -p restore01 run --rm -T sync sh -ec 'umask 077; test ! -e /data/sync.db; cat > /data/sync.db; node server.mjs recover' < checkpoint.db
-docker compose -p restore01 up -d
-~~~
-
-恢复后所有命令沿用 -p restore01。常规升级先备份，再在原目录执行 docker compose pull 和 docker compose up -d；失败保留卷，用旧镜像或新项目恢复。健康检查只表明 SQLite 可读，定期演练恢复。
+使用管理后台「备份与恢复」导出带独立口令的加密快照。正常迁移保留设备令牌和写回进度，灾难恢复会更换代际并撤销所有设备，详见[升级与回退](INSTALL.md)。
 
 ## 29 版兼容范围
 

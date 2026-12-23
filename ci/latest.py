@@ -1,0 +1,115 @@
+"""Fresh authenticated :latest pull, one real container and a real browser."""
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import traceback
+
+from playwright.sync_api import expect, sync_playwright
+
+IMAGE = "ghcr.io/chengslog/layolink-server:latest"
+PROJECT = "ll-fresh-" + secrets.token_hex(5)
+ADDRESS = "192.168.211.10"
+NETWORK = PROJECT + "-internal"
+
+
+def docker(*args, check=True):
+    result = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if check:
+        result.check_returncode()
+    return result.stdout.strip()
+
+
+def compose(*args, check=True):
+    return docker("compose", "-p", PROJECT, "-f", "compose.yaml", "-f", "ci/latest.yaml",
+                  *args, check=check)
+
+
+def wait_for_claim(container):
+    for _ in range(45):
+        info = subprocess.run(["docker", "logs", container], capture_output=True, text=True, check=True)
+        logs = info.stdout + info.stderr
+        fp = re.search("SHA-256 ([0-9A-F]{64})", logs)
+        code = re.search("一次性认领码 ([0-9A-F]{24})", logs)
+        if fp and code:
+            return fp.group(1), code.group(1)
+        time.sleep(1)
+    raise TimeoutError("first claim")
+
+
+def console_check(container):
+    fp, code = wait_for_claim(container)
+    docker("exec", container, "/layolink", "probe")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((ADDRESS, 18444), timeout=5) as raw:
+        with ctx.wrap_socket(raw) as remote:
+            assert hashlib.sha256(remote.getpeercert(True)).hexdigest().upper() == fp
+            assert remote.version() == "TLSv1.3"
+    url = "https://" + ADDRESS + ":18444"
+    with sync_playwright() as p, p.chromium.launch(executable_path="/usr/bin/google-chrome",
+            args=["--disable-background-networking", "--no-proxy-server"]) as browser:
+        page = browser.new_page(ignore_https_errors=True, locale="zh-CN")
+        page.set_default_timeout(12000)
+        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+        page.goto(url)
+        expect(page.get_by_text("认领管理后台", exact=True)).to_be_visible()
+        password = secrets.token_urlsafe(28)
+        page.locator('input[name="code"]').fill(code)
+        page.locator('input[name="password"]').fill(password)
+        page.locator('input[name="repeat"]').fill(password)
+        page.get_by_role("button", name="认领并登录", exact=True).click()
+        page.get_by_role("button", name="已保存", exact=True).click()
+        expect(page.locator("#title")).to_have_text("同步概览")
+        page.locator('button[data-do="diagnostics"]:visible').first.click()
+        expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
+        page.locator('button[data-do="cert"]:visible').first.click()
+        expect(page.locator("#title")).to_have_text("域名与证书")
+        assert not page.locator('input[name="accepted"]').is_checked()
+        page.locator('button[data-do="logout"]:visible').first.click()
+        expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
+    print("PASS clean :latest Compose startup, TLS fingerprint, Chromium administrator claim, version, DNS consent and logout")
+
+
+def verify():
+    assert os.getenv("GITHUB_ACTIONS") == "true"
+    assert "GH_TOKEN" not in os.environ and "DOCKER_CONFIG" not in os.environ
+    os.environ.update(CHECK_NET=NETWORK, CHECK_IP=ADDRESS)
+    # The isolated runner uses an internal subnet, with no host port publication.
+    docker("network", "create", "--internal", "--subnet", "192.168.211.0/24", NETWORK)
+    try:
+        assert json.loads(docker("network", "inspect", NETWORK))[0]["Internal"]
+        spec = json.loads(compose("config", "--format", "json"))["services"]
+        assert list(spec) == ["layolink"] and spec["layolink"]["image"] == IMAGE
+        assert not spec["layolink"].get("ports") and not spec["layolink"].get("build")
+        compose("up", "-d", "--no-build", "--pull", "never")
+        container, = compose("ps", "-aq").splitlines()
+        detail = json.loads(docker("inspect", container))[0]
+        assert detail["Config"]["User"] == "1000:1000"
+        assert detail["Config"]["Entrypoint"] == ["/layolink"]
+        assert detail["Image"] == docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+        assert not detail["HostConfig"]["PortBindings"] and detail["HostConfig"]["ReadonlyRootfs"]
+        assert list(detail["NetworkSettings"]["Networks"]) == [NETWORK]
+        assert detail["NetworkSettings"]["Networks"][NETWORK]["IPAddress"] == ADDRESS
+        assert {mount["Destination"] for mount in detail["Mounts"] if mount["Type"] == "volume"} == {"/data", "/private"}
+        console_check(container)
+        assert len(compose("ps", "-q").splitlines()) == 1
+    finally:
+        compose("down", "-v", "--remove-orphans", check=False)
+        docker("network", "rm", NETWORK)
+
+
+if __name__ == "__main__":
+    try:
+        verify()
+    except Exception as err:
+        frames = [f.lineno for f in traceback.extract_tb(err.__traceback__) if f.filename == __file__]
+        print("Fresh :latest check failed", type(err).__name__, frames)
+        sys.exit(1)

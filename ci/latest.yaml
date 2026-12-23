@@ -1,0 +1,15 @@
+# Only used on a clean, temporary GitHub runner. No ports leave this bridge.
+services:
+  layolink:
+    ports: !reset []
+    pull_policy: never
+    restart: "no"
+    environment:
+      ADMIN_IP: ${CHECK_IP:?}
+    networks:
+      default:
+        ipv4_address: ${CHECK_IP:?}
+networks:
+  default:
+    external: true
+    name: ${CHECK_NET:?}

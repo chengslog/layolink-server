@@ -26,6 +26,11 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	dir := os.Getenv("DATA_DIR")
+	if len(os.Args) == 3 && os.Args[1] == "import-cold" {
+		must(os.Mkdir(dir, 0700))
+		require(migrate(os.Args[2], dir))
+		return
+	}
 	s := openStore(filepath.Join(dir, "sync.db"))
 	defer s.Close()
 	if len(os.Args) == 1 {

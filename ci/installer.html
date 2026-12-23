@@ -7,6 +7,7 @@
 <title>叠应同步 · 绿联部署助手</title>
 <link rel="icon" href="data:,">
 <style>
+[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;color:#0f172a;background:#f5f7fa;font:14px/1.6 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
 header{border-bottom:1px solid #e5e7eb;background:white}main,.head{width:min(1100px,94%);margin:auto}
 .head,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -25,27 +26,30 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 </style></head>
 <body>
 <header><div class="head"><img alt="叠应同步" src="data:image/svg+xml;base64,@@LOGO@@"><span class="tag">离线配置 · 不联网</span></div></header>
-<main><h1>绿联单容器部署</h1><p>填写 NAS 局域网地址，复制右侧配置到绿联 Docker 的新项目。此页不接收密码或密钥。</p>
+<main><h1>绿联单容器部署</h1><p>填写 NAS 局域网地址，复制配置到绿联 Docker。新装或迁移请新建项目，更新 Go 请沿用原项目。此页不接收密码或密钥。</p>
 <div class="grid"><section>
 <h2>1　选择安装方式</h2>
-<label>安装方式<select id="mode"><option value="0">全新安装</option><option value="1">从双容器版本只读迁移</option></select></label>
+<label>安装方式<select id="mode"><option value="0">新装或更新 Go 单容器</option><option value="1">只读迁移旧数据和证书卷</option><option value="2">只读迁移旧数据卷（无证书卷）</option></select></label>
+<label>镜像版本<select id="channel"><option value="0">最新正式版 · :latest</option><option value="1">固定到本包已验收的镜像摘要</option></select></label>
 <label>NAS 的局域网 IPv4<input id="ip" placeholder="例如 192.168.1.20" inputmode="decimal" autocomplete="off"></label>
 <label>IPv6 同步端口<input id="port" type="number" min="1025" max="65535" value="18443"></label>
 <div id="legacy" hidden>
 <label>原业务数据卷名<input id="db" value="layolink_sync_data"></label>
-<label>原证书卷名<input id="tls" value="layolink_tls_bundle"></label>
-<p class="note">先停用旧项目的两个容器，并在绿联核对卷名。旧卷只读保留，迁移只在新项目首次启动时执行。</p>
+<label id="tls-field">原证书卷名<input id="tls" value="layolink_tls_bundle"></label>
+<p class="note">先停止旧项目并核对真实卷名。用全新项目名迁移，原卷只读保留。已迁移的 Go 项目请选第一项并沿用项目名。</p>
 </div>
 <output id="address">请输入 NAS 局域网 IPv4。</output>
 </section>
 <section><div class="row"><h2>2　项目配置</h2><button id="copy" class="primary" disabled>复制 Compose</button></div>
 <p id="result" role="status"></p>
 <textarea id="yaml" aria-label="Compose 配置" readonly spellcheck="false" wrap="off"></textarea>
-<small>已固定私有镜像摘要。只创建一个服务，数据与配置由 Docker 命名卷持久化。</small>
+<small id="channel-help"></small>
 </section></div>
 <section id="guide"><h2>3　在绿联继续</h2><ol>
 <li>用有读取权限的账号在绿联 Docker 镜像仓库中登录 ghcr.io。请勿将仓库访问令牌填入项目配置。</li>
-<li>创建新项目，例如 layolink-go。粘贴并部署后，打开该容器的日志，找到管理证书指纹和一次性认领码。</li>
+<li>在「镜像」手动拉取完整的 ghcr.io/chengslog/layolink-server:latest，避免沿用缓存的旧 Node 版。选择固定摘要时按生成的地址拉取。</li>
+<li>新装或迁移时新建项目，例如 layolink-go。旧 Node 项目不能直接换镜像。更新已有 Go 项目时保留项目名与两卷，重新创建容器，不要清理卷。</li>
+<li>粘贴并部署后，打开容器日志核对管理证书指纹。首次启动使用一次性认领码，已认领的 Go 项目继续用原管理密码。</li>
 <li>浏览器打开上方管理地址并比对 SHA-256 指纹。认领后保存恢复码，在「域名与证书」里设置专用 RAM 凭据。</li>
 <li>保持绿联 DDNS。仅允许所需设备访问同步端口，切勿把 18444 管理端口转发到公网。迁移时请先核对同步版本与原设备。</li>
 </ol></section></main>
@@ -54,9 +58,11 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 const templates=@@TEMPLATES@@
 const $=id=>document.getElementById(id)
 function update(){
- const migration=$('mode').value==='1',ip=$('ip').value.trim(),port=$('port').value
+ const mode=Number($('mode').value),channel=Number($('channel').value),migration=mode!==0,ip=$('ip').value.trim(),port=$('port').value
  const db=$('db').value.trim(),tls=$('tls').value.trim()
  $('legacy').hidden=!migration
+ $('tls-field').hidden=mode!==1
+ $('channel-help').textContent=channel?'固定使用本包的私有镜像摘要。只创建一个服务。':'默认使用 :latest，部署时拉取已通过验收的正式版。只创建一个服务。'
  $('copy').disabled=true;$('result').textContent='';$('yaml').value=''
  const nums=ip.split('.').map(Number)
  if(nums.length!==4||nums.join('.')!==ip||nums.some(n=>!Number.isInteger(n)||n<0||n>255)||!(nums[0]===10||nums[0]===172&&nums[1]>=16&&nums[1]<=31||nums[0]===192&&nums[1]===168)){
@@ -65,18 +71,18 @@ function update(){
  if(!/^[1-9][0-9]{3,4}$/.test(port)||Number(port)<1025||Number(port)>65535||port==='18444'){
   $('address').textContent='请输入 1025 到 65535 之间的端口，避开管理端口 18444。';return
  }
- if(migration&&(db===tls||![db,tls].every(name=>/^[A-Za-z0-9][A-Za-z0-9_.-]{1,127}$/.test(name)))){
-  $('address').textContent='请核对两个原卷名。只接受字母、数字、点、短横线和下划线。';return
+ if(migration&&((mode===1&&db===tls)||!(mode===1?[db,tls]:[db]).every(name=>/^[A-Za-z0-9][A-Za-z0-9_.-]{1,127}$/.test(name)))){
+  $('address').textContent='请核对原卷名。只接受字母、数字、点、短横线和下划线。';return
  }
  const replacements={'192.168.1.20':ip,'layolink_sync_data':JSON.stringify(db),'layolink_tls_bundle':JSON.stringify(tls)}
- $('yaml').value=templates[Number(migration)].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
+ $('yaml').value=templates[channel][mode].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
   .replace('[::]:18443:','[::]:'+port+':').replace(/192\.168\.1\.20|layolink_sync_data|layolink_tls_bundle/g,match=>replacements[match])
  $('address').textContent='管理地址　https://'+ip+':18444'
  $('copy').disabled=false
 }
 document.addEventListener('input',update)
 $('copy').onclick=async()=>{
- try{await navigator.clipboard.writeText($('yaml').value);$('result').textContent='已复制，请在绿联新项目中粘贴。'}
+ try{await navigator.clipboard.writeText($('yaml').value);$('result').textContent='已复制。'+($('mode').value==='0'?'更新 Go 请粘贴到原项目，新装请新建项目。':'请在绿联新项目中粘贴，保留原项目和卷。')}
  catch{$('yaml').select();$('result').textContent='已选中全部配置，请手动复制。'}
 }
 update()

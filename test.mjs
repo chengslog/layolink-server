@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test,{after} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -8,6 +8,14 @@ import {tmpdir} from 'node:os'
 import {readFileSync,mkdtempSync,rmSync,mkdirSync,copyFileSync,writeFileSync} from 'node:fs'
 import {api,enqueue,flush,sync,relay} from './client.mjs'
 import {PC,PHONE,seal,open,fromPhone,toBridge,key} from './exchange.mjs'
+
+let adapter=process.env.GO_SERVER
+if(!adapter){
+  const tools=mkdtempSync(join(tmpdir(),'layolink-adapter-'))
+  after(()=>rmSync(tools,{recursive:true,force:true,maxRetries:5}))
+  adapter=join(tools,process.platform==='win32'?'adapter.exe':'adapter')
+  execFileSync('go',['test','-c','-o',adapter,'.'])
+}
 
 const clone=structuredClone, now=1797854400000
 const iso=new Date(now).toISOString()
@@ -35,13 +43,11 @@ function harness(t){
   const dir=mkdtempSync(join(tmpdir(),'layolink-'))
   let child,url
   const env={...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0'}
-  const adapter=process.env.GO_SERVER
-  if(adapter) env.GO_PROTOCOL_ADAPTER='yes'
-  const cli=(...args)=>execFileSync(adapter||process.execPath,adapter?args:['--no-warnings','server.mjs',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  env.GO_PROTOCOL_ADAPTER='yes'
+  const cli=(...args)=>execFileSync(adapter,args,{env,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
   const register=(id,role='editor')=>readFileSync(join(dir,cli('register',id,role)),'utf8')
-  async function start(entry='server.mjs'){
-    const go=adapter&&entry==='server.mjs'
-    child=spawn(go?adapter:process.execPath,go?[]:['--no-warnings',entry],{env,stdio:['ignore','pipe','inherit']})
+  async function start(entry){
+    child=spawn(entry?process.execPath:adapter,entry?['--no-warnings',entry]:[],{env,stdio:['ignore','pipe','inherit']})
     const [line]=await once(child.stdout,'data')
     url='http://127.0.0.1:'+line.toString().trim().split(' ')[1]
     assert.equal((await fetch(url+'/health')).status,200)
@@ -451,7 +457,11 @@ test('272f2e9 实库升级保留数据、旧游标、未完成请求和既有确
   const pending={rev:2,request:'inflight'}
   await a('claim',pending)
   const old=await a('init')
-  await h.stop();await h.start()
+  await h.stop()
+  const original=readFileSync(join(h.dir,'sync.db')),wal=readFileSync(join(h.dir,'sync.db-wal'))
+  h.env.DATA_DIR=join(h.dir,'new-go-volume')
+  h.cli('import-cold',h.dir)
+  await h.start()
   const updated=h.connect(ka),laptop=h.connect(kb)
   assert.deepEqual((await updated('init')).view,old.view)
   assert.equal((await updated('pull',{cursor:first.cursor})).events.length,1)
@@ -465,6 +475,8 @@ test('272f2e9 实库升级保留数据、旧游标、未完成请求和既有确
   await updated('confirm',pending)
   assert.equal((await laptop('writeback')).confirmed,2)
   assert.equal((await updated('init')).next,3)
+  assert.deepEqual(readFileSync(join(h.dir,'sync.db')),original)
+  assert.deepEqual(readFileSync(join(h.dir,'sync.db-wal')),wal)
 })
 
 test('真实 30 秒预约到期后原 UUID 不能复用，后继成功且旧 begin 被拒',{skip:!process.env.REAL_LEASE},async t=>{

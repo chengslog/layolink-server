@@ -1,0 +1,52 @@
+name: One-time legacy package review
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [inventory, retire]
+        default: inventory
+        required: true
+      approved_ids:
+        description: Comma-separated exact version IDs in the verified inventory order
+        type: string
+        required: false
+      release_run:
+        description: Successful push run with clean latest verification
+        type: string
+        required: false
+      verified_digest:
+        description: Verified release digest including sha256 prefix
+        type: string
+        required: false
+
+permissions: {}
+concurrency:
+  group: ${{ inputs.operation == 'retire' && 'layolink-server-main' || 'layolink-legacy-inspection' }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'chengslog' && github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Inspect exact historic OCI manifests and enforce the release guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          APPROVED_IDS: ${{ inputs.approved_ids }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+          VERIFIED_DIGEST: ${{ inputs.verified_digest }}
+        run: |
+          bash ci/visibility.sh after
+          source ci/registry-auth.sh
+          python3 -I ci/retire-node-once.py
+          bash ci/visibility.sh after
