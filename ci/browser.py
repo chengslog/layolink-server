@@ -9,8 +9,10 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
+import traceback
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -34,6 +36,8 @@ def exercise(browser, info, directory, screenshots):
     page = ctx.new_page()
     page.set_default_timeout(10000)
     errors = []
+    page.on("response", lambda res: print("Management API returned", res.status, urlparse(res.url).path)
+            if res.url.startswith(url + "/api/") and res.status >= 400 else None)
     page.on("pageerror", lambda e: errors.append(type(e).__name__))
     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/")
                or route.request.url.startswith("blob:") else route.abort())
@@ -174,6 +178,7 @@ def exercise(browser, info, directory, screenshots):
     rpc("/v1/init", phone, expected=401)
     act("backup")
     shot("08-backup")
+    restore_file = page.locator('form[data-form="restore"] [name="file"]').element_handle()
     form = page.locator('form[data-form="backup"]')
     form.locator('[name="pass"]').fill(passphrase)
     form.locator('[name="repeat"]').fill(passphrase)
@@ -188,8 +193,14 @@ def exercise(browser, info, directory, screenshots):
     form.locator('[name="pass"]').fill(passphrase)
     form.locator('[name="password"]').fill(password)
     form.locator('[name="confirm"]').check()
-    form.locator('[type="submit"]').click()
-    expect(page.get_by_text("恢复前的副本", exact=True)).to_be_visible()
+    assert restore_file.evaluate("e=>e.isConnected && e.files.length===1")
+    assert form.evaluate("f=>f.checkValidity() && f.elements.file.files.length===1"), "restore input lost"
+    with page.expect_response(lambda r: r.url == url + "/api/restore", timeout=45000) as restored:
+        form.locator('[type="submit"]').click()
+    if restored.value.status != 200:
+        print("restore HTTP status", restored.value.status)
+        raise AssertionError("restore failed")
+    expect(page.get_by_text("恢复前的副本", exact=True)).to_be_visible(timeout=15000)
     rpc("/v1/init", writer, expected=401)
     act("logout")
     expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
@@ -218,7 +229,9 @@ def run():
         shots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
-        proc = subprocess.Popen(["go", "test", "-count=1", "-timeout", "6m", "-run", "^TestBrowserHost$", "."],
+        fixture = ([os.environ["GO_SERVER"], "-test.run=^TestBrowserHost$", "-test.timeout=6m"]
+                   if os.getenv("GO_SERVER") else ["go", "test", "-count=1", "-timeout", "6m", "-run", "^TestBrowserHost$", "."])
+        proc = subprocess.Popen(fixture,
                                 env=dict(os.environ, LAYOLINK_BROWSER_TEST=str(path)))
         try:
             for _ in range(1800):
@@ -238,4 +251,11 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except Exception as exc:
+        # Playwright assertion messages may serialize every field on a page.
+        # Keep even short-lived synthetic credentials out of CI failure logs.
+        frames = [frame for frame in traceback.extract_tb(exc.__traceback__) if frame.filename == __file__]
+        print("Browser acceptance failed:", type(exc).__name__, [(f.name, f.lineno) for f in frames])
+        sys.exit(1)

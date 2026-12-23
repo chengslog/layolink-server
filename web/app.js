@@ -251,7 +251,9 @@ document.addEventListener('submit',async e=>{
   if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')
-  await refresh(true)
+  // Downloading does not change any form. A late status render would clear
+  // the restore file chosen immediately after saving a backup.
+  if(cmd!=='backup'&&cmd!=='previous')await refresh(true)
  }catch(err){out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)}
  finally{busy=false;submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
