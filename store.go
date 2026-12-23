@@ -51,6 +51,7 @@ func now() float64         { return float64(time.Now().UnixMilli()) }
 type store struct {
 	*sql.DB
 	gate *sync.RWMutex
+	path string
 }
 type tx struct{ *sql.Tx }
 
@@ -71,7 +72,7 @@ func openStore(path string) store {
 	must(err)
 	_, err = db.Exec("INSERT OR IGNORE INTO config VALUES('epoch',?)", secret(32))
 	must(err)
-	return store{db, new(sync.RWMutex)}
+	return store{DB: db, gate: new(sync.RWMutex), path: path}
 }
 func (s store) atomic(fn func(tx) M) M {
 	tr, err := s.Begin()

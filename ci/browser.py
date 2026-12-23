@@ -52,7 +52,24 @@ def exercise(browser, info, directory, screenshots):
         expect(page.locator("body[aria-busy]")).to_have_count(0)
         page.locator(f'[data-do="{name}"]:visible').first.click()
 
+    def check_edges():
+        # Full-width sections share both gutters. The two overview columns,
+        # the login panel and dialogs intentionally have their own geometry.
+        assert page.evaluate("""() => {
+            const view = document.querySelector('#view')
+            const {left,right,width} = view.getBoundingClientRect()
+            const content = view.parentElement, style = getComputedStyle(content)
+            const interior = content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            const rows = view.querySelectorAll(':scope > :is(.card,.help,.stack,.grid), .stack > :is(.card,.help), .service-form > .card, #cert-status > .card')
+            return Math.abs(interior - width) <= 1 && [...rows].every(row => {
+                const rect = row.getBoundingClientRect()
+                return !rect.width || (Math.abs(rect.left - left) <= 1 && Math.abs(rect.right - right) <= 1)
+            })
+        }"""), "inconsistent card gutters"
+
     def shot(name):
+        if page.locator("#view").count():
+            check_edges()
         if screenshots:
             assert not page.locator("#once").count()
             assert not page.locator('input[type=password]').evaluate_all("els=>els.some(el=>el.value)")
@@ -129,6 +146,7 @@ def exercise(browser, info, directory, screenshots):
         button("已保存").click()
         expect(page.get_by_text(name, exact=True)).to_be_visible()
     writer, laptop, phone = tokens.values()
+    expect(page.locator('.paired [data-presence="unseen"]')).to_have_count(3)
     state = rpc("/v1/init", writer)
     assert state["writeback"]["multiple"] and not state["view"]
     seed = {"format": 1, "profile": "browser", "direction": "chaoxi-desktop-v1",
@@ -157,11 +175,16 @@ def exercise(browser, info, directory, screenshots):
     assert rpc("/v1/begin", laptop, ticket)["state"] == "granted"
     act("diagnostics")
     expect(page.get_by_text("等待写回确认", exact=True)).to_be_visible()
+    act("about")
+    expect(page.locator(".storage-row code")).to_have_text([
+        (directory / "data" / "sync.db").as_posix(), (directory / "state").as_posix()])
+    expect(page.locator(".storage")).to_contain_text("go_data")
+    expect(page.locator(".storage")).to_contain_text("go_private")
+    check_edges()
     if os.getenv("RELEASE_VERSION"):
-        act("about")
         expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
         expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
-        act("diagnostics")
+    act("diagnostics")
     shot("04-pending")
     after = rpc("/v1/init", writer)["view"]["packet"]
     assert rpc("/v1/confirm", laptop, dict(ticket, afterPacket=after))["state"] == "done"
@@ -169,11 +192,13 @@ def exercise(browser, info, directory, screenshots):
     expect(page.locator("dd").filter(has_text="可用")).to_be_visible()
     act("overview")
     expect(page.locator(".numbers strong").first).to_have_text("2")
+    expect(page.locator('.device-row [data-presence="online"]')).to_have_count(3)
     shot("05-overview")
 
     def size(width=430, height=932):
         page.set_viewport_size({"width": width, "height": height})
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        check_edges()
         if width <= 760:
             # A small painted icon must still have a finger-sized hit area.
             small = page.evaluate("""() => [...document.querySelectorAll('#app button, #app summary')]
@@ -183,7 +208,7 @@ def exercise(browser, info, directory, screenshots):
             assert not small, (width, small)
 
     def widths():
-        for w in (320, 375, 390, 430, 720, 761, 768, 900, 1024, 1440):
+        for w in (320, 375, 390, 430, 720, 760, 761, 768, 900, 1024, 1041, 1440, 1920):
             size(w, 844)
         size()
 
@@ -196,7 +221,8 @@ def exercise(browser, info, directory, screenshots):
     assert page.evaluate("""() => document.querySelector('#view').getBoundingClientRect().bottom <=
         document.querySelector('.tabbar').getBoundingClientRect().top + 1""")
     size()
-    for tab, sub in (("devices", "handoff"),("services","cert"),("system","backup"),("system","security"),("system","diagnostics")):
+    for tab, sub in (("devices","device:0"),("devices","handoff"),("services","cert"),
+                     ("system","backup"),("system","security"),("system","diagnostics"),("system","about")):
         act(tab)
         expect(page.locator(".tabbar")).to_be_visible()
         expect(page.locator('.tabbar [aria-current=page]')).to_have_attribute("data-do", tab)
@@ -204,6 +230,12 @@ def exercise(browser, info, directory, screenshots):
         act(sub)
         expect(page.locator(".tabbar")).not_to_be_visible()
         expect(page.locator("#title")).to_be_focused()
+        if sub == "device:0":
+            expect(page.locator("#view .presence")).to_have_text("在线")
+            ctx.set_offline(True)
+            expect(page.locator("#view .presence")).to_have_text("状态未知")
+            ctx.set_offline(False)
+            expect(page.locator("#view .presence")).to_have_text("在线", timeout=16000)
         widths()
         act("back")
         expect(page.locator(".tabbar")).to_be_visible()
@@ -397,7 +429,10 @@ def exercise(browser, info, directory, screenshots):
     assert port_submit() == 200
     expect(page.locator("#view")).to_contain_text("已关闭")
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+    rpc("/v1/init", phone)
     act("devices")
+    act("refresh")
+    expect(page.locator('.paired [data-do="device:2"] .presence')).to_have_text("在线")
     shot("07-devices")
     act("device:2")
     act("revoke:2")
@@ -433,6 +468,9 @@ def exercise(browser, info, directory, screenshots):
         raise AssertionError("restore failed")
     expect(page.get_by_text("下载恢复前的副本", exact=True)).to_be_visible(timeout=15000)
     rpc("/v1/init", writer, expected=401)
+    act("devices")
+    expect(page.locator('[data-presence="revoked"]')).to_have_count(3)
+    expect(page.locator('.paired .presence')).to_have_count(0)
     act("logout")
     expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
     field("password").fill(password)

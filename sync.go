@@ -15,7 +15,25 @@ type activity struct {
 	mu      sync.Mutex
 	events  []M
 	last    string
-	devices map[string]string
+	devices map[string]time.Time
+}
+
+// The desktop and foreground phone normally poll every 15s and 25s.
+// Presence measures successful sync requests, never the device's power state.
+const presenceWindow = 90 * time.Second
+
+func devicePresence(now, seen time.Time, revoked bool) string {
+	age := now.Sub(seen)
+	switch {
+	case revoked:
+		return "revoked"
+	case seen.IsZero():
+		return "unseen"
+	case age >= 0 && age < presenceWindow:
+		return "online"
+	default:
+		return "offline"
+	}
 }
 
 func (a *activity) note(stage, msg string) { a.noteFor("", stage, msg) }
@@ -33,11 +51,19 @@ func (a *activity) noteFor(domain, stage, msg string) {
 func (a *activity) record(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.last = time.Now().UTC().Format(time.RFC3339)
+	seen := time.Now()
+	a.last = seen.UTC().Format(time.RFC3339)
 	if a.devices == nil {
-		a.devices = map[string]string{}
+		a.devices = map[string]time.Time{}
 	}
-	a.devices[id] = a.last
+	a.devices[id] = seen
+}
+
+func (a *activity) clearDevices() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.last = ""
+	a.devices = nil
 }
 func send(w http.ResponseWriter, n int, v any) {
 	w.Header().Set("Content-Type", "application/json")

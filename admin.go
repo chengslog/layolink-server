@@ -307,7 +307,22 @@ func (c *console) status() M {
 		if p != nil {
 			p["frozen"] = t.ticket(p["request"])["phase"] == "frozen"
 		}
-		return M{"devices": t.all("SELECT id,role,n,token IS NULL AS revoked FROM devices ORDER BY rowid"), "rev": t.head(), "confirmed": t.checkpoint(), "pending": p, "held": t.held(), "origins": len(t.origins())}
+		// Logical size includes committed pages in the WAL. No host mount or
+		// Docker socket is necessary to show where this process stores its data.
+		storage := M{
+			"database":      filepath.ToSlash(c.s.path),
+			"privateDir":    filepath.ToSlash(c.v.dir),
+			"databaseBytes": t.one("SELECT page_size * page_count AS bytes FROM pragma_page_size, pragma_page_count")["bytes"],
+		}
+		return M{
+			"devices":   t.all("SELECT id,role,n,token IS NULL AS revoked FROM devices ORDER BY rowid"),
+			"rev":       t.head(),
+			"confirmed": t.checkpoint(),
+			"pending":   p,
+			"held":      t.held(),
+			"origins":   len(t.origins()),
+			"storage":   storage,
+		}
 	})
 	m["certificate"] = cert
 	m["port"] = env("HTTPS_PORT", "18443")
@@ -321,8 +336,15 @@ func (c *console) status() M {
 	defer c.log.mu.Unlock()
 	m["events"] = append([]M{}, c.log.events...)
 	m["last"] = c.log.last
+	m["presenceWindowSeconds"] = int(presenceWindow / time.Second)
+	sample := time.Now()
 	for _, d := range m["devices"].([]M) {
-		d["last"] = c.log.devices[str(d["id"])]
+		seen := c.log.devices[str(d["id"])]
+		d["presence"] = devicePresence(sample, seen, num(d["revoked"]) != 0)
+		d["last"] = ""
+		if !seen.IsZero() {
+			d["last"] = seen.UTC().Format(time.RFC3339)
+		}
 	}
 	return m
 }
@@ -349,6 +371,7 @@ func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 	pass := field("pass")
 	check(passOK(pass) && field("confirm") == "RESTORE", 422, "confirm")
 	c.s.restore(c.v.dir, pass, part("file"))
+	c.log.clearDevices()
 	c.log.note("恢复完成", "已更换同步代际并撤销设备，未决写回已冻结。请重新配对并核对数据。")
 	send(w, 200, M{"ok": true})
 }

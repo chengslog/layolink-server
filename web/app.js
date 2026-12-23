@@ -2,6 +2,7 @@
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
 let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
+let statusStale=false, lastCheck=0
 const titles={
  overview:'概览',devices:'同步管理',services:'外网访问',system:'系统设置',
  pair:'添加设备',device:'设备详情',handoff:'写回状态',cert:'域名与证书',config:'配置域名与凭据',certDetail:'证书详情',
@@ -42,7 +43,7 @@ const paths={
 }
 const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const fmt=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'暂无记录'
+const fmt=(t,seconds=false)=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined}):'暂无记录'
 const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'尚未签发'
 const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
@@ -60,6 +61,7 @@ function notify(text,bad=false){
 }
 async function api(cmd,data={},download=false){
  const headers={'X-LayoLink':'1','X-CSRF':csrf}, options=cmd==='session'?{}:{method:'POST',headers}
+ if(cmd==='status'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(12000)
  if(cmd!=='session'){
   if(data instanceof FormData)options.body=data
   else{headers['Content-Type']='application/json';options.body=JSON.stringify(data)}
@@ -177,6 +179,7 @@ window.addEventListener('popstate',e=>{
 })
 function signOut(){
  csrf='';state=null;refreshID++
+ statusStale=false;lastCheck=0
  current=frame('overview');trail=[];tabScroll={};filter='all';logDomain='';page='overview'
  closeModal();auth('login')
 }
@@ -186,7 +189,7 @@ const more=()=>`<span class="chevron">${icon('next',16)}</span>`
 const line=(ic,title,sub,action,extra='',tone='')=>`<button type="button" data-do="${action}" class="line">${tile(ic,tone)}<span class="grow"><b>${esc(title)}</b>${sub?' <small>'+esc(sub)+'</small>':''}</span>${extra}${more()}</button>`
 const help=(name,content)=>`<details class="help"><summary>${esc(name)}</summary><div>${content}</div></details>`
 const block=html=>`<section class="card flat">${html}</section>`
-const narrow=html=>`<div class="narrow">${html}</div>`
+const stack=html=>`<div class="stack">${html}</div>`
 const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'暂无记录'
 const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
@@ -222,9 +225,33 @@ function paint(){
 }
 const caption=(title,note)=>title+(note?' <small class="port-caption">'+esc(note)+'</small>':'')
 
+const presenceLabels={online:'在线',offline:'离线',unseen:'未连接',revoked:'已撤销',unknown:'状态未知'}
+function presence(d){
+ if(d.revoked)return 'revoked'
+ if(statusStale||!['online','offline','unseen'].includes(d.presence))return 'unknown'
+ return d.presence
+}
+function deviceBadge(d){
+ const key=presence(d)
+ return `<span class="presence badge ${key==='online'?'good':''}" data-presence="${key}">${presenceLabels[key]}</span>`
+}
+function onlineSummary(rows,total=false){
+ if(!rows.length)return ''
+ const n=rows.filter(d=>presence(d)==='online').length
+ const count=total?rows.length+' 台 · ':''
+ return count+(statusStale?'状态未知':n+' 台在线')
+}
+function presenceHelp(){
+ return help('如何判断设备在线？',`<p>最近 ${esc(state.presenceWindowSeconds)} 秒内成功访问过同步接口的设备显示为「在线」，超时后显示为「离线」。本次启动后还没有访问记录的设备显示为「未连接」。页面通常每 8 秒刷新一次。</p><p>手机锁屏、应用进入后台或暂停同步都可能让设备暂时离线。这里显示的是同步连接状态，不能判断设备是否开机。</p>`)
+}
 function deviceLine(d){
  const id=state.devices.indexOf(d)
- return line(d.role==='editor'?'phone':'desktop',d.id,d.revoked?'已撤销':d.last?'上次访问 '+shortTime(d.last):'等待首次连接','device:'+id,d.revoked?'':badge(roles[d.role]),'neutral')
+ const last=d.last?shortTime(d.last):'暂无记录'
+ return `<button type="button" class="line device-row" data-do="device:${id}">
+ ${tile(d.role==='editor'?'phone':'desktop','neutral')}
+ <span class="device-info"><b>${esc(d.id)}</b><span class="device-meta">
+ <span>${esc(roles[d.role])}</span><span class="seen"><span class="sr">上次访问</span>${last}</span></span></span>
+ ${deviceBadge(d)}${more()}</button>`
 }
 function issues(){
  const list=[], c=state.certificate, w=state.webdav
@@ -250,9 +277,9 @@ function overview(){
   const next=first?(wait?'查看签发进度':'配置域名与证书'):'添加设备'
   const heading=needDevice?'连接第一台设备':wait?(c.failed?'检查证书签发':'正在准备同步入口'):'设置同步地址'
   const sub=needDevice?endpoint():wait?(c.hint||c.stage):'填写绿联 DDNS 域名，后台会自动申请和续签证书。'
-  return `<section class="welcome card"><span class="stepcount">首次设置 · ${first?1:2} / 2</span>
-  <div class="steps"><i></i><i class="${needDevice?'on':''}"></i></div>
-  ${tile(needDevice?'devices':'cert')}<h2>${heading}</h2><p>${esc(sub)}</p>
+  return `<section class="welcome card"><div class="setup-progress"><span class="stepcount">首次设置 · ${first?1:2} / 2</span>
+  <div class="steps"><i></i><i class="${needDevice?'on':''}"></i></div></div>
+  ${tile(needDevice?'devices':'cert')}<div class="grow"><h2>${heading}</h2><p>${esc(sub)}</p></div>
   ${button(next,needDevice?'add':wait?'cert-main':'config','arrow','primary')}</section>`
  }
  const problems=issues(), warning=!certified(c)||!!state.pending?.frozen
@@ -264,33 +291,35 @@ function overview(){
  ${certified(c)?button('复制同步地址','copy-url','copy','ghost'):button('查看证书','cert-main','cert','ghost')}</div>
  <div class="numbers">${numbers.map(([key,value,target])=>`<button data-do="${target}" type="button"><span>${key}${more()}</span><strong>${esc(value)}</strong></button>`).join('')}</div></section>
  ${problems.length?card('当前事项',issueRows(problems.slice(0,3)),problems.length>3?button('全部 '+problems.length,'diagnostics','','text'):''):''}
- <div class="grid">${card('最近设备',recent.length?recent.map(deviceLine).join(''):empty('暂无设备','请到同步管理添加设备。','devices'),button('管理','devices','next','text after'))}
+ <div class="grid">${card(caption('最近设备',onlineSummary(devices)),recent.length?recent.map(deviceLine).join(''):empty('暂无设备','请到同步管理添加设备。','devices'),button('管理','devices','next','text after'))}
  ${card('近期日志',eventList(state.events.slice(0,4),true),button('全部日志','diagnostics','next','text after'))}</div>`
 }
 function devices(){
  const rows=active(),disabled=state.devices.filter(d=>d.revoked)
  const actions='<div class="device-actions">'+(certified(state.certificate)?button('复制同步地址','copy-url','copy','ghost'):'')+button('添加设备','add','plus','primary')+'</div>'
- return card(caption('已配对设备',rows.length+' 台'),rows.length?rows.map(deviceLine).join(''):empty('暂无设备','添加设备后，通过专属令牌连接。','devices'),actions)+
+ const columns='<div class="device-columns" aria-hidden="true"><span>设备名称</span><span>同步权限</span><span>上次访问</span><span>连接状态</span></div>'
+ return card(caption('已配对设备',onlineSummary(rows,true)),rows.length?columns+rows.map(deviceLine).join(''):empty('暂无设备','添加设备后，通过专属令牌连接。','devices'),actions,'paired')+
  block(line('handoff','写回状态',null,'handoff',badge(state.pending?'待确认':state.held?'已预约':'可用',state.pending?'warn':'good')))+
- (disabled.length?help('已撤销的设备（'+disabled.length+'）',disabled.map(deviceLine).join('')):'')
+ (disabled.length?help('已撤销的设备（'+disabled.length+'）',disabled.map(deviceLine).join('')):'')+
+ (rows.length?presenceHelp():'')
 }
 function device(){
  const d=state.devices.find(item=>item.id===current.device)
  if(!d)return missing('devices')
  const ix=state.devices.indexOf(d)
- return narrow(card(esc(d.id),dl([['同步权限',esc(roles[d.role])],['上次访问',fmt(d.last)],['设备游标',esc(d.n)]]),badge(d.revoked?'已撤销':'已配对',d.revoked?'':'good'))+
- (!d.revoked?block(line('edit','更改权限','','role:'+ix)+line('trash','撤销设备','','revoke:'+ix,'','danger')):''))
+ return stack(card(esc(d.id),dl([['同步权限',esc(roles[d.role])],['上次访问',d.last?fmt(d.last,true):'本次启动后暂无记录'],['设备游标',esc(d.n)]]),deviceBadge(d))+
+ (!d.revoked?block(line('edit','更改权限','','role:'+ix)+line('trash','撤销设备','','revoke:'+ix,'','danger'))+presenceHelp():''))
 }
 function pair(){
  const intro=state.rev?'在新设备的同步设置中填写服务地址和本次生成的令牌。已有设备继续使用原令牌。':'为第一台设备生成专属令牌。其他设备连接时，请沿用同一套配对密钥。'
- return narrow(card('设备信息',`<form data-form="register" data-draft>
+ return stack(card('设备信息',`<form data-form="register" data-draft>
  ${field('设备名称','id','text','required maxlength="64" placeholder="例如，家中的电脑" autocomplete="off"')}
  <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
  <p>${intro}</p>${primary('生成设备令牌')}</form>`))
 }
 function handoff(){
  const p=state.pending,held=state.held
- return narrow(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['当前版本',state.rev],['已确认版本',state.confirmed],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
+ return stack(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['当前版本',state.rev],['已确认版本',state.confirmed],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
  (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''))+
  block(line('diagnostics','查看同步日志','','filter-sync')))
 }
@@ -315,47 +344,87 @@ function diagnostics(){
  card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
 }
 function system(){
- return narrow(block(line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
- block(line('security','管理安全','','security')+line('about','服务信息','','about','<small>'+esc(release)+'</small>'))+button('退出登录','logout','','full ghost'))
+ return stack(block(line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
+ block(line('security','管理安全','','security')+line('about','服务信息','版本与数据存储位置','about','<small>'+esc(release)+'</small>'))+button('退出登录','logout','','full ghost'))
+}
+function databaseSize(bytes){
+ if(!Number.isFinite(bytes)||bytes<=0)return ''
+ const units=['B','KiB','MiB','GiB','TiB']
+ let unit=0
+ while(bytes>=1024&&unit<units.length-1){bytes/=1024;unit++}
+ return bytes.toLocaleString('zh-CN',{maximumFractionDigits:1})+' '+units[unit]
+}
+function storageCard(){
+ const s=state.storage
+ if(!s)return ''
+ const location=(ico,label,path,volume,extra='')=>`<div class="storage-row">
+ ${tile(ico,'neutral')}<div class="grow"><b>${label}</b><code>${esc(path)}</code>
+ <small>默认卷 ${volume}${extra?' · '+esc(extra):''}</small></div></div>`
+ return card('数据存储',`<div class="storage-paths">
+ ${location('data','同步数据库',s.database,'go_data',databaseSize(s.databaseBytes))}
+ ${location('security','管理配置与证书',s.privateDir,'go_private')}
+ </div><p>以上为容器内路径。默认使用 Docker 命名卷，Compose 项目文件夹可以为空。</p>`,
+ button('加密备份','backup','next','text after'),'storage')+
+ help('在绿联上如何找到数据？','<p>打开绿联 Docker，在叠应容器详情中查看存储挂载。默认查找 /data 和 /private 两行，对应的卷名通常带项目名前缀。实际位置以挂载信息为准。</p><p>更新时保留原项目和两个卷。网页导出的加密备份只包含数据库，完整备份需停服后同时备份两个卷。配置卷内含密钥，请勿共享。</p>')
 }
 function about(){
- return narrow(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]])))
+ return stack(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]]))+storageCard())
 }
 function backup(){
- return narrow(card('下载加密备份',`<form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}
+ return stack(card('下载加密备份',`<form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}
  <p>口令需与管理密码不同。请将口令与备份文件分开保存。</p>${primary('下载加密备份')}</form>`)+
  block((state.previous?line('backup','下载恢复前的副本','使用上次恢复时的备份口令解密。','previous'):'')+line('upload','从备份恢复','','restore'))+
- help('备份中有哪些内容？','<p>加密快照包含同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则单独保存在配置卷中。</p>'))
+ help('备份中有哪些内容？','<p>加密快照包含同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则单独保存在配置卷中。</p>'+button('查看数据存储位置','about','next','text after')))
 }
 function restore(){
- return narrow(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
+ return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
  ${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
  <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复')}</form>`))
 }
 function security(){
- return narrow(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost'))
+ return stack(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost'))
 }
 function change(){
- return narrow(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码')}</form>`))
+ return stack(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码')}</form>`))
 }
 
 
 const renderers={overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,about,change}
 const formPages=['editService','confirmService','pair','config','backup','restore','change']
+function setStale(){
+ if(statusStale||!csrf||!state)return
+ statusStale=true
+ if(['overview','devices','device'].includes(page))repaint()
+}
 async function refresh(touch=false,preserve=false){
  const ticket=csrf,seq=++refreshID,from=current
- const data=await api('status',{touch})
+ let data
+ try{data=await api('status',{touch})}
+ catch(err){
+  if(ticket===csrf&&seq===refreshID)setStale()
+  throw err
+ }
  if(ticket!==csrf||!csrf||seq!==refreshID)return
  if(preserve&&(!touch&&(busy||modal.open)||current!==from))return
- const changed=JSON.stringify(data)!==JSON.stringify(state)
+ const changed=statusStale||JSON.stringify(data)!==JSON.stringify(state)
+ lastCheck=Date.now()
+ statusStale=false
  state=data
  if(!preserve){paint();return}
  if(!changed||formPages.includes(page))return
+ repaint()
+}
+function repaint(){
  const expanded=[...app.querySelectorAll('details[open] summary')].map(n=>n.textContent)
- const focused=document.activeElement?.dataset.do
+ const activeEl=document.activeElement
+ const focused=activeEl?.dataset.do
+ const summary=activeEl?.matches('summary')?activeEl.textContent:null
  const y=window.scrollY
  paint()
- for(const el of app.querySelectorAll('details summary'))if(expanded.includes(el.textContent))el.parentElement.open=true
+ for(const el of app.querySelectorAll('details summary')){
+  if(expanded.includes(el.textContent))el.parentElement.open=true
+  if(summary===el.textContent)el.focus({preventScroll:true})
+ }
  if(focused)[...app.querySelectorAll('button[data-do]')].find(n=>n.dataset.do===focused&&n.offsetWidth)?.focus({preventScroll:true})
  window.scrollTo(0,y)
 }
@@ -423,6 +492,8 @@ async function act(action){
 }
 document.addEventListener('click',async e=>{
  const btn=e.target.closest('button[data-do]');if(!btn||busy)return
+ // Let native dialogs restore focus to the launcher on WebKit as well.
+ if(document.activeElement!==btn)btn.focus({preventScroll:true})
  try{await act(btn.dataset.do)}catch(err){notify(err.message,true)}
 })
 document.addEventListener('submit',async e=>{
@@ -493,8 +564,19 @@ async function boot(){
   else auth(s.claimed?'login':'claim')
  }catch(e){app.innerHTML=`<div class="empty"><h2>无法连接管理服务</h2><p>${esc(e.message)}</p><a href="/">重新连接</a></div>`}
 }
-setInterval(async()=>{
- if(!csrf||busy||modal.open||document.hidden)return
- try{await refresh(false,true)}catch(err){notify(err.message,true)}
-},8000)
+let polling=false
+async function poll(){
+ if(!csrf||document.hidden)return
+ if(lastCheck&&Date.now()-lastCheck>20000)setStale()
+ if(polling||busy||modal.open)return
+ polling=true
+ const wasStale=statusStale
+ try{await refresh(false,true)}
+ catch(err){if(!csrf||!wasStale)notify(csrf?'无法刷新状态，正在重试。':err.message,true)}
+ finally{polling=false}
+}
+setInterval(poll,8000)
+document.addEventListener('visibilitychange',poll)
+window.addEventListener('online',poll)
+window.addEventListener('offline',setStale)
 boot()

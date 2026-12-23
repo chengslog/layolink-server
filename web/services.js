@@ -16,7 +16,7 @@ const serviceErrors={
  route_base:'请先处理此解析区的转发规则，再更换同步域名或解析区。可以单独更新凭据。',
  route_cleanup:'仍有未清理的验证记录。请核对 DeleteDomainRecord 权限，在证书详情中重试清理。'
 }
-const missing=target=>narrow(block(line('refresh','记录已变更','返回列表重新查看',target)))
+const missing=target=>stack(block(line('refresh','记录已变更','返回列表重新查看',target)))
 const serviceURL=r=>'https://'+r.public+'/'
 const localURL=s=>s.scheme+'://'+s.ip+':'+s.port
 const syncName=()=>state.certificate.serving||state.certificate.domain
@@ -61,7 +61,7 @@ function route(){
  if(i<0)return missing('services')
  const r=serviceList()[i],s=r.spec,cert=r.certificate
  const issue=r.problem?message[r.problem]:r.cleanup?message.route_cleanup:cert.failed?cert.hint:''
- return narrow(card(esc(s.name),`<div class="address"><code>${esc(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy')}</div>
+ return stack(card(esc(s.name),`<div class="address"><code>${esc(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy')}</div>
  ${issue?info('需要处理',esc(issue),'warn'):''}${dl([['内网服务',esc(localURL(s))],['服务类型',templateName(s.kind)+(s.websocket?' · WebSocket':'')],['域名解析',esc(state.certificate.domain)+' · CNAME'],['上次本地检查',s.checked?fmt(s.checked):'待检查'],['公网验证','请用手机流量测试']])}
  ${button('编辑服务','service-edit:'+i,'edit','ghost')}`,routeState(r))+
  block(line('cert','公网证书',cert.ready?'有效至 '+date(cert.expires):cert.stage,'service-cert:'+i))+
@@ -71,7 +71,7 @@ function route(){
  button('检查并启用','service-on:'+i,'','primary full')+button('移除服务','service-remove:'+i,'','text danger full')))
 }
 function template(){
- return narrow(card('选择服务类型',
+ return stack(card('选择服务类型',
  line('webdav','绿联 WebDAV','使用绿联账号访问文件','choose:webdav')+
  line('web','通用 Web 服务','网站、相册、API 或 WebSocket','choose:web'))+
  help('共享入口如何工作？','<p>域名分别指向现有的同步地址，叠应根据域名选择内网服务和证书。同步服务始终保留原地址。</p>'))
@@ -85,7 +85,7 @@ function editService(){
  const prefix=rule?s.domain.split('.')[0]:s.domain
  const selected=(k,v)=>k===v?' selected':''
  const hostAttrs='required maxlength="63" pattern="[a-zA-Z0-9][a-zA-Z0-9\\-]*" autocomplete="off" autocapitalize="none" spellcheck="false"'
- return narrow(`<form data-form="service" data-draft class="service-form">
+ return stack(`<form data-form="service" data-draft class="service-form">
  ${card('公网入口',`${field('服务名称','name','text',`value="${esc(s.name)}" required maxlength="40" autocomplete="off" placeholder="例如，家庭相册"`)}
  <label>子域名<span class="suffix"><input type="text" name="subdomain" ${hostAttrs} value="${esc(prefix)}" placeholder="photos" ${rule?'readonly':''}><span>.${esc(c.zone)}</span></span></label>
  <output id="full-url" aria-live="polite"></output>`,badge('HTTPS · '+state.port,'blue'))}
@@ -109,7 +109,7 @@ function confirmService(){
  if(!p)return missing('services')
  const s=p.spec,secure=s.scheme==='https'
  const dns={add:'新增 CNAME',existing:'沿用 CNAME',manual:'已核对手动解析'}[p.dns]
- return narrow(`<form class="service-form" data-form="apply">
+ return stack(`<form class="service-form" data-form="apply">
  ${card(esc(s.name),`<div class="path-preview"><span>公网地址</span><code>https://${esc(p.public)}/</code>${icon('arrow',17)}<span>内网目标</span><code>${esc(localURL(s))}</code></div>
  ${dl([['本地检查',s.kind==='webdav'?'要求绿联登录':'HTTP '+p.status],['域名解析',dns+' → '+esc(p.base)],['公网证书','自动申请与续签']])}`,badge('本地检查通过','good'))}
  ${secure?card('核对内网证书',`<p>请在可信局域网核对目标服务的 SHA-256 指纹。有效至 ${date(s.expires)}。</p><code class="fingerprint">${esc(s.fingerprint)}</code>`):
@@ -120,7 +120,7 @@ function confirmService(){
 
 function config(){
  const c=state.certificate
- return narrow(card('同步域名',`<form data-form="configure" data-draft>
+ return stack(card('同步域名',`<form data-form="configure" data-draft>
  ${field('完整域名','domain','text',`required maxlength="253" placeholder="sync.layolink.com" value="${esc(c.domain)}"`,'保留绿联 DDNS 对 AAAA 的更新，此处不含端口和协议。')}
  ${field('阿里云解析区','zone','text',`required maxlength="253" placeholder="layolink.com" value="${esc(c.zone)}"`)}
  <div class="divider"></div><h3>专用 RAM 凭据</h3><p>签发需要添加和删除此解析区的记录，自动转发还需查询记录。${c.configured?'保留现有凭据时，两项均留空。':''}</p>
@@ -141,7 +141,7 @@ function certState(item){
 }
 function cert(){
  const c=state.certificate
- if(!c.configured)return narrow(card('同步域名',empty('尚未配置域名','配置后可自动申请和续签 HTTPS 证书。','cert')+button('配置域名与证书','config','plus','primary full')))
+ if(!c.configured)return stack(card('同步域名',empty('尚未配置域名','配置后可自动申请和续签 HTTPS 证书。','cert')+button('配置域名与证书','config','plus','primary full')))
  const domains=certList()
  return card(caption('域名列表',domains.length+' 个'),domains.map(item=>{
   const c=item.cert
@@ -154,7 +154,7 @@ function certDetail(){
  if(!item)return missing('cert')
  const c=item.cert, events=state.events.filter(e=>e.domain===c.domain)
  const actions=(!c.busy&&(item.enabled||item.cleanup)?button(item.cleanup?'重试清理':'立即检查',item.main?'renew':'service-renew','refresh','ghost'):'')+(item.main?button('修改配置','config','edit','text'):'')
- return narrow(`<div id="cert-status">${card(esc(c.domain),
+ return stack(`<div id="cert-status">${card(esc(c.domain),
  dl([['证书状态',esc(!item.enabled&&!item.cleanup?'转发已停用':c.stage)],['当前生效',c.ready?esc(c.serving):'暂无'],['有效期至',date(c.expires)],['下次检查',!item.enabled&&!item.cleanup?'已暂停':c.next&&!c.busy?fmt(c.next):'等待安排']])+
  ((c.failed||c.busy||item.cleanup)&&c.hint?`<p class="${c.failed?'error':''}">${esc(c.hint)}</p>`:'')+`<div class="row">${actions}</div>`,certState(item))}</div>`+
  card('签发记录',eventList(events.slice(0,5)),button('全部日志','filter-cert','','text')))
