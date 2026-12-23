@@ -2,8 +2,11 @@
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
 let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
-const titles={overview:'同步概览',cert:'域名与证书',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
+const titles={overview:'同步概览',cert:'域名与证书',ports:'NAS 端口',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
 const paths={
+ ports:'M3 7h13m-5-4 5 4-5 4M21 17H8m5 4-5-4 5-4M3 14v6m18-16v6',
+ router:'M4 13h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 13V6M18 13V6M6 17h.2M10 17h.2M14 17h4M9 5a5 5 0 0 1 6 0M11 8a2 2 0 0 1 2 0',
+ trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6',
  overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  cert:'M12 2 3 6v6q1 7 9 10 8-3 9-10V6zM8 12l3 3 5-6',
  devices:'M15 14H4a1 1 0 0 1-1-1V5q0-1 1-1h15q1 0 1 1v3M8 18h5m-3-4v4M16 10h6v11h-6zM19 18v.2',
@@ -23,9 +26,10 @@ const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 2
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const fmt=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'暂无记录'
 const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'尚未签发'
-const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=1" alt="叠应同步"></div>`
+const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
 const message={
+ ...portErrors,
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
  origin:'请从局域网管理地址重新打开页面。',lan_only:'此入口仅允许使用配置的局域网 IP 访问。',dns_config:'请检查域名、解析区、凭据、等待时间和服务协议。密钥必须成对填写。',
@@ -65,7 +69,7 @@ const primary=label=>`${errorBox}<button type="submit" class="primary">${label}<
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
 function auth(mode){
  const claim=mode==='claim',reset=mode==='reset'
- app.innerHTML=`<section class="auth"><div class="authbox"><div class="joinBrand"><img src="/logo-vertical.svg?v=1" alt="叠应同步"></div>
+ app.innerHTML=`<section class="auth"><div class="authbox"><div class="joinBrand"><img src="/logo-vertical.svg?v=2" alt="叠应同步"></div>
  <form data-form="${mode}" class="authform"><h2>${claim?'认领管理后台':reset?'重置管理密码':'欢迎回来'}</h2>
  <p>${claim?'请在绿联 Docker 容器日志中查找一次性认领码，并核对管理证书指纹。有效期为 15 分钟。':reset?'输入上次保存的恢复码。重置后原会话全部退出，将生成新的恢复码。':'使用此 NAS 上创建的管理密码登录。'}</p>
  ${claim||reset?field(claim?'一次性认领码':'恢复码','code','password','required autocomplete="one-time-code"')+newPass(claim?'设置管理密码':'新管理密码','password')+repeatPass():password()}
@@ -95,7 +99,7 @@ function confirmAction(cmd,title,desc,label,inputs=''){
 }
 function shell(){
  const nav=items=>items.map(k=>button(titles[k],k,k,'navitem')).join('')
- app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','backup','security'])}</nav>
+ app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','ports','backup','security'])}</nav>
  <div class="foot"><div class="mini">${icon('security',17)} 局域网管理</div><small>${esc(release)} · 协议 2</small>${button('退出登录','logout','logout','text')}</div></aside>
  <div class="main"><header><div class="headerInner"><div class="crumb">管理后台 <span>/</span> <b id="crumb"></b></div><div class="row">${badge('管理在线','good')}${button('刷新','refresh','refresh','ghost')}${button('<span class="sr">退出登录</span>','logout','logout','mobile icon')}</div></div></header>
  <div class="content"><div class="top page-title"><h1 id="title"></h1><div id="headerAction"></div></div><div id="view"></div></div></div></div>`
@@ -177,12 +181,12 @@ function security(){
  <div class="stack">${info('管理入口','只允许局域网 IPv4 访问。请勿将管理端口转发到公网。首次访问时核对容器日志中的 SHA-256 指纹。')}
  ${card('会话与恢复码','<p>30 分钟无操作或登录超过 8 小时需要重新验证。修改密码会退出其他会话，原恢复码同时失效。</p>',button('退出登录','logout','logout','ghost'))}</div></div>`
 }
-const renderers={overview,cert:certificate,devices,diagnostics,backup,security}
+const renderers={overview,cert:certificate,ports:portView,devices,diagnostics,backup,security}
 function paint(){
  if(!document.querySelector('#view'))shell()
  document.querySelector('#title').textContent=titles[page]
  document.querySelector('#crumb').textContent=titles[page]
- document.querySelector('#headerAction').innerHTML=page==='overview'?button('添加设备','add','plus','primary'):''
+ document.querySelector('#headerAction').innerHTML=page==='ports'?portHeader():page==='overview'?button('添加设备','add','plus','primary'):''
  document.querySelectorAll('.navitem').forEach(b=>b.setAttribute('aria-current',b.dataset.do===page?'page':'false'))
  document.querySelector('#view').innerHTML=renderers[page]()
 }
@@ -190,19 +194,22 @@ async function refresh(touch=false,preserve=false){
  const ticket=csrf
  const data=await api('status',{touch})
  if(ticket!==csrf||!csrf)return
+ const samePorts=page==='ports'&&state?.ports?.book?.revision===data.ports?.book?.revision
  state=data
+ if(preserve&&samePorts)return
  if(preserve&&page==='cert'&&document.querySelector('#cert-status')){
   document.querySelector('#cert-status').innerHTML=certificateStatus()
   document.querySelector('#cert-log').innerHTML=history(6)
- }else if(!preserve||['overview','diagnostics','devices'].includes(page))paint()
+ }else if(!preserve||['overview','diagnostics','devices','ports'].includes(page))paint()
 }
 async function act(action){
  const [type,ix]=action.split(':')
  if(Object.hasOwn(titles,type)){page=type;paint();window.scrollTo(0,0);await refresh(true,true);return}
+ if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
  if(type==='cancel'){closeModal();return}
  if(type==='logout'){await api('logout');csrf='';state=null;page='overview';auth('login');return}
- if(type==='refresh'){await refresh(true,true);notify('已更新状态');return}
+ if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
  if(type==='copy-url'||type==='copy-secret'){
   try{await navigator.clipboard.writeText(type==='copy-url'?endpoint():document.querySelector('#once').textContent)}
   catch{if(type==='copy-secret'){document.querySelector('#once').focus();window.getSelection().selectAllChildren(document.querySelector('#once'));modal.querySelector('small').textContent='复制受限，已选中内容。请手动复制并私密保管。';return}throw Error('浏览器未允许复制，请手动复制地址。')}
@@ -233,9 +240,10 @@ document.addEventListener('submit',async e=>{
  if(busy)return
  const form=e.target,cmd=form.dataset.form,fd=new FormData(form),b=Object.fromEntries(fd)
  const out=form.querySelector('.error'),submit=form.querySelector('[type=submit]')
- out.hidden=true;busy=true;submit.disabled=true;submit.setAttribute('aria-busy','true')
+ out.hidden=true;busy=true;document.body.setAttribute('aria-busy','true');submit.disabled=true;submit.setAttribute('aria-busy','true')
  try{
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
+  if(cmd==='ports')portPayload(b)
   if(cmd==='configure'){b.wait=Number(b.wait);b.accepted=!!b.accepted}
   if(cmd==='freeze'||cmd==='abandon')b.confirmed=!!b.confirmed
   delete b.repeat
@@ -244,18 +252,42 @@ document.addEventListener('submit',async e=>{
    data=new FormData()
    for(const k of ['password','pass','confirm','file'])data.append(k,fd.get(k))
   }
-  const result=await api(cmd,data,cmd==='backup'||cmd==='previous')
+  if(cmd==='ports'){
+   // Drop input values immediately, including on a timeout or key mismatch.
+   for(const el of form.querySelectorAll('input[type=password]'))el.value=''
+  }
+  const reply=api(cmd,data,cmd==='backup'||cmd==='previous')
+  if(cmd==='ports'){
+   fd.delete('sshPassword');fd.delete('password')
+   delete b.sshPassword;delete b.password
+  }
+  const result=await reply
   if(result.csrf)csrf=result.csrf
   if(['claim','reset','login'].includes(cmd))page='overview'
   form.reset();closeModal()
   if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
+  else if(cmd==='ports')notify(({inspect:'已核对路由器配置和运行状态',open:'已放行并核对规则',close:'已撤销并核对规则',forget:'已移除本地记录'})[b.operation])
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')
   // Downloading does not change any form. A late status render would clear
   // the restore file chosen immediately after saving a backup.
   if(cmd!=='backup'&&cmd!=='previous')await refresh(true)
- }catch(err){out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)}
- finally{busy=false;submit.disabled=false;submit.removeAttribute('aria-busy')}
+ }catch(err){
+  if(cmd==='ports'){
+   for(const el of form.querySelectorAll('input[type=password]'))el.value=''
+   const revision=b.revision
+   try{
+    await refresh(true,true)
+    if(state?.ports.book.revision!==revision){
+     closeModal()
+     notify(err.message,true)
+     return
+    }
+   }catch{ /* keep the previous snapshot and the error below */ }
+  }
+  out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)
+ }
+ finally{busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
 async function boot(){
  try{

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/app.css web/app.js web/ports.js web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -42,11 +42,13 @@ type console struct {
 	failures   map[string][]time.Time
 	started    time.Time
 	migrated   bool
+	ports      *portControl
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
 	con := &console{host: host, s: s, v: v, certs: c, log: c.log, sessions: map[string]login{}, failures: map[string][]time.Time{}, started: time.Now(), migrated: migrated}
 	code := ""
+	con.ports = newPortControl(host, v)
 	if v.exists("admin") {
 		must(v.load("admin", &con.user))
 		require(len(con.user.Password) == 32 && len(con.user.Salt) == 32)
@@ -79,7 +81,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/health":
 			must(c.s.Ping())
 			send(w, 200, M{"ok": true})
-		case "/", "/app.css", "/app.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		case "/", "/app.css", "/app.js", "/ports.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
 				name = "/index.html"
@@ -106,6 +108,10 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(r.Header.Get("Content-Type") == "application/json", 415, "json_required")
 	b := decode(body(r, 16<<10))
+	if cmd == "ports" {
+		send(w, 200, c.portAction(r, b))
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if in(cmd, "login", "claim", "reset") {
@@ -286,6 +292,7 @@ func (c *console) status() M {
 	})
 	m["certificate"] = cert
 	m["port"] = env("HTTPS_PORT", "18443")
+	m["ports"] = c.ports.status()
 	m["started"] = c.started
 	m["migrated"] = c.migrated
 	m["previous"] = c.v.exists("before-restore.age")

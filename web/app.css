@@ -155,6 +155,38 @@ code{overflow-wrap:anywhere;min-width:0;word-break:break-all;font-family:Consola
 body:has(dialog[open]){overflow:hidden}
 #toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;border-radius:10px;padding:12px 18px;max-width:90vw;width:max-content;box-shadow:var(--shadow-hover);z-index:2}
 #toast.bad{background:var(--error)}
+/* AX9000 settings and explicit per-service confirmations */
+.port-router>.tile{width:42px;height:42px;border-radius:12px}
+.port-router p{display:flex;flex-wrap:wrap;column-gap:8px;font-size:13px;color:var(--muted);margin-top:2px}
+.port-router p span+span::before{content:"·";margin-right:8px}
+.port-layout{align-items:start}
+.port-fields+.reserved{margin-top:-6px}
+.port-list{padding:0;margin:0;list-style:none}
+.port-row,.port-id,.port-tools,.port-preview{display:flex;align-items:center;gap:12px}
+.port-row,.port-preview{justify-content:space-between}
+.port-row{padding:14px 0;border-top:1px solid var(--divider);min-height:72px}
+.port-id,.port-id>div{min-width:0;overflow-wrap:anywhere}
+.port-id small{font-family:Consolas,monospace;margin-top:2px;letter-spacing:.02em}
+.port-tools{gap:14px;flex-shrink:0}
+.port-tools button.icon{width:28px;color:var(--muted)}
+.port-tools button.icon:hover{background:var(--error-bg);color:var(--error)}
+.port-space{width:28px}
+button.port-toggle{border:none;background:transparent;padding:0;box-shadow:none;height:44px;width:44px}
+.port-toggle>span{width:40px;padding:3px;border-radius:24px;background:#8592a5;transition:background .15s}
+.port-toggle>span::after{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 4px #0f172a33;transition:transform .15s}
+.port-toggle[aria-checked=true]>span{background:var(--accent)}
+.port-toggle[aria-checked=true]>span::after{transform:translateX(18px)}
+.port-tip{padding-top:14px;border-top:1px solid var(--divider);font-size:12px}
+.port-detail{margin-top:14px;padding-top:12px;border-top:1px solid var(--divider)}
+.port-detail summary{font-size:13px;cursor:pointer;color:var(--link)}
+.port-detail code,.port-command code{display:block;margin-top:6px;font-size:12px;user-select:all}
+.port-preview,.port-command{background:var(--subtle);padding:12px;border-radius:8px;overflow-wrap:anywhere}
+.port-command{margin-top:-6px}
+.port-preview span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.port-fields{display:grid;grid-template-columns:1fr 1.5fr;gap:12px}
+form[data-form=ports]{gap:13px}
+form[data-form=ports] .check{background:var(--warning-bg);color:#92400e;border-radius:8px;padding:10px 12px}
+@media(prefers-reduced-motion:reduce){.port-toggle>span,.port-toggle>span::after{transition:none}}
 @media(min-width:2400px){:root{--content-max:2160px}}
 @media(max-width:1150px){
  .grid.home{grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr)}
@@ -180,8 +212,20 @@ body:has(dialog[open]){overflow:hidden}
  h1{font-size:21px}
 }
 @media(max-width:720px){
- nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
- button.navitem{padding:8px 3px}
+ nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2px}
+ button.navitem{padding:8px 3px;grid-column:span 3}
+ button.navitem:nth-of-type(-n+3){grid-column:span 4}
+ .port-router{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px}
+ .port-router>.grow{min-width:0}
+ .port-router p{display:block}
+ .port-router p span{display:block}
+ .port-router p span+span::before{display:none}
+ .port-router button{grid-column:1/-1;width:100%}
+ .port-id .tile{display:none}
+ .port-row,.port-tools{gap:7px}
+ .port-row{padding-block:10px}
+ .port-preview{gap:6px}
+ .port-space,.port-tools button.icon{width:26px}
  button.navitem svg{width:16px}
  .grid,.grid.uneven,.grid.home{grid-template-columns:minmax(0,1fr)}
  .connection{flex-wrap:wrap;gap:10px;padding:14px 16px}
@@ -202,4 +246,5 @@ body:has(dialog[open]){overflow:hidden}
  input,select{font-size:16px}
  #toast{bottom:18px}
 }
+@media(max-width:370px){button.navitem svg,.port-space{display:none}.port-row{flex-wrap:wrap}.port-tools{margin-left:auto}}
 @media(max-width:360px){header .badge{display:none}.metric .tile{display:none}.card{padding-inline:12px}}

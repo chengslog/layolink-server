@@ -300,6 +300,8 @@ func TestBrowserHost(t *testing.T) {
 	port := pub.Addr().(*net.TCPAddr).Port
 	t.Setenv("HTTPS_PORT", "18443")
 	admin, code := newConsole(local.Addr().String(), s, v, certs, false)
+	sshPass := secret(16)
+	admin.ports = simulatedPorts(v, sshPass)
 	pair, fp := localCertificate(v, "127.0.0.1")
 	srv := tlsService(admin, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, time.Minute)
 	syncSrv := tlsService(s.syncHandler(log), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12}, time.Minute)
@@ -310,7 +312,7 @@ func TestBrowserHost(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go certs.run(ctx)
-	args, err := json.Marshal(M{"url": "https://" + local.Addr().String(), "code": code, "port": port, "fingerprint": fp, "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw}))})
+	args, err := json.Marshal(M{"url": "https://" + local.Addr().String(), "code": code, "port": port, "fingerprint": fp, "routerPin": fixturePin, "routerPass": sshPass, "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw}))})
 	must(err)
 	must(atomicFile(filepath.Join(dir, "fixture.json"), args))
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {

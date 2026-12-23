@@ -6,7 +6,11 @@
 !web
 web/*
 !web/app.js
+!web/ports.js
 !web/app.css
 !web/index.html
 !web/logo-horizontal.svg
 !web/logo-vertical.svg
+!router
+router/*
+!router/ax9000.sh

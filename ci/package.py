@@ -58,7 +58,8 @@ def package(path, image, revision, release):
     if shots:
         output = path / "screenshots"
         output.mkdir()
-        for name in ["01-claim", "02-setup", "03-certificate", "04-pending", "05-overview", "06-mobile", "07-devices", "08-backup"]:
+        for name in ["01-claim", "02-setup", "03-certificate", "04-pending", "05-overview", "06-mobile", "07-devices", "08-backup",
+                     "09-ports", "10-mobile-ports", "11-add-port"]:
             shutil.copyfile(Path(shots) / f"{name}.png", output / f"{name}.png")
     checks = ""
     for file in sorted(p for p in path.rglob("*") if p.is_file()):

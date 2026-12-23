@@ -73,7 +73,7 @@ def exercise(browser, info, directory, screenshots):
 
     page.goto(url)
     expect(page.get_by_text("认领管理后台", exact=True)).to_be_visible()
-    expect(page.locator(".joinBrand img")).to_have_attribute("src", "/logo-vertical.svg?v=1")
+    expect(page.locator(".joinBrand img")).to_have_attribute("src", "/logo-vertical.svg?v=2")
     page.wait_for_function("document.querySelector('.joinBrand img')?.naturalWidth===671")
     assert page.locator(".joinBrand img").evaluate("e=>e.naturalHeight===938")
     shot("01-claim")
@@ -92,7 +92,7 @@ def exercise(browser, info, directory, screenshots):
     assert len(recovery) == 48
     button("已保存").click()
     expect(page.locator("#title")).to_have_text("同步概览")
-    expect(page.locator(".brand img")).to_have_attribute("src", "/logo-horizontal.svg?v=1")
+    expect(page.locator(".brand img")).to_have_attribute("src", "/logo-horizontal.svg?v=2")
     page.wait_for_function("document.querySelector('.brand img')?.naturalWidth===1502")
     assert page.locator(".brand img").evaluate("e=>e.naturalHeight===744")
     assert page.locator("aside").bounding_box()["width"] == 224
@@ -166,11 +166,92 @@ def exercise(browser, info, directory, screenshots):
     expect(page.get_by_text("已确认 2 版", exact=True)).to_be_visible()
     shot("05-overview")
     page.set_viewport_size({"width": 390, "height": 844})
-    for section in ("overview", "devices", "cert", "backup", "diagnostics", "security"):
+    for section in ("overview", "devices", "cert", "backup", "diagnostics", "ports", "security"):
         act(section)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), section
         if section == "overview":
             shot("06-mobile")
+    page.set_viewport_size({"width": 1440, "height": 980})
+    act("ports")
+    expect(page.get_by_text("先核对这台路由器", exact=True)).to_be_visible()
+    assert rpc("/api/ports", phone, expected=404)["error"] == "not_found"
+
+    def port_submit(bad=False, forget=False):
+        field("password").fill(password)
+        if not forget:
+            field("sshPassword").fill("invalid" if bad else info["routerPass"])
+        tick = page.locator('dialog input[name="confirmed"]')
+        if tick.count():
+            tick.check()
+        with page.expect_response(lambda r: r.url == url + "/api/ports") as reply:
+            page.locator('dialog button[type="submit"]').click()
+        if bad:
+            assert reply.value.status == 502
+            expect(field("sshPassword")).to_have_value("")
+            expect(field("password")).to_have_value("")
+        else:
+            expect(page.locator("dialog")).not_to_be_visible()
+            expect(page.locator("body[aria-busy]")).to_have_count(0)
+        return reply.value.status
+
+    act("port-inspect")
+    field("fingerprint").fill(info["routerPin"])
+    port_submit(bad=True)
+    expect(page.locator("dialog .error")).to_contain_text("SSH 验证未通过")
+    assert port_submit() == 200
+    expect(page.get_by_text("还没有添加服务", exact=True)).to_be_visible()
+    for name, proto, port_number in [("家庭影音","tcp",20960), ("相册备份","tcp",21910), ("家庭游戏","udp",25025)]:
+        act("port-add")
+        field("name").fill(name)
+        page.locator("dialog select").select_option(proto)
+        field("port").fill(str(port_number))
+        assert port_submit() == 200
+    act("port-close:1")
+    assert port_submit() == 200
+    expect(page.locator(".port-toggle[aria-checked=true]")).to_have_count(2)
+    expect(page.locator(".port-toggle[aria-checked=false]")).to_have_count(1)
+    shot("09-ports")
+    for width in (320, 375, 430, 768, 1024, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+    shot("10-mobile-ports")
+    act("port-add")
+    field("name").fill("家庭共享")
+    field("port").fill("18444")
+    page.locator('dialog input[name="confirmed"]').check()
+    field("password").fill(password)
+    field("sshPassword").fill(info["routerPass"])
+    page.locator('dialog button[type="submit"]').click()
+    expect(page.locator("dialog .error")).to_contain_text("非保留端口")
+    expect(field("sshPassword")).to_have_value("")
+    expect(field("password")).to_have_value("")
+    field("port").fill("23001")
+    expect(page.locator("dialog .error")).to_be_hidden()
+    page.locator('dialog input[name="confirmed"]').check()
+    field("port").fill("23000")
+    expect(page.locator('dialog input[name="confirmed"]')).not_to_be_checked()
+    expect(page.locator("dialog .check")).to_contain_text("TCP 23000")
+    assert page.evaluate("document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth")
+    shot("11-add-port")
+    act("cancel")
+    act("port-open:1")
+    assert port_submit() == 200
+    act("port-close:1")
+    assert port_submit() == 200
+    act("port-forget:1")
+    assert port_submit(forget=True) == 200
+    expect(page.locator(".port-toggle")).to_have_count(2)
+    act("port-add")
+    field("name").fill("回执中断")
+    field("port").fill("21998")
+    assert port_submit() == 502
+    expect(page.get_by_text("上次变更结果待核对", exact=True)).to_be_visible()
+    expect(page.locator(".port-toggle")).to_have_count(0)
+    act("port-inspect")
+    assert port_submit() == 200
+    expect(page.locator(".port-toggle[aria-checked=true]")).to_have_count(3)
+    assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+    assert info["routerPass"] not in page.content()
     page.set_viewport_size({"width": 1440, "height": 980})
     act("devices")
     shot("07-devices")
@@ -222,7 +303,7 @@ def exercise(browser, info, directory, screenshots):
     button("已保存").click()
     assert not errors, errors
     ctx.close()
-    print("PASS Chromium: first claim, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile")
+    print("PASS Chromium: first claim, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation and reconciliation")
 
 
 def run():

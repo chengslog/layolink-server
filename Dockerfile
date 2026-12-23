@@ -4,6 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
 COPY web ./web
+COPY router/ax9000.sh ./router/ax9000.sh
 ARG REVISION=development
 ARG RELEASE_VERSION=development
 RUN mkdir -p /rootfs/data /rootfs/private && chmod 700 /rootfs/data /rootfs/private && \

@@ -3,18 +3,26 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestApprovedArtwork(t *testing.T) {
+	var motif string
 	for file, digest := range map[string]string{
-		"logo-horizontal.svg": "a846d2e6413c91658383aef3b75cfd008106e8a6451a7ee3593d2ee537643d91",
-		"logo-vertical.svg":   "644459514185115f8a850464fde3e5a38847535a1f194e82e894f390295efccc",
+		"logo-horizontal.svg": "f2a42b9a66597811bbbd9984ed84ea128a45c56cf70e43c97dce6b07c56e5c77",
+		"logo-vertical.svg":   "76b13b23ab4817c146b7827c4556c0f4bcdca4d695e3606b501434b1a0aa61aa",
 	} {
 		raw, err := resources.ReadFile("web/" + file)
 		if err != nil || hash(string(raw)) != digest {
 			t.Fatalf("approved artwork mismatch: %s", file)
 		}
+		_, icon, ok := strings.Cut(string(raw), `<g id="emblem"`)
+		icon, _, end := strings.Cut(icon, `<g fill-rule="nonzero">`)
+		if !ok || !end || strings.Count(icon, "<circle ") != 39 || !strings.Contains(icon, "stroke-dasharray") || strings.Contains(icon, "<image") || (motif != "" && motif != icon) {
+			t.Fatalf("missing or divergent vector emblem in %s", file)
+		}
+		motif = icon
 	}
 }
 
