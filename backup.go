@@ -111,7 +111,12 @@ func migrate(oldDir, newDir string) bool {
 	dest := filepath.Join(tmp, "ready.db")
 	_, err = db.Exec("VACUUM INTO ?", dest)
 	must(err)
-	must(os.Rename(dest, path))
+	ready, err := os.OpenFile(dest, os.O_RDWR, 0)
+	must(err)
+	defer ready.Close()
+	must(ready.Sync())
+	must(ready.Close())
+	must(durableRename(dest, path))
 	return true
 }
 
@@ -144,7 +149,7 @@ func (s store) backupFile(dir, pass, path string) {
 	s.encryptedSnapshot(dir, pass, f)
 	must(f.Sync())
 	must(f.Close())
-	must(os.Rename(f.Name(), path))
+	must(durableRename(f.Name(), path))
 }
 func decryptSnapshot(r io.Reader, pass, path string) {
 	identity, err := age.NewScryptIdentity(pass)

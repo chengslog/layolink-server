@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -57,6 +58,43 @@ func localCertificate(v vault, ip string) (tls.Certificate, string) {
 	must(v.save("console", b))
 	must(atomicFile(filepath.Join(v.dir, "console.crt"), []byte(b.Cert)))
 	return pair, fmt.Sprintf("%X", sha256.Sum256(der))
+}
+
+// The LAN certificate is self-signed and intentionally never shared with the
+// sync service. Long-running NAS installations also need to rotate this key.
+type managementTLS struct {
+	current atomic.Pointer[tls.Certificate]
+}
+
+func (m *managementTLS) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return m.current.Load(), nil
+}
+func (m *managementTLS) refresh(v vault, ip string, events *activity) {
+	if time.Until(m.current.Load().Leaf.NotAfter) > 30*24*time.Hour {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			events.note("管理证书更新失败", "请核对系统时间与配置卷，继续使用当前管理证书。")
+			fmt.Println("管理证书更新失败，请核对系统时间与配置卷。")
+		}
+	}()
+	pair, fp := localCertificate(v, ip)
+	m.current.Store(&pair)
+	events.note("管理证书更新", "管理端已更换自签证书。请在绿联 Docker 日志中核对最新指纹。")
+	fmt.Printf("管理证书已更新 · 管理证书 SHA-256 %s\n", fp)
+}
+func (m *managementTLS) run(ctx context.Context, v vault, ip string, events *activity) {
+	ticker := time.NewTicker(12 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.refresh(v, ip, events)
+		}
+	}
 }
 func probe(dir, ip, port string) bool {
 	pool := x509.NewCertPool()
@@ -136,13 +174,17 @@ func main() {
 	certs.init()
 	host := net.JoinHostPort(ip, port)
 	admin, code := newConsole(host, s, v, certs, migrated)
-	adminSrv := tlsService(admin, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, 10*time.Minute)
+	lan := new(managementTLS)
+	lan.current.Store(&pair)
+	adminSrv := tlsService(admin, &tls.Config{GetCertificate: lan.get, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}, 10*time.Minute)
 	publicSrv := tlsService(s.syncHandler(activity), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
 	stage = "端口监听失败，请检查管理和同步端口是否冲突"
 	adminListener, err := net.Listen("tcp4", "0.0.0.0:"+port)
 	must(err)
 	defer adminListener.Close()
-	publicListener, err := net.Listen("tcp4", "0.0.0.0:8443")
+	// Accept native IPv6 on dual-stack bridges as well as IPv4 from Docker's
+	// IPv6 host proxy on an IPv4-only bridge. Management stays IPv4-only.
+	publicListener, err := net.Listen("tcp", ":8443")
 	must(err)
 	defer publicListener.Close()
 	fmt.Printf("LayoLink %s · 局域网管理 https://%s\n管理证书 SHA-256 %s\n", revision, host, fp)
@@ -155,6 +197,7 @@ func main() {
 	errs := make(chan error, 2)
 	go func() { errs <- adminSrv.ServeTLS(netutil.LimitListener(adminListener, 16), "", "") }()
 	go func() { errs <- publicSrv.ServeTLS(netutil.LimitListener(publicListener, 64), "", "") }()
+	go lan.run(ctx, v, ip, activity)
 	done := make(chan struct{})
 	go func() { defer close(done); certs.run(ctx) }()
 	select {

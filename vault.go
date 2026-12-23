@@ -27,7 +27,21 @@ func atomicFile(path string, b []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), path)
+	return durableRename(f.Name(), path)
+}
+
+// Flush the directory entry as well as the file contents. The durable
+// settings, challenge journal and paired volume ID must survive a power cut.
+func durableRename(src, dst string) error {
+	if err := os.Rename(src, dst); err != nil || !strictMode {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 func derive(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32)
@@ -94,20 +108,23 @@ func privateDir(dir string) error {
 func newVault(dir string) vault {
 	must(privateDir(dir))
 	path := filepath.Join(dir, "master")
-	key, err := os.ReadFile(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		entries, e := os.ReadDir(dir)
 		must(e)
 		if len(entries) != 0 {
 			panic("missing key")
 		}
-		key = make([]byte, 32)
+		key := make([]byte, 32)
 		_, err = rand.Read(key)
 		must(err)
 		must(atomicFile(path, key))
-	} else {
-		must(err)
+		info, err = os.Lstat(path)
 	}
+	must(err)
+	require(info.Mode().IsRegular() && info.Size() == 32 && (!strictMode || info.Mode().Perm()&0077 == 0))
+	key, err := os.ReadFile(path)
+	must(err)
 	return vault{dir, aead(key)}
 }
 func (v vault) save(name string, value any) error {

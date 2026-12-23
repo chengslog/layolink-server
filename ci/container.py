@@ -56,11 +56,11 @@ def eventually(condition, seconds=45):
 @contextmanager
 def bridge(tmp):
     name = PROJECT + "-isolated"
-    docker("network", "create", "--internal", name)
+    docker("network", "create", "--internal", "--ipv6", name)
     try:
         net = json.loads(docker("network", "inspect", name))[0]
-        assert net["Internal"]
-        ip = net["IPAM"]["Config"][0]["Gateway"]
+        assert net["Internal"] and net["EnableIPv6"]
+        ip = next(pool["Gateway"] for pool in net["IPAM"]["Config"] if ":" not in pool["Subnet"])
         assert ipaddress.ip_address(ip).is_private and ip.startswith(("10.", "172.", "192.168."))
         root = tmp / "root.crt"
         os.environ.update(FIXTURE_IP=ip, FIXTURE_CA=str(root), FIXTURE_NETWORK=name)
@@ -167,14 +167,22 @@ class Stack:
         assert detail["Config"]["Entrypoint"] == ["/layolink"]
         assert detail["HostConfig"]["ReadonlyRootfs"] and not detail["HostConfig"]["PortBindings"]
         assert list(detail["NetworkSettings"]["Networks"]) == [os.environ["FIXTURE_NETWORK"]]
-        self.ip = next(iter(detail["NetworkSettings"]["Networks"].values()))["IPAddress"]
+        interface = next(iter(detail["NetworkSettings"]["Networks"].values()))
+        self.ip = interface["IPAddress"]
+        self.ip6 = interface["GlobalIPv6Address"]
         assert ipaddress.ip_address(self.ip).is_private
+        assert ipaddress.IPv6Address(self.ip6).is_private
         if self.migration:
             for dest in ["/legacy", "/legacy-tls"]:
                 assert any(m["Destination"] == dest and not m["RW"] for m in detail["Mounts"])
         fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", self.logs()), 20).group(1)
         assert not self.fp or self.fp == fp
         self.fp = fp
+        try:
+            with socket.create_connection((self.ip6, 18444), timeout=3):
+                raise AssertionError("admin listener exposed on IPv6")
+        except ConnectionRefusedError:
+            pass
         assert self.admin("health", method="GET") == {"ok": True}
         docker("exec", self.id, "/layolink", "probe")
         assert len(self.dc("ps", "-q").splitlines()) == 1
@@ -200,7 +208,7 @@ class Stack:
     def rpc(self, method, token, data=None, expected=200):
         return self.send("/v1/" + method, "POST", data or {}, expected, token=token)
 
-    def connect(self, admin=False):
+    def connect(self, admin=False, ipv4=False):
         port, name = (18444, self.gateway) if admin else (8443, "sync.example.test")
         if admin:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -208,7 +216,7 @@ class Stack:
             ctx.verify_mode = ssl.CERT_NONE  # verify the exact fingerprint below
         else:
             ctx = ssl.create_default_context(cafile=str(self.root))
-        s = socket.create_connection((self.ip, port), timeout=8)
+        s = socket.create_connection((self.ip if admin or ipv4 else self.ip6, port), timeout=8)
         conn = ctx.wrap_socket(s, server_hostname=name)
         if admin:
             assert hashlib.sha256(conn.getpeercert(True)).hexdigest().upper() == self.fp
@@ -286,6 +294,9 @@ class Stack:
                 return sock.getpeercert()["serialNumber"]
         eventually(lambda: checked("证书已加载"), 90)
         first = serial()
+        with self.connect(ipv4=True) as via_proxy:
+            assert via_proxy.getpeercert()["serialNumber"] == first
+        print("PASS native IPv6 HTTPS and IPv4 bridge TLS, no IPv6 management listener")
         self.send("/api/session", "GET", {}, 404)
         self.rpc("init", "", expected=401)
         a, b, m = f["home"], f["laptop"], f["phone"]

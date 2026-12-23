@@ -142,6 +142,34 @@ func TestConsoleSecurity(t *testing.T) {
 	}
 	serve(makeRequest("login", M{"password": "bad"}, nil, ""), 429)
 }
+
+func TestManagementRotation(t *testing.T) {
+	v := newVault(filepath.Join(t.TempDir(), "private"))
+	log := &activity{}
+	first, fp := localCertificate(v, "192.168.1.20")
+	_, sameFP := localCertificate(v, "192.168.1.20")
+	if fp != sameFP {
+		t.Fatal("restart changed LAN identity")
+	}
+	m := new(managementTLS)
+	m.current.Store(&first)
+	m.refresh(v, "192.168.1.20", log)
+	if m.current.Load() != &first || len(log.events) > 0 {
+		t.Fatal("premature rotation")
+	}
+	first.Leaf.NotAfter = time.Now().Add(24 * time.Hour)
+	m.refresh(v, "192.168.1.21", log)
+	next, err := m.get(nil)
+	if err != nil || next == &first || next.Leaf.VerifyHostname("192.168.1.21") != nil || time.Until(next.Leaf.NotAfter) < 300*24*time.Hour {
+		t.Fatal("failed LAN rotation")
+	}
+	next.Leaf.NotAfter = time.Now().Add(24 * time.Hour)
+	must(atomicFile(filepath.Join(v.dir, "console"), []byte("invalid")))
+	m.refresh(v, "192.168.1.21", log)
+	if m.current.Load() != next || log.events[0]["stage"] != "管理证书更新失败" {
+		t.Fatal("lost previous identity on failed rotation")
+	}
+}
 func TestEncryptedRestore(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestStore(t, dir)
@@ -211,6 +239,11 @@ func TestPermissionsMigration(t *testing.T) {
 		if privateDir(unsafe) == nil {
 			t.Fatal("unsafe directory accepted")
 		}
+		keyPath := filepath.Join(v.dir, "master")
+		must(os.Chmod(keyPath, 0660))
+		needProblem(t, "invalid", func() { newVault(v.dir) })
+		must(os.Chmod(keyPath, 0600))
+		newVault(v.dir)
 	}
 	bad := filepath.Join(dir, "file")
 	must(os.WriteFile(bad, nil, 0600))
