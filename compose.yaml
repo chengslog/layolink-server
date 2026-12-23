@@ -1,7 +1,7 @@
 # 绿联安装时将两处 192.168.1.20 替换为 NAS 的局域网 IPv4。
 services:
   layolink:
-    image: ghcr.io/chengslog/layolink-server:v1.1.1
+    image: ghcr.io/chengslog/layolink-server:v1.2.0
     platform: linux/amd64
     restart: unless-stopped
     stop_grace_period: 35s

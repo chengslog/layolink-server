@@ -59,6 +59,11 @@ func TestIsolatedEdge(t *testing.T) {
 	}), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, 10*time.Second)
 	go server.ServeTLS(l, "", "")
 	defer server.Close()
+	dav, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), "5006"))
+	must(err)
+	web := tlsService(fixtureWebDAV(), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, 12*time.Second)
+	go web.ServeTLS(dav, "", "")
+	defer web.Close()
 	must(atomicFile(filepath.Join(dir, "root.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw})))
 	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {

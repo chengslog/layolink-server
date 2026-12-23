@@ -195,7 +195,24 @@ func main() {
 	if imported {
 		fmt.Println("只读迁移已完成，原数据库未修改。")
 	}
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
+	// An optional, separate TLS listener. It shares certificate rotation only,
+	// never the sync or management HTTP handlers. No opt-in, no listening socket.
+	var davSrv *http.Server
+	if d := admin.dav; d.issue == "" {
+		listener, err := net.Listen("tcp", ":"+davListenPort)
+		if err != nil {
+			d.issue = "listener"
+			d.replace(nil)
+			fmt.Println("WebDAV · 独立端口监听失败，转发已暂停。")
+		} else {
+			defer listener.Close()
+			davSrv = tlsService(d, &tls.Config{GetCertificate: d.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 4*time.Hour)
+			go func() { errs <- davSrv.ServeTLS(netutil.LimitListener(listener, 32), "", "") }()
+		}
+	} else if d.issue != "unmapped" {
+		fmt.Println("WebDAV · 转发已暂停，请在管理后台检查配置。")
+	}
 	go func() { errs <- adminSrv.ServeTLS(netutil.LimitListener(adminListener, 16), "", "") }()
 	go func() { errs <- publicSrv.ServeTLS(netutil.LimitListener(publicListener, 64), "", "") }()
 	go lan.run(ctx, v, ip, activity)
@@ -211,6 +228,10 @@ func main() {
 	stop()
 	closing, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if davSrv != nil {
+		admin.dav.replace(nil)
+		_ = davSrv.Close()
+	}
 	_ = publicSrv.Shutdown(closing)
 	_ = adminSrv.Shutdown(closing)
 	select {

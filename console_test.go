@@ -96,14 +96,19 @@ func TestConsoleSecurity(t *testing.T) {
 	serve(makeRequest("claim", claim, nil, ""), 403)
 	serve(makeRequest("status", M{}, cookie, "wrong"), 403)
 	serve(makeRequest("status", M{}, cookie, csrf), 200)
-	serve(makeRequest("register", M{"id": "home", "role": "writer", "password": "wrong"}, cookie, csrf), 401)
-	token := str(parse(serve(makeRequest("register", M{"id": "home", "role": "writer", "password": pass}, cookie, csrf), 200).Body.String())["token"])
+	for _, action := range []string{"register", "role", "revoke", "configure", "renew", "freeze", "abandon", "backup", "restore", "previous", "ports", "webdav", "password"} {
+		serve(makeRequest(action, M{}, nil, csrf), 401)
+		serve(makeRequest(action, M{}, cookie, "wrong"), 403)
+	}
+	serve(makeRequest("password", M{"next": "a new unrelated passphrase"}, cookie, csrf), 401)
+	serve(makeRequest("backup", M{"pass": pass}, cookie, csrf), 422)
+	token := str(parse(serve(makeRequest("register", M{"id": "home", "role": "writer"}, cookie, csrf), 200).Body.String())["token"])
 	if len(token) != 64 {
 		t.Fatal("token length")
 	}
-	serve(makeRequest("register", M{"id": "home", "role": "writer", "password": pass}, cookie, csrf), 409)
-	serve(makeRequest("configure", M{"domain": fakeDomain, "zone": fakeZone, "access": fakeConfig.ID, "secret": fakeConfig.Secret, "wait": 180, "password": pass}, cookie, csrf), 422)
-	serve(makeRequest("configure", M{"domain": fakeDomain, "zone": fakeZone, "access": fakeConfig.ID, "secret": fakeConfig.Secret, "wait": 180, "password": pass, "accepted": true}, cookie, csrf), 200)
+	serve(makeRequest("register", M{"id": "home", "role": "writer"}, cookie, csrf), 409)
+	serve(makeRequest("configure", M{"domain": fakeDomain, "zone": fakeZone, "access": fakeConfig.ID, "secret": fakeConfig.Secret, "wait": 180}, cookie, csrf), 422)
+	serve(makeRequest("configure", M{"domain": fakeDomain, "zone": fakeZone, "access": fakeConfig.ID, "secret": fakeConfig.Secret, "wait": 180, "accepted": true}, cookie, csrf), 200)
 	data := serve(makeRequest("status", M{}, cookie, csrf), 200).Body.String()
 	for _, file := range []string{"admin", "dns"} {
 		b, err := os.ReadFile(filepath.Join(v.dir, file))
@@ -123,6 +128,30 @@ func TestConsoleSecurity(t *testing.T) {
 			t.Fatal("management on public handler")
 		}
 	}
+	// Polling never keeps an unattended session alive. Both an idle expiry
+	// and the hard maximum require a new login, even with a matching CSRF.
+	for _, idle := range []bool{true, false} {
+		sample := httptest.NewRecorder()
+		key := ui.issueSession(sample)
+		short := sample.Result().Cookies()[0]
+		expiring := ui.sessions[hash(short.Value)]
+		before := expiring.idle
+		serve(makeRequest("status", M{"touch": false}, short, key), 200)
+		if ui.sessions[hash(short.Value)].idle != before {
+			t.Fatal("polling extended login")
+		}
+		if idle {
+			expiring.idle = time.Now().Add(-time.Second)
+		} else {
+			expiring.expires = time.Now().Add(-time.Second)
+		}
+		ui.sessions[hash(short.Value)] = expiring
+		serve(makeRequest("role", M{"id": "home", "role": "reader"}, short, key), 401)
+		serve(makeRequest("ports", M{}, short, key), 401)
+		serve(makeRequest("webdav", M{}, short, key), 401)
+	}
+	serve(makeRequest("role", M{"id": "home", "role": "reader"}, cookie, csrf), 200)
+	serve(makeRequest("revoke", M{"id": "home"}, cookie, csrf), 200)
 	serve(makeRequest("logout", M{}, cookie, csrf), 200)
 	serve(makeRequest("status", M{}, cookie, csrf), 401)
 	loaded, newCode := newConsole(host, s, v, c, false)
@@ -302,6 +331,12 @@ func TestBrowserHost(t *testing.T) {
 	admin, code := newConsole(local.Addr().String(), s, v, certs, false)
 	sshPass := secret(16)
 	admin.ports = simulatedPorts(v, sshPass)
+	backend := httptest.NewTLSServer(fixtureWebDAV())
+	defer backend.Close()
+	t.Setenv("WEBDAV_PORT", "18445")
+	admin.dav = newDAV(v, admin.ports, certs)
+	admin.dav.target = backend.Listener.Addr().String()
+	defer admin.dav.replace(nil)
 	pair, fp := localCertificate(v, "127.0.0.1")
 	srv := tlsService(admin, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, time.Minute)
 	syncSrv := tlsService(s.syncHandler(log), &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12}, time.Minute)

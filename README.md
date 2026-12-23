@@ -4,7 +4,7 @@
 
 ## 绿联部署
 
-**推荐固定版本，例如 `ghcr.io/chengslog/layolink-server:v1.1.1`**。安装包的 `VERSION` 给出本包正式版本号。`ghcr.io/chengslog/layolink-server:latest` 和兼容别名 `go` 跟随最新通过验收的正式版。已启动的容器不会随标签自行更新。安装助手还可选择按 `IMAGE` 指定的完整镜像摘要部署。
+**推荐固定版本，例如 `ghcr.io/chengslog/layolink-server:v1.2.0`**。安装包的 `VERSION` 给出本包正式版本号。`ghcr.io/chengslog/layolink-server:latest` 和兼容别名 `go` 跟随最新通过验收的正式版。已启动的容器不会随标签自行更新。安装助手还可选择按 `IMAGE` 指定的完整镜像摘要部署。
 
 1. 登录本私库，在 [Actions](https://github.com/chengslog/layolink-server/actions/workflows/publish.yml) 最近一次成功的 main 运行中下载 `layolink-go-版本号-提交号`。解压并用浏览器打开 **install.html**，填写 NAS 内网 IPv4，复制生成的配置。安装包的 `compose.yaml` 固定到该包的正式版本，仓库中的[基础配置](compose.yaml)固定在当前版本系列起点。手动复制时请替换两处示例 IP。
 2. 在绿联 Docker 镜像仓库登录 ghcr.io，手动拉取助手给出的镜像地址。使用 latest 时即便本地已有同名缓存，也需重新拉取。**旧版 Node 项目请先暂停客户端、停旧项目并备份原卷，用新项目名只读迁移，不能在旧项目里直接替换镜像。** 已经是 Go 的项目保留原项目名与两个命名卷，在原项目重新部署并重建容器。
@@ -15,6 +15,12 @@
 ## 可选的 NAS 端口管理
 
 「服务管理 → NAS 端口」可在 AX9000 已有的 IPv6 同步规则基础上，逐条放行或撤销其他 NAS 服务。每次临时输入 SSH 密码，首次连接须提供可信主机指纹。安装和自动刷新不会操作路由器。停用容器前先关闭不再需要的额外规则。适用固件、保留端口和操作步骤见[安装说明第七节](INSTALL.md)。
+
+## 登录与独立 WebDAV 入口
+
+从 v1.2.0 起，登录后日常操作复用管理会话。只有修改管理密码时需要验证原密码。恢复备份仍需备份口令，远程操作 AX9000 仍需临时 SSH 密码。
+
+在部署助手中勾选 WebDAV 后，同一个容器可以将 IPv6 HTTPS 18445 转发至本机 IPv4 HTTPS 5006。外部复用同步域名的自动续签证书，内部核对绿联证书指纹。转发默认关闭，端口映射、确认与停用见[安装说明第八节](INSTALL.md)。文件账号仍由绿联管理，不改变叠应同步协议。
 
 ## 维护与验收
 

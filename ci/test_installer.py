@@ -11,7 +11,7 @@ from package import IMAGE, package
 from version import bump
 
 
-def validate(page, directory, image, mode):
+def validate(page, directory, image, mode, dav=None):
     body = page.locator("#yaml").input_value()
     assert image in body and ":go" not in body and not page.locator("#copy").is_disabled()
     assert page.locator("#ref").text_content() == image
@@ -28,8 +28,15 @@ def validate(page, directory, image, mode):
     assert not app.get("build") and not app.get("secrets")
     assert app["user"] == "1000:1000" and app["read_only"]
     assert app["environment"]["ADMIN_IP"] == "10.23.4.57" and app["environment"]["HTTPS_PORT"] == "20443"
-    assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == {
-        ("10.23.4.57", "18444", 18444), ("::", "20443", 8443)}
+    bindings = {("10.23.4.57", "18444", 18444), ("::", "20443", 8443)}
+    if dav:
+        public, local = dav
+        bindings.add(("::", public, 8445))
+        assert app["environment"]["WEBDAV_PORT"] == public
+        assert app["environment"]["WEBDAV_NAS_PORT"] == local
+    else:
+        assert "WEBDAV_PORT" not in app["environment"]
+    assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == bindings
     assert {v["target"] for v in app["volumes"] if not v.get("read_only")} == {"/private", "/data"}
     if mode:
         assert app["environment"]["IMPORT_LEGACY"] == "yes"
@@ -69,6 +76,16 @@ def run():
                 assert page.locator("#copy").is_disabled()
             page.locator("#port").fill("20443")
             validate(page, folder, IMAGE + ":" + release, 0)
+            page.locator("#dav").check()
+            validate(page, folder, IMAGE + ":" + release, 0, ("18445", "5006"))
+            for bad in ("18444", "5006", "20443", "8445", "443", "65536", "9443"):
+                page.locator("#dav-public").fill(bad)
+                assert page.locator("#copy").is_disabled()
+            page.locator("#dav-public").fill("21445")
+            page.locator("#dav-local").fill("5005")
+            assert page.locator("#copy").is_disabled()
+            page.locator("#dav-local").fill("6006")
+            page.locator("#dav").uncheck()
             page.locator("#mode").select_option("1")
             for bad in ("", "abc:def", "abc#def", "../../data", "layolink_tls_bundle"):
                 page.locator("#db").fill(bad)
@@ -81,9 +98,13 @@ def run():
                     page.locator("#mode").select_option(str(mode))
                     assert page.locator("#tls-field").is_visible() == (mode == 1)
                     validate(page, folder, ref, mode)
+                    page.locator("#dav").check()
+                    validate(page, folder, ref, mode, ("21445", "6006"))
+                    page.locator("#dav").uncheck()
+            page.locator("#dav").check()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            print("PASS offline GUI installer, fixed release, latest and digest, nine IPv6 and read-only migration manifests")
+            print("PASS offline GUI installer, fixed release, latest and digest, nine IPv6 and migration modes each with and without dedicated WebDAV")
 
 
 if __name__ == "__main__":

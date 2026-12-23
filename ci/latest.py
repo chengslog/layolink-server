@@ -74,9 +74,14 @@ def console_check(container):
         page.locator('button[data-do="cert"]:visible').first.click()
         expect(page.locator("#title")).to_have_text("域名与证书")
         assert not page.locator('input[name="accepted"]').is_checked()
+        expect(page.locator('input[name="password"]')).to_have_count(0)
+        page.locator('button[data-do="webdav"]:visible').first.click()
+        expect(page.locator("#view")).to_contain_text("为 WebDAV 预留独立端口")
+        expect(page.locator("#view")).to_contain_text('[::]:18445:8445/tcp')
+        assert not page.locator('input[type="password"]').count()
         page.locator('button[data-do="logout"]:visible').first.click()
         expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
-    print("PASS clean :latest Compose startup, TLS fingerprint, Chromium administrator claim, version, DNS consent and logout")
+    print("PASS clean :latest Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
 
 
 def verify():

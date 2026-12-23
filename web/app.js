@@ -2,8 +2,9 @@
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
 let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
-const titles={overview:'同步概览',cert:'域名与证书',ports:'NAS 端口',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
+const titles={overview:'同步概览',cert:'域名与证书',ports:'NAS 端口',webdav:'WebDAV',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
 const paths={
+ webdav:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h8m-3-3 3 3-3 3',
  ports:'M3 7h13m-5-4 5 4-5 4M21 17H8m5 4-5-4 5-4M3 14v6m18-16v6',
  router:'M4 13h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 13V6M18 13V6M6 17h.2M10 17h.2M14 17h4M9 5a5 5 0 0 1 6 0M11 8a2 2 0 0 1 2 0',
  trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6',
@@ -29,7 +30,7 @@ const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-
 const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
 const message={
- ...portErrors,
+ ...portErrors,...davErrors,
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
  origin:'请从局域网管理地址重新打开页面。',lan_only:'此入口仅允许使用配置的局域网 IP 访问。',dns_config:'请检查域名、解析区、凭据、等待时间和服务协议。密钥必须成对填写。',
@@ -92,14 +93,14 @@ function reveal(value,recovery=false){
 function pairForm(){
  dialog('添加设备',`<form data-form="register">${field('设备名称','id','text','required maxlength="64" placeholder="例如：家中电脑" autocomplete="off"','每台设备单独命名，撤销后名称不可复用。')}
  <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
- ${password()}${primary('生成设备令牌')}</form>`)
+ ${primary('生成设备令牌')}</form>`)
 }
 function confirmAction(cmd,title,desc,label,inputs=''){
- dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${password()}${primary(label)}</form>`)
+ dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label)}</form>`)
 }
 function shell(){
  const nav=items=>items.map(k=>button(titles[k],k,k,'navitem')).join('')
- app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','ports','backup','security'])}</nav>
+ app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','ports','webdav','backup','security'])}</nav>
  <div class="foot"><div class="mini">${icon('security',17)} 局域网管理</div><small>${esc(release)} · 协议 2</small>${button('退出登录','logout','logout','text')}</div></aside>
  <div class="main"><header><div class="headerInner"><div class="crumb">管理后台 <span>/</span> <b id="crumb"></b></div><div class="row">${badge('管理在线','good')}${button('刷新','refresh','refresh','ghost')}${button('<span class="sr">退出登录</span>','logout','logout','mobile icon')}</div></div></header>
  <div class="content"><div class="top page-title"><h1 id="title"></h1><div id="headerAction"></div></div><div id="view"></div></div></div></div>`
@@ -144,7 +145,6 @@ function certificate(){
  ${field('AccessKey ID','access','password',`autocomplete="off" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
  ${field('AccessKey Secret','secret','password',`autocomplete="new-password" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
  ${field('DNS 传播等待时间（秒）','wait','number',`min="30" max="1800" required value="${c.wait||180}"`,'建议 180 秒。验证超时可增至 600 秒。')}
- ${password()}
  <label class="check"><input type="checkbox" required name="accepted" ${c.accepted?'checked':''}><span>我同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer noopener">Let's Encrypt 服务协议</a>，授权自动签发和续签，并知悉域名将公开到证书透明度日志。</span></label>
  ${primary('保存并检查证书')}</form>`)}</div>
  <div class="stack"><div id="cert-status">${certificateStatus()}</div>
@@ -169,9 +169,9 @@ function diagnostics(){
  ${card('脱敏事件日志',history(),'<small>本次启动 · 最近 80 条</small>')}`
 }
 function backup(){
- return `<div class="grid">${card('下载加密备份',`<p>保存 SQLite 快照，包括同步记录、设备摘要与写回状态。管理密码、RAM 凭据和证书不在备份中。</p><form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}${password()}${primary('下载加密备份')}</form>`)}
+ return `<div class="grid">${card('下载加密备份',`<p>保存 SQLite 快照，包括同步记录、设备摘要与写回状态。管理密码、RAM 凭据和证书不在备份中。</p><form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}${primary('下载加密备份')}</form>`)}
  ${card('从备份恢复',`<p>仅限灾备。恢复后将撤销全部设备令牌、重置游标并冻结未决写回。旧项目升级请用只读迁移。</p>
- <form data-form="restore">${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}${password()}
+ <form data-form="restore">${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
  <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复')}</form>`)}</div>
  ${state.previous?card('恢复前的副本','<p>仅保留最近一次恢复前的数据库，使用当次恢复时的备份口令解密。</p>',button('下载副本','previous','backup','ghost')):''}
  ${info('请单独保管备份口令','备份使用 age 加密。请将文件和口令分开保存。恢复前会自动生成加密副本，保存在私有配置卷中。')}`
@@ -179,9 +179,9 @@ function backup(){
 function security(){
  return `<div class="grid">${card('修改管理密码',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}${primary('修改并生成新恢复码')}</form>`)}
  <div class="stack">${info('管理入口','只允许局域网 IPv4 访问。请勿将管理端口转发到公网。首次访问时核对容器日志中的 SHA-256 指纹。')}
- ${card('会话与恢复码','<p>30 分钟无操作或登录超过 8 小时需要重新验证。修改密码会退出其他会话，原恢复码同时失效。</p>',button('退出登录','logout','logout','ghost'))}</div></div>`
+ ${card('会话与恢复码','<p>登录后日常操作无需重复输入管理密码。30 分钟无操作或登录满 8 小时需要重新登录。修改密码会退出其他会话，原恢复码同时失效。</p>',button('退出登录','logout','logout','ghost'))}</div></div>`
 }
-const renderers={overview,cert:certificate,ports:portView,devices,diagnostics,backup,security}
+const renderers={overview,cert:certificate,ports:portView,webdav:davView,devices,diagnostics,backup,security}
 function paint(){
  if(!document.querySelector('#view'))shell()
  document.querySelector('#title').textContent=titles[page]
@@ -194,17 +194,18 @@ async function refresh(touch=false,preserve=false){
  const ticket=csrf
  const data=await api('status',{touch})
  if(ticket!==csrf||!csrf)return
- const samePorts=page==='ports'&&state?.ports?.book?.revision===data.ports?.book?.revision
+ const samePorts=state?.ports?.book?.revision===data.ports?.book?.revision&&(page==='ports'||page==='webdav'&&JSON.stringify(state?.webdav)===JSON.stringify(data.webdav))
  state=data
  if(preserve&&samePorts)return
  if(preserve&&page==='cert'&&document.querySelector('#cert-status')){
   document.querySelector('#cert-status').innerHTML=certificateStatus()
   document.querySelector('#cert-log').innerHTML=history(6)
- }else if(!preserve||['overview','diagnostics','devices','ports'].includes(page))paint()
+ }else if(!preserve||['overview','diagnostics','devices','ports','webdav'].includes(page))paint()
 }
 async function act(action){
  const [type,ix]=action.split(':')
  if(Object.hasOwn(titles,type)){page=type;paint();window.scrollTo(0,0);await refresh(true,true);return}
+ if(type.startsWith('dav-')){await davAct(type);return}
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
  if(type==='cancel'){closeModal();return}
@@ -245,12 +246,12 @@ document.addEventListener('submit',async e=>{
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
   if(cmd==='ports')portPayload(b)
   if(cmd==='configure'){b.wait=Number(b.wait);b.accepted=!!b.accepted}
-  if(cmd==='freeze'||cmd==='abandon')b.confirmed=!!b.confirmed
+  if(cmd==='freeze'||cmd==='abandon'||cmd==='webdav')b.confirmed=!!b.confirmed
   delete b.repeat
   let data=b
   if(cmd==='restore'){
    data=new FormData()
-   for(const k of ['password','pass','confirm','file'])data.append(k,fd.get(k))
+   for(const k of ['pass','confirm','file'])data.append(k,fd.get(k))
   }
   if(cmd==='ports'){
    // Drop input values immediately, including on a timeout or key mismatch.
@@ -258,14 +259,16 @@ document.addEventListener('submit',async e=>{
   }
   const reply=api(cmd,data,cmd==='backup'||cmd==='previous')
   if(cmd==='ports'){
-   fd.delete('sshPassword');fd.delete('password')
-   delete b.sshPassword;delete b.password
+   fd.delete('sshPassword')
+   delete b.sshPassword
   }
   const result=await reply
   if(result.csrf)csrf=result.csrf
   if(['claim','reset','login'].includes(cmd))page='overview'
   form.reset();closeModal()
-  if(result.recovery)reveal(result.recovery,true)
+  if(cmd==='webdav'&&b.operation==='inspect'){davDialog('enable',result);return}
+  if(cmd==='webdav')notify(b.operation==='enable'?'已启用 WebDAV 转发，请核对防火墙规则':'已停用 WebDAV 转发')
+  else if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
   else if(cmd==='ports')notify(({inspect:'已核对路由器配置和运行状态',open:'已放行并核对规则',close:'已撤销并核对规则',forget:'已移除本地记录'})[b.operation])
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')

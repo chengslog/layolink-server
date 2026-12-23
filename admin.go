@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/ports.js web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -43,12 +43,14 @@ type console struct {
 	started    time.Time
 	migrated   bool
 	ports      *portControl
+	dav        *davRelay
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
 	con := &console{host: host, s: s, v: v, certs: c, log: c.log, sessions: map[string]login{}, failures: map[string][]time.Time{}, started: time.Now(), migrated: migrated}
 	code := ""
 	con.ports = newPortControl(host, v)
+	con.dav = newDAV(v, con.ports, c)
 	if v.exists("admin") {
 		must(v.load("admin", &con.user))
 		require(len(con.user.Password) == 32 && len(con.user.Salt) == 32)
@@ -81,7 +83,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/health":
 			must(c.s.Ping())
 			send(w, 200, M{"ok": true})
-		case "/", "/app.css", "/app.js", "/ports.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
 				name = "/index.html"
@@ -108,6 +110,10 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(r.Header.Get("Content-Type") == "application/json", 415, "json_required")
 	b := decode(body(r, 16<<10))
+	if cmd == "webdav" {
+		send(w, 200, c.davAction(r, b))
+		return
+	}
 	if cmd == "ports" {
 		send(w, 200, c.portAction(r, b))
 		return
@@ -133,14 +139,12 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		csrf := c.issueSession(w)
 		result = M{"csrf": csrf, "recovery": recovery}
 	case "configure":
-		c.verify(r, str(b["password"]))
 		c.certs.configure(b)
 		result = M{"ok": true}
 	case "renew":
 		c.certs.retry()
 		result = M{"ok": true}
 	case "register", "role", "revoke", "freeze", "abandon":
-		c.verify(r, str(b["password"]))
 		id, arg := strings.TrimSpace(str(b["id"])), str(b["role"])
 		if cmd == "freeze" || cmd == "abandon" {
 			arg = str(b["request"])
@@ -152,11 +156,10 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = c.s.atomic(func(t tx) M { return t.admin(cmd, id, arg) })
 		c.log.note("设备与写回", map[string]string{"register": "已创建设备，令牌仅本次可见。", "role": "设备权限已更新。", "revoke": "设备令牌已撤销。", "freeze": "写回已冻结，需核对落盘结果。", "abandon": "已解除经人工核实未执行的写回。"}[cmd])
 	case "backup", "previous":
-		c.verify(r, str(b["password"]))
 		path := filepath.Join(c.v.dir, "before-restore.age")
 		if cmd == "backup" {
 			pass := str(b["pass"])
-			check(passOK(pass) && pass != str(b["password"]), 422, "backup_pass")
+			check(passOK(pass) && !c.matchesPassword(pass), 422, "backup_pass")
 			tmp, clean := workspace(c.v.dir)
 			defer clean()
 			path = filepath.Join(tmp, "export.age")
@@ -243,9 +246,10 @@ func (c *console) attempt(r *http.Request, match func() bool) {
 	delete(c.failures, ip)
 }
 func (c *console) verify(r *http.Request, password string) {
-	c.attempt(r, func() bool {
-		return len(c.user.Password) > 0 && len(password) <= 256 && subtle.ConstantTimeCompare(derive(password, []byte(c.user.Salt)), c.user.Password) == 1
-	})
+	c.attempt(r, func() bool { return c.matchesPassword(password) })
+}
+func (c *console) matchesPassword(password string) bool {
+	return len(c.user.Password) > 0 && len(password) <= 256 && subtle.ConstantTimeCompare(derive(password, []byte(c.user.Salt)), c.user.Password) == 1
 }
 func passOK(s string) bool {
 	return len([]rune(s)) >= 12 && len(s) <= 256 && strings.TrimSpace(s) != ""
@@ -293,6 +297,7 @@ func (c *console) status() M {
 	m["certificate"] = cert
 	m["port"] = env("HTTPS_PORT", "18443")
 	m["ports"] = c.ports.status()
+	m["webdav"] = c.dav.status()
 	m["started"] = c.started
 	m["migrated"] = c.migrated
 	m["previous"] = c.v.exists("before-restore.age")
@@ -306,7 +311,7 @@ func (c *console) status() M {
 	return m
 }
 
-// Process the password fields before streaming the encrypted upload. Never
+// Check the backup passphrase and confirmation before streaming the upload. Never
 // use ParseMultipartForm, which can spool arbitrary inputs to shared /tmp.
 func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
@@ -325,7 +330,6 @@ func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 		check(e == nil && len(b) <= 256, 422, "invalid")
 		return string(b)
 	}
-	c.verify(r, field("password"))
 	pass := field("pass")
 	check(passOK(pass) && field("confirm") == "RESTORE", 422, "confirm")
 	c.s.restore(c.v.dir, pass, part("file"))

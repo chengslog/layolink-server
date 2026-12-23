@@ -22,6 +22,6 @@ COPY --from=build --chown=1000:1000 /rootfs/ /
 COPY --from=build /layolink /layolink
 ENV GOMEMLIMIT=1024MiB GOMAXPROCS=2
 USER 1000:1000
-EXPOSE 8443 18444
+EXPOSE 8443 8445 18444
 HEALTHCHECK --interval=30s --timeout=6s --start-period=15s --retries=3 CMD ["/layolink","probe"]
 ENTRYPOINT ["/layolink"]

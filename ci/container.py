@@ -3,6 +3,7 @@ The fake CA and AliDNS APIs listen only on a throwaway internal bridge.
 """
 from contextlib import contextmanager
 import hashlib
+import base64
 import http.client
 import ipaddress
 import json
@@ -222,8 +223,10 @@ class Stack:
     def rpc(self, method, token, data=None, expected=200):
         return self.send("/v1/" + method, "POST", data or {}, expected, token=token)
 
-    def connect(self, admin=False, ipv4=False):
+    def connect(self, admin=False, ipv4=False, dav=False):
         port, name = (18444, self.gateway) if admin else (8443, "sync.example.test")
+        if dav:
+            port = 8445
         if admin:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             ctx.check_hostname = False
@@ -265,6 +268,28 @@ class Stack:
         assert before != self.id
         return status
 
+    def dav_locked(self):
+        try:
+            self.connect(dav=True).close()
+        except (ssl.SSLError, ConnectionResetError):
+            return
+        raise AssertionError("disabled WebDAV completed TLS")
+
+    def dav(self, method, path, expected, data=None, authenticated=True, **extra):
+        conn = http.client.HTTPConnection(self.ip6, 8445)
+        conn.sock = self.connect(dav=True)
+        headers = {"Host": "sync.example.test:18445", **extra}
+        if authenticated:
+            headers["Authorization"] = "Basic " + base64.b64encode(b"client:fixture-only").decode()
+        try:
+            conn.request(method, path, data, headers)
+            res = conn.getresponse()
+            assert res.status == expected, (method, res.status, expected)
+            assert not res.getheader("Set-Cookie")
+            return res.read()
+        finally:
+            conn.close()
+
     def ensure_safe_logs(self, *values):
         logs = self.logs()
         for text in [self.password, self.csrf, self.cookie, "fake-id-12345", "dummy-password-3456",
@@ -280,7 +305,7 @@ class Stack:
             pass
         else:
             raise AssertionError("TLS was active before signing")
-        data = {"id": "new-phone", "role": "editor", "password": self.password}
+        data = {"id": "new-phone", "role": "editor"}
         token = self.admin("register", data)["token"]
         self.ensure_safe_logs(token)
         after = self.recreate()
@@ -309,7 +334,7 @@ class Stack:
         f = json.loads((old / "fixture.json").read_text())
         state = self.start()
         assert state["rev"] == 2 and state["pending"]["rev"] == 2 and len(state["devices"]) == 3
-        cfg = {"domain": "sync.example.test", "zone": "example.test", "password": self.password, "wait": 30,
+        cfg = {"domain": "sync.example.test", "zone": "example.test", "wait": 30,
                "access": "fake-id-12345", "secret": "dummy-password-3456"}
         self.admin("configure", cfg, expected=422)
         self.admin("configure", dict(cfg, accepted=True))
@@ -326,6 +351,19 @@ class Stack:
         with self.connect(ipv4=True) as via_proxy:
             assert via_proxy.getpeercert()["serialNumber"] == first
         print("PASS native IPv6 HTTPS and IPv4 bridge TLS, no IPv6 management listener")
+        self.dav_locked()
+        dav = self.admin("status")["webdav"]
+        assert dav["target"] == self.gateway + ":5006" and not dav["enabled"]
+        intent = {"public": dav["public"], "revision": dav["revision"]}
+        probe = self.admin("webdav", dict(intent, operation="inspect"))
+        self.admin("webdav", dict(intent, operation="enable", confirmed=True, fingerprint=probe["fingerprint"]))
+        self.dav("GET", "/", 401, authenticated=False)
+        self.dav("GET", "/api/session", 404)
+        self.dav("MKCOL", "/files/", 201)
+        self.dav("PUT", "/files/one", 201, b"NAS relay fixture")
+        self.dav("MOVE", "/files/one", 201, Destination="https://sync.example.test:18445/files/two")
+        assert b"two" in self.dav("PROPFIND", "/files/", 207, Depth="1")
+        assert self.dav("GET", "/files/two", 206, Range="bytes=0-2") == b"NAS"
         self.send("/api/session", "GET", {}, 404)
         self.rpc("init", "", expected=401)
         a, b, m = f["home"], f["laptop"], f["phone"]
@@ -345,6 +383,8 @@ class Stack:
         eventually(lambda: checked("证书已加载"), 90)
         second = serial()
         assert second != first
+        with self.connect(dav=True) as sock:
+            assert sock.getpeercert()["serialNumber"] == second
         edit = dict(queued, id="new-edit", n=2, changes=[{"kind": "tasks", "id": "t", "base": 2,
                                                         "value": dict(packet["snapshot"]["things"]["tasks"][0], title="Go edit")}])
         assert self.rpc("push", m, edit)["rev"] == 3
@@ -355,7 +395,13 @@ class Stack:
         restored = self.recreate()
         assert restored["rev"] == 3 and restored["pending"]["rev"] == 3
         assert second == serial() and self.rpc("begin", b, request)["state"] == "inspect"
-        self.ensure_safe_logs(a, b, m)
+        assert restored["webdav"]["ready"]
+        assert self.dav("GET", "/files/two", 200) == b"NAS relay fixture"
+        self.dav("DELETE", "/files/two", 204)
+        self.admin("webdav", {"operation": "disable", "revision": restored["webdav"]["revision"], "confirmed": True})
+        self.dav_locked()
+        self.ensure_safe_logs(a, b, m, "fixture-only", "/files/two", base64.b64encode(b"client:fixture-only").decode())
+        print("PASS isolated single-container IPv6 HTTPS to IPv4 HTTPS WebDAV, separate port, authenticated file operations, certificate rotation, restart and disable")
         self.dc("stop")
         target = self.tmp / "rollback"
         target.mkdir()

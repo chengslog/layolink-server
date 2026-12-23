@@ -7,6 +7,7 @@
 web/*
 !web/app.js
 !web/ports.js
+!web/webdav.js
 !web/app.css
 !web/index.html
 !web/logo-horizontal.svg

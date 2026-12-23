@@ -186,6 +186,16 @@ button.port-toggle{border:none;background:transparent;padding:0;box-shadow:none;
 .port-fields{display:grid;grid-template-columns:1fr 1.5fr;gap:12px}
 form[data-form=ports]{gap:13px}
 form[data-form=ports] .check{background:var(--warning-bg);color:#92400e;border-radius:8px;padding:10px 12px}
+.dav-grid{align-items:start}
+.dav-path,.dav-snippet{border-radius:10px;background:var(--subtle);display:grid;gap:12px;padding:15px 16px;min-width:0}
+.dav-path>svg{transform:rotate(90deg);color:var(--accent)}
+.dav-path strong,.dav-snippet code{overflow-wrap:anywhere;display:block;user-select:all;font:500 14px/1.5 Consolas,monospace;color:var(--text);margin-top:3px}
+.dav-path>div:first-child strong{color:var(--accent-hover)}
+.dav-snippet{margin-block:15px;gap:6px}
+.dav-snippet span{color:var(--muted);font-size:12px}
+.dav-snippet code{white-space:pre-wrap}
+.dav-actions{flex-wrap:wrap;justify-content:flex-start}
+.dav-tip{font-size:13px;padding-top:12px}
 @media(prefers-reduced-motion:reduce){.port-toggle>span,.port-toggle>span::after{transition:none}}
 @media(min-width:2400px){:root{--content-max:2160px}}
 @media(max-width:1150px){
@@ -214,7 +224,6 @@ form[data-form=ports] .check{background:var(--warning-bg);color:#92400e;border-r
 @media(max-width:720px){
  nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2px}
  button.navitem{padding:8px 3px;grid-column:span 3}
- button.navitem:nth-of-type(-n+3){grid-column:span 4}
  .port-router{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px}
  .port-router>.grow{min-width:0}
  .port-router p{display:block}
@@ -246,5 +255,6 @@ form[data-form=ports] .check{background:var(--warning-bg);color:#92400e;border-r
  input,select{font-size:16px}
  #toast{bottom:18px}
 }
-@media(max-width:370px){button.navitem svg,.port-space{display:none}.port-row{flex-wrap:wrap}.port-tools{margin-left:auto}}
+@media(min-width:721px) and (max-width:870px),(max-width:416px){button.navitem svg{display:none}}
+@media(max-width:370px){button.navitem{font-size:12px}.port-space{display:none}.port-row{flex-wrap:wrap}.port-tools{margin-left:auto}}
 @media(max-width:360px){header .badge{display:none}.metric .tile{display:none}.card{padding-inline:12px}}

@@ -57,7 +57,7 @@ function portView(){
  return `${connection}${safety}<div class="grid home port-layout">
  ${card('服务端口',list+'<p class="port-tip">只显示叠应管理的附加规则。普通刷新读取本地记录，核对和开关操作才会连接路由器。</p>',heading?badge(heading):'')}
  <div class="stack">${card('放行范围',target+detail)}
- ${info('只开放需要的服务','每次仅修改一个端口。服务需自行配置登录验证和加密，叠应不代理流量，也不会替它签发证书。')}</div></div>`
+ ${info('只开放需要的服务','每次仅修改一个端口。普通端口只调整防火墙。绿联 IPv4 WebDAV 请先到「WebDAV」配置转发，只放行它的外网端口。')}</div></div>`
 }
 function portDialog(type,index){
  const {book,gateway}=state.ports, initial=!book.fingerprint, rule=index==null?null:book.rules[Number(index)]
@@ -83,7 +83,6 @@ function portDialog(type,index){
   const desc=forget?'只移除已关闭的本地记录，此操作不会连接路由器。':open?'允许公网 IPv6 访问这台 NAS 的指定端口。我已核对服务的登录验证和加密设置。':'撤销此规则，新的公网连接将失去这条放行路径。现有连接可能暂时保持。'
   fields+=`<label class="check"><input type="checkbox" required name="confirmed"><span>${esc(desc)}</span></label>`
  }
- fields+=password()
  if(!forget)fields+=field('路由器 SSH 密码','sshPassword','password','autocomplete="off" required maxlength="256" data-1p-ignore data-lpignore="true"','仅本次连接 root@'+esc(gateway)+' 使用，后台不保存。')
  dialog(title,`<form data-form="ports" autocomplete="off">${fields}${primary(submit)}</form>`)
  if(open){

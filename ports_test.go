@@ -79,7 +79,7 @@ func TestPortConsole(t *testing.T) {
 		}
 	}
 	api := func(op string, n int) M {
-		b := M{"operation": op, "revision": c.ports.book.Revision, "password": pass, "sshPassword": sshPass}
+		b := M{"operation": op, "revision": c.ports.book.Revision, "sshPassword": sshPass}
 		if op == "inspect" && c.ports.book.Fingerprint == "" {
 			b["fingerprint"] = fixturePin
 		}
@@ -109,7 +109,7 @@ func TestPortConsole(t *testing.T) {
 	}
 	b := api("inspect", 0)
 	b["password"] = "invalid"
-	verify(request(b), "credentials")
+	verify(request(b), "port_invalid")
 	verify(request(api("open", 22080)), "port_first")
 	b = api("inspect", 0)
 	b["fingerprint"] = "untrusted"

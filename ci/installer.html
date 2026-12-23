@@ -21,6 +21,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:#
 button{font-weight:500;cursor:pointer}button.primary{color:white;border:0;background:#2563eb}button:disabled{opacity:.5;cursor:not-allowed}
 .note,output{display:block;background:#eff6ff;color:#1e40af;padding:10px 12px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
 #result{color:#047857;min-height:22px;margin:5px 0 0;font-size:13px}
+.toggle{display:flex;align-items:center;gap:8px}.toggle input{width:16px;height:16px;margin:0;accent-color:#2563eb}
+#dav-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#dav-fields .note{grid-column:1/-1;margin:0}
 ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:36px}#ref{overflow-wrap:anywhere}
 @media(max-width:770px){.grid{grid-template-columns:1fr}section{padding:15px}.head img{width:100px}button{padding:8px 10px}}
 </style></head>
@@ -33,6 +36,12 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 <label>镜像版本<select id="channel"><option value="0">固定版本 · @@VERSION@@（推荐）</option><option value="1">跟随最新正式版 · :latest</option><option value="2">固定到本包的镜像摘要</option></select></label>
 <label>NAS 的局域网 IPv4<input id="ip" placeholder="例如 192.168.1.20" inputmode="decimal" autocomplete="off"></label>
 <label>IPv6 同步端口<input id="port" type="number" min="1025" max="65535" value="18443"></label>
+<label class="toggle"><input id="dav" type="checkbox">预留独立的 WebDAV 转发端口</label>
+<div id="dav-fields" hidden>
+<label>IPv6 外网端口<input id="dav-public" type="number" min="1025" max="65535" value="18445"></label>
+<label>绿联 HTTPS 端口<input id="dav-local" type="number" min="1025" max="65535" value="5006"></label>
+<p class="note">本机的 IPv4 WebDAV 须启用 HTTPS 和账号验证。部署后到「WebDAV」核对证书并启用，只向外放行左侧的 TCP 端口。升级已配置的项目时也请勾选并沿用原端口。</p>
+</div>
 <div id="legacy" hidden>
 <label>原业务数据卷名<input id="db" value="layolink_sync_data"></label>
 <label id="tls-field">原证书卷名<input id="tls" value="layolink_tls_bundle"></label>
@@ -60,6 +69,8 @@ const $=id=>document.getElementById(id)
 function update(){
  const mode=Number($('mode').value),channel=Number($('channel').value),migration=mode!==0,ip=$('ip').value.trim(),port=$('port').value
  const db=$('db').value.trim(),tls=$('tls').value.trim()
+ const dav=$('dav').checked,publicPort=$('dav-public').value,localPort=$('dav-local').value
+ $('dav-fields').hidden=!dav
  $('legacy').hidden=!migration
  $('tls-field').hidden=mode!==1
  $('ref').textContent=templates[channel][mode].match(/^    image: (\S+)$/m)[1]
@@ -75,9 +86,17 @@ function update(){
  if(migration&&((mode===1&&db===tls)||!(mode===1?[db,tls]:[db]).every(name=>/^[A-Za-z0-9][A-Za-z0-9_.-]{1,127}$/.test(name)))){
   $('address').textContent='请核对原卷名。只接受字母、数字、点、短横线和下划线。';return
  }
+ if(dav){
+  const blocked=[2049,2375,2376,3306,3389,5000,5001,5005,5432,5900,6379,8443,8445,9443,9999,18443,18444,Number(port)]
+  if(publicPort===localPort||[publicPort,localPort].some(n=>!/^[1-9][0-9]{3,4}$/.test(n)||Number(n)<1025||Number(n)>65535||blocked.includes(Number(n)))){
+   $('address').textContent='请为 WebDAV 选择不同的内外端口，避开同步、管理和其他保留端口。';return
+  }
+ }
  const replacements={'192.168.1.20':ip,'layolink_sync_data':JSON.stringify(db),'layolink_tls_bundle':JSON.stringify(tls)}
- $('yaml').value=templates[channel][mode].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
+ let text=templates[channel][mode].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
   .replace('[::]:18443:','[::]:'+port+':').replace(/192\.168\.1\.20|layolink_sync_data|layolink_tls_bundle/g,match=>replacements[match])
+ if(dav)text=text.replace('\n    ports:\n','\n      WEBDAV_PORT: "'+publicPort+'"\n      WEBDAV_NAS_PORT: "'+localPort+'"\n    ports:\n      - "[::]:'+publicPort+':8445/tcp"\n')
+ $('yaml').value=text
  $('address').textContent='管理地址　https://'+ip+':18444'
  $('copy').disabled=false
 }

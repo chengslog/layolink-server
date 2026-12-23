@@ -104,7 +104,7 @@ def exercise(browser, info, directory, screenshots):
     field("zone").fill("example.test")
     field("access").fill("fake-id-12345")
     field("secret").fill("dummy-password-3456")
-    field("password").fill(password)
+    expect(field("password")).to_have_count(0)
     field("accepted").check()
     button("保存并检查证书").click()
     expect(page.locator("#cert-status")).to_contain_text("证书已加载", timeout=20000)
@@ -120,7 +120,7 @@ def exercise(browser, info, directory, screenshots):
         act("add")
         field("id").fill(name)
         page.locator("dialog select").select_option(role)
-        field("password").fill(password)
+        expect(field("password")).to_have_count(0)
         button("生成设备令牌").click()
         expect(page.locator("#once")).to_be_visible()
         tokens[name] = page.locator("#once").text_content()
@@ -166,7 +166,7 @@ def exercise(browser, info, directory, screenshots):
     expect(page.get_by_text("已确认 2 版", exact=True)).to_be_visible()
     shot("05-overview")
     page.set_viewport_size({"width": 390, "height": 844})
-    for section in ("overview", "devices", "cert", "backup", "diagnostics", "ports", "security"):
+    for section in ("overview", "devices", "cert", "backup", "diagnostics", "ports", "security", "webdav"):
         act(section)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), section
         if section == "overview":
@@ -177,7 +177,7 @@ def exercise(browser, info, directory, screenshots):
     assert rpc("/api/ports", phone, expected=404)["error"] == "not_found"
 
     def port_submit(bad=False, forget=False):
-        field("password").fill(password)
+        expect(field("password")).to_have_count(0)
         if not forget:
             field("sshPassword").fill("invalid" if bad else info["routerPass"])
         tick = page.locator('dialog input[name="confirmed"]')
@@ -188,7 +188,7 @@ def exercise(browser, info, directory, screenshots):
         if bad:
             assert reply.value.status == 502
             expect(field("sshPassword")).to_have_value("")
-            expect(field("password")).to_have_value("")
+            expect(field("password")).to_have_count(0)
         else:
             expect(page.locator("dialog")).not_to_be_visible()
             expect(page.locator("body[aria-busy]")).to_have_count(0)
@@ -219,12 +219,12 @@ def exercise(browser, info, directory, screenshots):
     field("name").fill("家庭共享")
     field("port").fill("18444")
     page.locator('dialog input[name="confirmed"]').check()
-    field("password").fill(password)
+    expect(field("password")).to_have_count(0)
     field("sshPassword").fill(info["routerPass"])
     page.locator('dialog button[type="submit"]').click()
     expect(page.locator("dialog .error")).to_contain_text("非保留端口")
     expect(field("sshPassword")).to_have_value("")
-    expect(field("password")).to_have_value("")
+    expect(field("password")).to_have_count(0)
     field("port").fill("23001")
     expect(page.locator("dialog .error")).to_be_hidden()
     page.locator('dialog input[name="confirmed"]').check()
@@ -253,10 +253,45 @@ def exercise(browser, info, directory, screenshots):
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
     assert info["routerPass"] not in page.content()
     page.set_viewport_size({"width": 1440, "height": 980})
+    act("webdav")
+    expect(page.locator("#title")).to_have_text("WebDAV")
+    assert rpc("/api/webdav", phone, expected=404)["error"] == "not_found"
+    expect(page.locator('#view [data-do="dav-port"]')).to_have_count(0)
+    act("dav-inspect")
+    expect(page.locator('input[type="password"]')).to_have_count(0)
+    button("开始检查").click()
+    expect(page.locator("dialog h2")).to_have_text("核对绿联证书")
+    assert len(page.locator("dialog code").text_content()) == 64
+    assert not page.locator("dialog form").evaluate("f=>f.checkValidity()")
+    page.locator('dialog input[name="confirmed"]').check()
+    button("确认并启用").click()
+    expect(page.locator("#view")).to_contain_text("转发已启用")
+    expect(page.locator("#view")).to_contain_text("https://sync.example.test:18445/")
+    act("dav-port")
+    expect(field("port")).to_have_value("18445")
+    expect(field("name")).to_have_value("绿联 WebDAV")
+    assert port_submit() == 200
+    expect(page.locator("#view")).to_contain_text("已放行")
+    shot("12-webdav")
+    for width in (320, 375, 430, 720, 721, 768, 900, 1024, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+    shot("13-mobile-webdav")
+    act("dav-disable")
+    expect(page.locator('input[type="password"]')).to_have_count(0)
+    page.locator('dialog input[name="confirmed"]').check()
+    button("确认停用").click()
+    expect(page.locator("#view")).to_contain_text("未启用")
+    expect(page.locator("#view")).to_contain_text("已放行")
+    button("关闭端口").click()
+    assert port_submit() == 200
+    expect(page.locator("#view")).to_contain_text("已关闭")
+    assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+    page.set_viewport_size({"width": 1440, "height": 980})
     act("devices")
     shot("07-devices")
     act("revoke:2")
-    field("password").fill(password)
+    expect(field("password")).to_have_count(0)
     button("确认撤销").click()
     expect(page.get_by_text("已撤销", exact=True)).to_be_visible()
     rpc("/v1/init", phone, expected=401)
@@ -266,7 +301,7 @@ def exercise(browser, info, directory, screenshots):
     form = page.locator('form[data-form="backup"]')
     form.locator('[name="pass"]').fill(passphrase)
     form.locator('[name="repeat"]').fill(passphrase)
-    form.locator('[name="password"]').fill(password)
+    expect(form.locator('[name="password"]')).to_have_count(0)
     with page.expect_download() as dl:
         form.locator('[type="submit"]').click()
     dest = directory / "snapshot.db.age"
@@ -275,7 +310,7 @@ def exercise(browser, info, directory, screenshots):
     form = page.locator('form[data-form="restore"]')
     form.locator('[name="file"]').set_input_files(str(dest))
     form.locator('[name="pass"]').fill(passphrase)
-    form.locator('[name="password"]').fill(password)
+    expect(form.locator('[name="password"]')).to_have_count(0)
     form.locator('[name="confirm"]').check()
     assert restore_file.evaluate("e=>e.isConnected && e.files.length===1")
     assert form.evaluate("f=>f.checkValidity() && f.elements.file.files.length===1"), "restore input lost"
@@ -303,7 +338,7 @@ def exercise(browser, info, directory, screenshots):
     button("已保存").click()
     assert not errors, errors
     ctx.close()
-    print("PASS Chromium: first claim, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation and reconciliation")
+    print("PASS Chromium: session reuse, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation, WebDAV pin and independent firewall")
 
 
 def run():

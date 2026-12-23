@@ -55,6 +55,7 @@ type portControl struct {
 	broken              bool
 	nas, gateway        string
 	syncPort, adminPort int
+	davLocalPort        int
 	failed              []time.Time
 	run                 routerRunner
 }
@@ -73,9 +74,12 @@ func newPortControl(host string, v vault) *portControl {
 	addr, err := netip.ParseAddr(ip)
 	if err == nil && addr.Is4() && addr.IsPrivate() && p.syncPort > 0 && p.syncPort <= 65535 {
 		octets := addr.As4()
+		// A local service can be reached through ADMIN_IP even if this
+		// network does not match the AX9000 gateway profile.
+		p.nas = addr.String()
 		if octets[3] > 1 && octets[3] < 255 {
 			octets[3] = 1
-			p.gateway, p.nas = netip.AddrFrom4(octets).String(), addr.String()
+			p.gateway = netip.AddrFrom4(octets).String()
 		}
 	}
 	if v.exists(portFile) {
@@ -146,7 +150,6 @@ func (c *console) portAction(r *http.Request, b M) M {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.authorize(r, true)
-		c.verify(r, str(b["password"]))
 	}()
 	check(p.busy.TryLock(), 409, "port_busy")
 	defer p.busy.Unlock()
@@ -158,7 +161,7 @@ func (c *console) portAction(r *http.Request, b M) M {
 	op := str(b["operation"])
 	check(in(op, "inspect", "open", "close", "forget"), 422, "port_invalid")
 	for key := range b {
-		check(in(key, "operation", "revision", "password", "sshPassword", "fingerprint", "port", "protocol", "name", "confirmed"), 422, "port_invalid")
+		check(in(key, "operation", "revision", "sshPassword", "fingerprint", "port", "protocol", "name", "confirmed"), 422, "port_invalid")
 	}
 	if op == "inspect" {
 		check(b["port"] == nil && b["protocol"] == nil && b["name"] == nil, 422, "port_invalid")
@@ -187,6 +190,7 @@ func (c *console) portAction(r *http.Request, b M) M {
 			p.publish(c.v, book)
 			return M{"ok": true}
 		case "open":
+			check(k.Protocol != "tcp" || k.Port != p.davLocalPort, 422, "dav_local_port")
 			name := strings.TrimSpace(str(b["name"]))
 			check(name != "" && jslen(name) <= 40 && strings.IndexFunc(str(b["name"]), unicode.IsControl) < 0, 422, "port_name")
 			check(idx < 0 || book.Rules[idx].State == "closed", 409, "port_duplicate")
@@ -203,7 +207,6 @@ func (c *console) portAction(r *http.Request, b M) M {
 	}
 	pass := str(b["sshPassword"])
 	delete(b, "sshPassword")
-	delete(b, "password")
 	check(pass != "" && len(pass) <= 256 && !strings.ContainsAny(pass, "\r\n\x00"), 422, "port_password")
 	now := time.Now()
 	p.failed = slices.DeleteFunc(p.failed, func(t time.Time) bool { return now.Sub(t) >= 5*time.Minute })
