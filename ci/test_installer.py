@@ -8,11 +8,13 @@ import tempfile
 
 from playwright.sync_api import sync_playwright
 from package import IMAGE, package
+from version import bump
 
 
 def validate(page, directory, image, mode):
     body = page.locator("#yaml").input_value()
     assert image in body and ":go" not in body and not page.locator("#copy").is_disabled()
+    assert page.locator("#ref").text_content() == image
     page.locator("#copy").click()
     page.wait_for_function("window.copied===document.querySelector('#yaml').value")
     file = directory / "generated.yaml"
@@ -43,7 +45,11 @@ def run():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         folder = Path(tmp) / "installer"
         image = IMAGE + "@sha256:18443" + "e" * 59
-        package(folder, image, "1" * 40)
+        release = bump("v1.0.9", 3)
+        assert release == "v1.0.12"
+        package(folder, image, "1" * 40, release)
+        assert (folder / "VERSION").read_text().strip() == release
+        assert IMAGE + ":" + release in (folder / "compose.yaml").read_text()
         exe = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
         with p.chromium.launch(executable_path=exe, args=["--disable-background-networking"]) as browser:
             page = browser.new_page(viewport={"width": 1440, "height": 960})
@@ -62,14 +68,14 @@ def run():
                 page.locator("#port").fill(port)
                 assert page.locator("#copy").is_disabled()
             page.locator("#port").fill("20443")
-            validate(page, folder, IMAGE + ":latest", 0)
+            validate(page, folder, IMAGE + ":" + release, 0)
             page.locator("#mode").select_option("1")
             for bad in ("", "abc:def", "abc#def", "../../data", "layolink_tls_bundle"):
                 page.locator("#db").fill(bad)
                 assert page.locator("#copy").is_disabled()
             page.locator("#db").fill("test18443_sync_data")
             page.locator("#tls").fill("001")
-            for channel, ref in [("0", IMAGE + ":latest"), ("1", image)]:
+            for channel, ref in [("0", IMAGE + ":" + release), ("1", IMAGE + ":latest"), ("2", image)]:
                 page.locator("#channel").select_option(channel)
                 for mode in (1,2,0):
                     page.locator("#mode").select_option(str(mode))
@@ -77,7 +83,7 @@ def run():
                     validate(page, folder, ref, mode)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            print("PASS offline GUI installer, validation, immutable digest, IPv6 and read-only migration manifests")
+            print("PASS offline GUI installer, fixed release, latest and digest, nine IPv6 and read-only migration manifests")
 
 
 if __name__ == "__main__":

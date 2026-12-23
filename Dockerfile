@@ -5,13 +5,16 @@ RUN go mod download && go mod verify
 COPY *.go ./
 COPY web ./web
 ARG REVISION=development
+ARG RELEASE_VERSION=development
 RUN mkdir -p /rootfs/data /rootfs/private && chmod 700 /rootfs/data /rootfs/private && \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false \
-      -ldflags="-s -w -X main.revision=${REVISION}" -o /layolink .
+      -ldflags="-s -w -X main.revision=${REVISION} -X main.releaseVersion=${RELEASE_VERSION}" -o /layolink .
 
 FROM scratch
 ARG REVISION=development
+ARG RELEASE_VERSION=development
 LABEL org.opencontainers.image.source="https://github.com/chengslog/layolink-server" \
+      org.opencontainers.image.version="${RELEASE_VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build --chown=1000:1000 /rootfs/ /

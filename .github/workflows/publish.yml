@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       digest: ${{ steps.promote.outputs.digest }}
+      release: ${{ steps.version.outputs.release }}
     permissions:
       contents: read
       packages: write
@@ -33,6 +34,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Determine stable version from first-parent history
+        id: version
+        run: |
+          version=$(python3 ci/version.py)
+          echo "release=$version" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Release $version at $GITHUB_SHA"
+          bash ci/test-version.sh
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -62,7 +71,8 @@ jobs:
           test -z "$(gofmt -l *.go)"
           go vet .
           go test -race -count=1 -v .
-          CGO_ENABLED=0 go test -c -o "$GO_SERVER" .
+          pkg=$(go list -m)
+          CGO_ENABLED=0 go test -c -ldflags="-X $pkg.revision=$GITHUB_SHA -X $pkg.releaseVersion=$RELEASE_VERSION" -o "$GO_SERVER" .
       - name: Original protocol suite, real lease expiry and bidirectional SQLite upgrade
         run: |
           REAL_LEASE=1 node --test test.mjs
@@ -73,24 +83,24 @@ jobs:
           python ci/test_installer.py
       - name: Build one Linux amd64 image and exercise isolated Compose
         run: |
-          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" -t "$LAYOLINK_IMAGE" .
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
           sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
           python ci/container.py
-      - name: Publish private fixed version, retest by digest and promote go and latest
+      - name: Publish private SHA, retest by digest and promote stable version, go and latest
         id: promote
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/publish.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: layolink-go-${{ github.sha }}
+          name: layolink-go-${{ steps.version.outputs.release }}-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
       - name: Save optional offline image
         if: inputs.offline
         run: |
-          docker save ghcr.io/chengslog/layolink-server:latest ghcr.io/chengslog/layolink-server:go | gzip > layolink-server.tar.gz
+          docker save "ghcr.io/chengslog/layolink-server:$RELEASE_VERSION" ghcr.io/chengslog/layolink-server:latest ghcr.io/chengslog/layolink-server:go | gzip > layolink-server.tar.gz
           sha256sum layolink-server.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: inputs.offline
@@ -111,6 +121,7 @@ jobs:
       packages: read
     env:
       EXPECTED_DIGEST: ${{ needs.verify-publish.outputs.digest }}
+      RELEASE_VERSION: ${{ needs.verify-publish.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

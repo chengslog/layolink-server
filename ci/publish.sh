@@ -6,6 +6,8 @@ test "$LAYOLINK_IMAGE" = "$tag"
 bash ci/visibility.sh after
 source ci/registry-auth.sh
 source ci/channel.sh
+require_release
+test "$RELEASE_VERSION" = "$(python3 ci/version.py)"
 push_image() {
   docker push "$1" | tee "$RUNNER_TEMP/push.log"
   digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/push.log" | tail -1)
@@ -15,7 +17,8 @@ push_image() {
 echo 'Package inventory before promotion'
 inventory
 original=$(docker image inspect --format '{{.Id}}' "$tag")
-fixed=$(versions | jq -r --arg tag "go-sha-$GITHUB_SHA" '.[]|select(.metadata.container.tags|index($tag))|.name')
+fixed=$(lookup_tag "go-sha-$GITHUB_SHA")
+check_version_target "$RELEASE_VERSION" "$fixed"
 if [[ -z "$fixed" ]]; then
   push_image "$tag"
 else
@@ -38,13 +41,17 @@ env -u GH_TOKEN -u DOCKER_CONFIG python ci/container.py
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/package.py dist
 (cd dist && sha256sum -c SHA256SUMS)
 for file in dist/compose*.yaml; do
-  ref="$image:latest"
+  ref="$image:$RELEASE_VERSION"
+  if [[ "$file" == dist/compose.latest.yaml ]]; then ref="$image:latest"; fi
   if [[ "$file" == dist/compose.pinned.yaml ]]; then ref="$LAYOLINK_IMAGE"; fi
   docker compose -p ll-verify -f "$file" config --format json | jq -e --arg ref "$ref" \
     '(.services|keys) == ["layolink"] and .services.layolink.image == $ref and .services.layolink.build == null'
 done
-for alias in go latest; do
+for alias in "$RELEASE_VERSION" go latest; do
   bash ci/visibility.sh after
+  if [[ "$alias" == "$RELEASE_VERSION" ]]; then
+    check_version_target "$alias" "$digest"
+  fi
   docker tag "$LAYOLINK_IMAGE" "$image:$alias"
   push_image "$image:$alias"
   test "$image@$digest" = "$LAYOLINK_IMAGE"
@@ -57,7 +64,7 @@ inventory
 echo "digest=$digest" >> "$GITHUB_OUTPUT"
 {
   echo '### One Linux amd64 container · private GHCR'
-  echo "- $tag, $image:go and $image:latest"
+  echo "- $image:$RELEASE_VERSION, $tag, $image:go and $image:latest"
   echo "- $LAYOLINK_IMAGE"
   echo '- Verified private package, anonymous rejection, authenticated pull, isolated Compose and browser checks.'
 } >> "$GITHUB_STEP_SUMMARY"

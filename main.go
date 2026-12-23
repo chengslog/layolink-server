@@ -26,6 +26,7 @@ import (
 )
 
 var revision = "development"
+var releaseVersion = "development"
 
 func env(k, def string) string {
 	if value := os.Getenv(k); value != "" {
@@ -187,7 +188,7 @@ func main() {
 	publicListener, err := net.Listen("tcp", ":8443")
 	must(err)
 	defer publicListener.Close()
-	fmt.Printf("LayoLink %s · 局域网管理 https://%s\n管理证书 SHA-256 %s\n", revision, host, fp)
+	fmt.Printf("LayoLink %s · %s · 局域网管理 https://%s\n管理证书 SHA-256 %s\n", releaseVersion, revision, host, fp)
 	if code != "" {
 		fmt.Printf("一次性认领码 %s · 15 分钟内有效，仅限管理员本人使用，请勿转发日志\n", code)
 	}

@@ -156,6 +156,9 @@ def exercise(browser, info, directory, screenshots):
     assert rpc("/v1/begin", laptop, ticket)["state"] == "granted"
     act("diagnostics")
     expect(page.get_by_text("等待写回确认", exact=True)).to_be_visible()
+    if os.getenv("RELEASE_VERSION"):
+        expect(page.get_by_text(os.environ["RELEASE_VERSION"], exact=True)).to_be_visible()
+        expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
     shot("04-pending")
     after = rpc("/v1/init", writer)["view"]["packet"]
     assert rpc("/v1/confirm", laptop, dict(ticket, afterPacket=after))["state"] == "done"

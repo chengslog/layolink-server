@@ -7,18 +7,17 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from version import BASE, VERSION_PATTERN
 
 IMAGE = "ghcr.io/chengslog/layolink-server"
 SOURCE = Path(__file__).resolve().parent.parent
 
 
 def render(image, migration=False, *, include_tls=True):
-    assert re.fullmatch(re.escape(IMAGE) + r"(@sha256:[0-9a-f]{64}|:go-sha-[0-9a-f]{40}|:go|:latest)", image)
+    assert re.fullmatch(re.escape(IMAGE) + r"(@sha256:[0-9a-f]{64}|:go-sha-[0-9a-f]{40}|:go|:latest|:" + VERSION_PATTERN + ")", image)
     text = (SOURCE / "compose.yaml").read_text(encoding="utf-8").rstrip() + "\n"
-    assert text.count(IMAGE + ":latest") == 1
-    text = text.replace(IMAGE + ":latest", image)
-    if image != IMAGE + ":latest":
-        text = text.replace("    pull_policy: always\n", "")
+    assert text.count(IMAGE + ":" + BASE) == 1 and "pull_policy" not in text
+    text = text.replace(IMAGE + ":" + BASE, image + ("\n    pull_policy: always" if image == IMAGE + ":latest" else ""))
     if migration:
         text = "# 先停旧项目，使用全新项目名。核对文末原卷名称，保持只读。\n" + text
         text = text.replace("    environment:\n", '    environment:\n      IMPORT_LEGACY: "yes"\n')
@@ -38,17 +37,19 @@ def render(image, migration=False, *, include_tls=True):
     return text
 
 
-def package(path, image, revision):
+def package(path, image, revision, release):
     assert re.fullmatch(re.escape(IMAGE) + r"@sha256:[0-9a-f]{64}", image)
     assert re.fullmatch("[a-f0-9]{40}", revision)
+    assert re.fullmatch(VERSION_PATTERN, release)
     path.mkdir(exist_ok=False, parents=True)
     templates = [[render(ref), render(ref, True), render(ref, True, include_tls=False)]
-                 for ref in (IMAGE + ":latest", image)]
+                 for ref in (IMAGE + ":" + release, IMAGE + ":latest", image)]
     logo = base64.b64encode((SOURCE / "web/logo-horizontal.svg").read_bytes()).decode()
     html = (SOURCE / "ci/installer.html").read_text(encoding="utf-8")
-    html = html.replace("@@LOGO@@", logo).replace("@@TEMPLATES@@", json.dumps(templates, ensure_ascii=False))
+    html = html.replace("@@LOGO@@", logo).replace("@@VERSION@@", release).replace("@@TEMPLATES@@", json.dumps(templates, ensure_ascii=False))
     for name, data in {"compose.yaml": templates[0][0], "compose.migrate.yaml": templates[0][1],
-                       "compose.migrate-data.yaml": templates[0][2], "compose.pinned.yaml": templates[1][0],
+                       "compose.migrate-data.yaml": templates[0][2], "compose.pinned.yaml": templates[2][0],
+                       "compose.latest.yaml": templates[1][0], "VERSION": release + "\n",
                        "install.html": html, "REVISION": revision + "\n", "IMAGE": image + "\n"}.items():
         (path / name).write_bytes(data.encode())
     for name in ["INSTALL.md", "BRAND.md"]:
@@ -66,4 +67,4 @@ def package(path, image, revision):
 
 
 if __name__ == "__main__":
-    package(Path(sys.argv[1]), os.environ["LAYOLINK_IMAGE"], os.environ["GITHUB_SHA"])
+    package(Path(sys.argv[1]), os.environ["LAYOLINK_IMAGE"], os.environ["GITHUB_SHA"], os.environ["RELEASE_VERSION"])

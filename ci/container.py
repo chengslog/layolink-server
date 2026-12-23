@@ -109,6 +109,18 @@ def old_volumes(tmp):
             return sudo("find", str(data), "-type", "f", "-exec", "sha256sum", "{}", ";")
         before = checksums()
         assert "sync.db" in before and "sync.db-wal" in before
+        # Simulate refreshing a cached Node :latest in place, and accidentally
+        # pointing a new Go project at the old /data. Neither may open the DB.
+        for extra, error in [([], "ADMIN_IP"), (["-e", "ADMIN_IP=192.168.1.20"], "数据卷与配置卷不配对")]:
+            result = subprocess.run([
+                "docker", "run", "--rm", "--network", "none", "--pull", "never",
+                "--read-only", "--cap-drop", "ALL", "--user", "1000:1000",
+                "--tmpfs", "/private:uid=1000,gid=1000,mode=0700",
+                "--mount", f"type=volume,src={PROJECT}_sync_data,dst=/data", *extra, IMAGE,
+            ], capture_output=True, text=True, timeout=25)
+            assert result.returncode == 1 and error in result.stderr
+            assert "认领码" not in result.stdout + result.stderr and checksums() == before
+        print("PASS accidental in-place Node latest refresh refused before any original data or WAL changed")
         yield old
         assert checksums() == before, "legacy data changed"
         print("PASS original bc8dcb7 files and WAL byte-identical")
@@ -117,12 +129,13 @@ def old_volumes(tmp):
 
 
 class Stack:
-    def __init__(self, tmp, gateway, root, migration):
+    def __init__(self, tmp, gateway, root, migration, *, include_tls=True):
         self.tmp = tmp
         self.gateway = gateway
         self.root = root
         self.file = tmp / ("upgrade.yaml" if migration else "new.yaml")
-        raw = render(IMAGE, migration).replace("name: layolink_", "name: " + PROJECT + "_")
+        raw = render(IMAGE, migration, include_tls=include_tls).replace("name: layolink_", "name: " + PROJECT + "_")
+        self.legacy_mounts = ({"/legacy", "/legacy-tls"} if include_tls else {"/legacy"}) if migration else set()
         self.file.write_text(raw)
         cfg = json.loads(docker("compose", "-p", PROJECT, "-f", self.file, "config", "--format", "json"))
         assert list(cfg["services"]) == ["layolink"]
@@ -172,9 +185,8 @@ class Stack:
         self.ip6 = interface["GlobalIPv6Address"]
         assert ipaddress.ip_address(self.ip).is_private
         assert ipaddress.IPv6Address(self.ip6).is_private
-        if self.migration:
-            for dest in ["/legacy", "/legacy-tls"]:
-                assert any(m["Destination"] == dest and not m["RW"] for m in detail["Mounts"])
+        old = [m for m in detail["Mounts"] if m["Destination"].startswith("/legacy")]
+        assert {m["Destination"] for m in old} == self.legacy_mounts and all(not m["RW"] for m in old)
         fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", self.logs()), 20).group(1)
         assert not self.fp or self.fp == fp
         self.fp = fp
@@ -189,7 +201,9 @@ class Stack:
         assert sudo("stat", "-c", "%a", self.data) == "770"
         assert sudo("stat", "-c", "%a", self.private) == "770"
         assert sudo("stat", "-c", "%a", self.private / "layolink/master") == "600"
-        assert self.admin("session", method="GET")["claimed"] == (not fresh)
+        session = self.admin("session", method="GET")
+        assert session["claimed"] == (not fresh)
+        assert session["version"] == os.environ["GITHUB_SHA"] and session["release"] == os.environ["RELEASE_VERSION"]
         if fresh:
             code = re.search(r"一次性认领码 ([0-9A-F]{24})", self.logs()).group(1)
             self.csrf = self.admin("claim", {"code": code, "password": self.password})["csrf"]
@@ -276,6 +290,21 @@ class Stack:
         self.ensure_safe_logs(token)
         print("PASS one UID 1000 container, 0770 parent unchanged, private 0600 keys, no published ports, claim and forced recreation")
 
+    def data_only(self):
+        before = self.start()
+        assert before["rev"] == 2 and before["pending"]["rev"] == 2 and len(before["devices"]) == 3
+        assert not before["certificate"]["configured"]
+        self.dc("stop")
+        self.dc("rm", "-f", "layolink")
+        # Switch the same project to its regular two-volume manifest after
+        # migration. Its administrator and the pending operation must survive.
+        self.file.write_text(render(IMAGE))
+        self.legacy_mounts = set()
+        after = self.start(False)
+        for key in ["rev", "pending", "devices", "confirmed"]:
+            assert before[key] == after[key]
+        print("PASS data-only read-only import, detached legacy mount and reused both Go volumes with existing admin and devices")
+
     def upgrade(self, old):
         f = json.loads((old / "fixture.json").read_text())
         state = self.start()
@@ -351,6 +380,11 @@ if __name__ == "__main__":
             finally:
                 fresh.teardown()
             with old_volumes(directory) as source:
+                data_only = Stack(directory, gateway, ca, True, include_tls=False)
+                try:
+                    data_only.data_only()
+                finally:
+                    data_only.teardown()
                 updated = Stack(directory, gateway, ca, True)
                 try:
                     updated.upgrade(source)

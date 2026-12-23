@@ -1,7 +1,7 @@
 
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
-let csrf='', version='', state=null, page='overview', toastTimer, secretTimer, busy=false
+let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
 const titles={overview:'同步概览',cert:'域名与证书',devices:'设备配对',diagnostics:'同步诊断',backup:'备份与恢复',security:'管理安全'}
 const paths={
  overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -96,7 +96,7 @@ function confirmAction(cmd,title,desc,label,inputs=''){
 function shell(){
  const nav=items=>items.map(k=>button(titles[k],k,k,'navitem')).join('')
  app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航"><h2>工作区</h2>${nav(['overview','devices','diagnostics'])}<h2>服务管理</h2>${nav(['cert','backup','security'])}</nav>
- <div class="foot"><div class="mini">${icon('security',17)} 局域网管理</div><small>${version==='development'?'测试版本':'版本 '+esc(version.slice(0,7))} · 协议 2</small>${button('退出登录','logout','logout','text')}</div></aside>
+ <div class="foot"><div class="mini">${icon('security',17)} 局域网管理</div><small>${esc(release)} · 协议 2</small>${button('退出登录','logout','logout','text')}</div></aside>
  <div class="main"><header><div class="headerInner"><div class="crumb">管理后台 <span>/</span> <b id="crumb"></b></div><div class="row">${badge('管理在线','good')}${button('刷新','refresh','refresh','ghost')}${button('<span class="sr">退出登录</span>','logout','logout','mobile icon')}</div></div></header>
  <div class="content"><div class="top page-title"><h1 id="title"></h1><div id="headerAction"></div></div><div id="view"></div></div></div></div>`
 }
@@ -161,7 +161,7 @@ function diagnostics(){
  const p=state.pending, held=state.held
  return `${metrics()}<div class="grid">${card('写回互斥',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
  (p?`<div class="explain">${p.frozen?'已写入时，请在桌面桥核对回读结果。仅在确认从未写入时才能解除。':'中断的写回不会自动转交。请先由原设备核对，设备丢失时可冻结。'}</div>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''))}
- ${card('服务信息',dl([['运行版本',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2']]))}</div>
+ ${card('服务信息',dl([['运行版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2']]))}</div>
  ${card('脱敏事件日志',history(),'<small>本次启动 · 最近 80 条</small>')}`
 }
 function backup(){
@@ -259,7 +259,7 @@ document.addEventListener('submit',async e=>{
 })
 async function boot(){
  try{
-  const s=await api('session');version=s.version;csrf=s.csrf
+  const s=await api('session');version=s.version;release=s.release&&s.release!=='development'?s.release:version==='development'?'测试版本':version.slice(0,7);csrf=s.csrf
   if(csrf)await refresh(true)
   else auth(s.claimed?'login':'claim')
  }catch(e){app.innerHTML=`<div class="empty"><h2>无法连接管理服务</h2><p>${esc(e.message)}</p><a href="/">重新连接</a></div>`}

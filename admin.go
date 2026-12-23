@@ -92,7 +92,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			_, l := c.session(r)
-			send(w, 200, M{"claimed": len(c.user.Password) > 0, "csrf": l.csrf, "claimUntil": c.claimUntil, "version": revision})
+			send(w, 200, M{"claimed": len(c.user.Password) > 0, "csrf": l.csrf, "claimUntil": c.claimUntil, "version": revision, "release": releaseVersion})
 		default:
 			send(w, 404, M{"error": "not_found"})
 		}

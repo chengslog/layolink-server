@@ -21,7 +21,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid #bfdbfe;border-color:#
 button{font-weight:500;cursor:pointer}button.primary{color:white;border:0;background:#2563eb}button:disabled{opacity:.5;cursor:not-allowed}
 .note,output{display:block;background:#eff6ff;color:#1e40af;padding:10px 12px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
 #result{color:#047857;min-height:22px;margin:5px 0 0;font-size:13px}
-ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:36px}
+ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:36px}#ref{overflow-wrap:anywhere}
 @media(max-width:770px){.grid{grid-template-columns:1fr}section{padding:15px}.head img{width:100px}button{padding:8px 10px}}
 </style></head>
 <body>
@@ -30,7 +30,7 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 <div class="grid"><section>
 <h2>1　选择安装方式</h2>
 <label>安装方式<select id="mode"><option value="0">新装或更新 Go 单容器</option><option value="1">只读迁移旧数据和证书卷</option><option value="2">只读迁移旧数据卷（无证书卷）</option></select></label>
-<label>镜像版本<select id="channel"><option value="0">最新正式版 · :latest</option><option value="1">固定到本包已验收的镜像摘要</option></select></label>
+<label>镜像版本<select id="channel"><option value="0">固定版本 · @@VERSION@@（推荐）</option><option value="1">跟随最新正式版 · :latest</option><option value="2">固定到本包的镜像摘要</option></select></label>
 <label>NAS 的局域网 IPv4<input id="ip" placeholder="例如 192.168.1.20" inputmode="decimal" autocomplete="off"></label>
 <label>IPv6 同步端口<input id="port" type="number" min="1025" max="65535" value="18443"></label>
 <div id="legacy" hidden>
@@ -47,7 +47,7 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 </section></div>
 <section id="guide"><h2>3　在绿联继续</h2><ol>
 <li>用有读取权限的账号在绿联 Docker 镜像仓库中登录 ghcr.io。请勿将仓库访问令牌填入项目配置。</li>
-<li>在「镜像」手动拉取完整的 ghcr.io/chengslog/layolink-server:latest，避免沿用缓存的旧 Node 版。选择固定摘要时按生成的地址拉取。</li>
+<li>在「镜像」手动拉取 <strong id="ref"></strong>。已有同名 latest 也要重新拉取，避免沿用缓存的旧 Node 版。</li>
 <li>新装或迁移时新建项目，例如 layolink-go。旧 Node 项目不能直接换镜像。更新已有 Go 项目时保留项目名与两卷，重新创建容器，不要清理卷。</li>
 <li>粘贴并部署后，打开容器日志核对管理证书指纹。首次启动使用一次性认领码，已认领的 Go 项目继续用原管理密码。</li>
 <li>浏览器打开上方管理地址并比对 SHA-256 指纹。认领后保存恢复码，在「域名与证书」里设置专用 RAM 凭据。</li>
@@ -62,7 +62,8 @@ function update(){
  const db=$('db').value.trim(),tls=$('tls').value.trim()
  $('legacy').hidden=!migration
  $('tls-field').hidden=mode!==1
- $('channel-help').textContent=channel?'固定使用本包的私有镜像摘要。只创建一个服务。':'默认使用 :latest，部署时拉取已通过验收的正式版。只创建一个服务。'
+ $('ref').textContent=templates[channel][mode].match(/^    image: (\S+)$/m)[1]
+ $('channel-help').textContent=['默认固定在 @@VERSION@@，重新部署也不会随 latest 升级。','重新拉取并重建时将使用最新正式版，运行中的容器不会自行升级。','固定到 @@VERSION@@ 的完整镜像摘要，精确复现本包镜像。'][channel]
  $('copy').disabled=true;$('result').textContent='';$('yaml').value=''
  const nums=ip.split('.').map(Number)
  if(nums.length!==4||nums.join('.')!==ip||nums.some(n=>!Number.isInteger(n)||n<0||n>255)||!(nums[0]===10||nums[0]===172&&nums[1]>=16&&nums[1]<=31||nums[0]===192&&nums[1]===168)){

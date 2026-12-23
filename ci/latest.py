@@ -69,6 +69,7 @@ def console_check(container):
         page.get_by_role("button", name="已保存", exact=True).click()
         expect(page.locator("#title")).to_have_text("同步概览")
         page.locator('button[data-do="diagnostics"]:visible').first.click()
+        expect(page.get_by_text(os.environ["RELEASE_VERSION"], exact=True)).to_be_visible()
         expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
         page.locator('button[data-do="cert"]:visible').first.click()
         expect(page.locator("#title")).to_have_text("域名与证书")
