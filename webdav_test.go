@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -40,7 +41,10 @@ func fixtureWebDAV() http.Handler {
 }
 
 func TestDAVDisabledAndProfile(t *testing.T) {
-	v := newVault(t.TempDir())
+	v := newVault(filepath.Join(t.TempDir(), "private"))
+	if info, err := os.Stat(v.dir); err != nil || (strictMode && info.Mode().Perm() != 0700) {
+		t.Fatal("expected private test directory")
+	}
 	c := newCertificates(v, &activity{})
 	p := newPortControl("192.168.7.21:18444", v)
 	t.Setenv("WEBDAV_PORT", "")
@@ -79,7 +83,7 @@ func TestDAVDisabledAndProfile(t *testing.T) {
 func TestDAVRelay(t *testing.T) {
 	t.Setenv("WEBDAV_PORT", "18445")
 	t.Setenv("WEBDAV_NAS_PORT", "5006")
-	v := newVault(t.TempDir())
+	v := newVault(filepath.Join(t.TempDir(), "private"))
 	a := &activity{}
 	certs := newCertificates(v, a)
 	c, _ := newConsole("192.168.7.21:18444", newTestStore(t, t.TempDir()), v, certs, false)
