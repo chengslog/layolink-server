@@ -6,6 +6,7 @@
 !web
 web/*
 !web/app.js
+!web/app-icon.png
 !web/ports.js
 !web/webdav.js
 !web/services.js

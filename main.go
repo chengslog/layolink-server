@@ -178,7 +178,7 @@ func main() {
 	lan := new(managementTLS)
 	lan.current.Store(&pair)
 	adminSrv := tlsService(admin, &tls.Config{GetCertificate: lan.get, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}, 10*time.Minute)
-	publicSrv := tlsService(admin.services.handler(s.syncHandler(activity)), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
+	publicSrv := tlsService(admin.services.handler(admin.withApps(s.syncHandler(activity))), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
 	stage = "端口监听失败，请检查管理和同步端口是否冲突"
 	adminListener, err := net.Listen("tcp4", "0.0.0.0:"+port)
 	must(err)

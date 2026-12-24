@@ -123,6 +123,14 @@ func requestHash(data []byte) string {
 	check(v.Canonicalize(jsontext.ReorderRawObjects(false)) == nil, 400, "invalid")
 	return hash(string(v))
 }
+func (s store) paired(r *http.Request) (string, string) {
+	raw := r.Header.Get("Authorization")
+	check(bearer.MatchString(raw), 401, "unauthorized")
+	token := raw[7:]
+	var id string
+	check(s.QueryRow("SELECT id FROM devices WHERE token=?", hash(token)).Scan(&id) == nil, 401, "unauthorized")
+	return token, id
+}
 func (s store) syncHandler(a *activity) http.Handler {
 	slots := make(chan struct{}, 3)
 	watchers := make(chan struct{}, 32)
@@ -135,11 +143,7 @@ func (s store) syncHandler(a *activity) http.Handler {
 		}
 		check(strings.HasPrefix(r.URL.Path, "/v1/"), 404, "not_found")
 		check(r.Method == "POST" && r.Header.Get("Content-Type") == "application/json", 415, "json_required")
-		raw := r.Header.Get("Authorization")
-		check(bearer.MatchString(raw), 401, "unauthorized")
-		token := raw[7:]
-		var id string
-		check(s.QueryRow("SELECT id FROM devices WHERE token=?", hash(token)).Scan(&id) == nil, 401, "unauthorized")
+		token, id := s.paired(r)
 		if r.URL.Path == "/v1/watch" {
 			select {
 			case watchers <- struct{}{}:

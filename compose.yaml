@@ -21,6 +21,8 @@ services:
     volumes:
       - go_data:/data
       - go_private:/private
+      # 叠应应用管理。先在项目目录创建 Apps，授予 UID 1000 读写权限。
+      - ./Apps:/apps
     logging:
       options: {max-size: "2m", max-file: "2"}
 volumes:

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/app-icon.png web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -46,6 +46,7 @@ type console struct {
 	dav        *davRelay
 	services   *serviceHub
 	backups    *backupScheduler
+	apps       *appCatalog
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
@@ -54,6 +55,7 @@ func newConsole(host string, s store, v vault, c *certificates, migrated bool) (
 	con.ports = newPortControl(host, v)
 	con.dav = newDAV(v, con.ports, c)
 	con.services = newServiceHub(v, con.ports, c, con.dav)
+	con.apps = loadApps("/apps", v)
 	con.backups = newBackupScheduler(s, v, c.log, "/backups")
 	if v.exists("admin") {
 		must(v.load("admin", &con.user))
@@ -108,6 +110,11 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Origin") == "https://"+c.host && r.Header.Get("X-LayoLink") == "1" && r.URL.RawQuery == "", 403, "origin")
 	cmd := strings.TrimPrefix(r.URL.Path, "/api/")
+	if cmd == "app-upload" {
+		func() { c.mu.Lock(); defer c.mu.Unlock(); c.authorize(r, true) }()
+		c.publishApp(w, r, true)
+		return
+	}
 	if cmd == "restore" {
 		c.restoreUpload(w, r)
 		return
@@ -141,6 +148,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = M{"ok": true}
 	case "status":
 		result = c.status()
+	case "apps":
+		result = c.appAction(str(b["operation"]))
 	case "schedule":
 		result = c.changeSchedule(b)
 	case "password":
@@ -338,6 +347,7 @@ func (c *console) status() M {
 	m["started"] = c.started
 	m["migrated"] = c.migrated
 	m["previous"] = c.v.exists("before-restore.age")
+	m["apps"] = c.apps.status()
 	m["schedule"] = c.backups.status()
 	c.log.mu.Lock()
 	defer c.log.mu.Unlock()
