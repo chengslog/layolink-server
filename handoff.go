@@ -68,6 +68,10 @@ func (t tx) admin(cmd, id, arg string) M {
 		require(t.one("SELECT id FROM devices WHERE id=? AND token IS NOT NULL", id) != nil)
 		if cmd == "role" {
 			require(in(arg, "editor", "writer", "reader") && p["device"] != id)
+			// A mobile readback cannot attest to a desktop writeback after promotion.
+			if t.one("SELECT role FROM devices WHERE id=?", id)["role"] != arg {
+				t.run("DELETE FROM config WHERE k=?", "seen:"+hash(t.get("epoch"))+":"+hash(id))
+			}
 			t.run("UPDATE devices SET role=? WHERE id=?", arg, id)
 		} else {
 			t.run("UPDATE devices SET token=NULL WHERE id=?", id)

@@ -232,10 +232,52 @@ def exercise(browser, info, directory, screenshots):
         expect(page.locator("#title")).to_be_focused()
         if sub == "apps":
             expect(page.locator("#view")).to_contain_text("./Apps/")
+            bundle = page.get_by_text("com.chengslog.chaoxi", exact=True)
+            details = page.get_by_text("技术详情", exact=True)
+            notes = page.get_by_label("更新说明")
+            upload = field("ipa")
+            long_text = "\n".join(f"{i}. 优化安装与更新体验，修复已知问题。" for i in range(1, 81))
+            for width, height in ((1920, 1080), (430, 932), (320, 640)):
+                size(width, height)
+                page.evaluate("window.scrollTo(0, 0)")
+                expect(bundle).to_be_hidden()
+                shot(f"apps-{width}-empty")
+                details.press("Enter")
+                expect(bundle).to_be_visible()
+                details.press("Space")
+                expect(bundle).to_be_hidden()
+                file_box = upload.bounding_box()
+                compact = file_box["height"]
+                for value in ("", "测试更新"):
+                    notes.fill(value)
+                    box = notes.bounding_box()
+                    assert box["height"] == compact
+                    if width > 1040:
+                        assert box["y"] == file_box["y"]
+                    else:
+                        assert box["y"] > file_box["y"] and box["x"] == file_box["x"]
+                notes.press("Enter")
+                assert notes.bounding_box()["height"] > compact
+                notes.fill(long_text)
+                expect(notes).to_have_value(long_text)
+                assert notes.evaluate("e => e.scrollHeight > e.clientHeight && e.offsetHeight <= 240")
+                size(width, height)
+                shot(f"apps-{width}-long")
+                notes.fill("")
+                assert notes.bounding_box()["height"] == compact
+                notes.fill(long_text)
+                notes.evaluate("e => e.form.reset()")
+                expect(notes).to_have_value("")
+                assert notes.bounding_box()["height"] == compact
             field("ipa").set_input_files(directory / "demo.ipa")
-            page.locator("textarea[name=notes]").fill("测试更新")
+            notes.fill(long_text)
             button("发布到私有源").click()
             expect(page.locator("#view")).to_contain_text("1.2.3 (7)")
+            expect(notes).to_have_value("")
+            expect(bundle).to_be_hidden()
+            details.click()
+            expect(bundle).to_be_visible()
+            assert page.locator(".app-notes").text_content().replace("\r\n", "\n") == long_text
             act("app-link")
             expect(page.locator(".app-qr")).to_be_visible()
             expect(page.locator("#once")).to_contain_text("/source.json")

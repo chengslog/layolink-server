@@ -520,20 +520,43 @@ class Stack:
             assert sock.getpeercert()["serialNumber"] == second
         edit = dict(queued, id="new-edit", n=2, changes=[{"kind": "tasks", "id": "t", "base": 2,
                                                         "value": dict(packet["snapshot"]["things"]["tasks"][0], title="Go edit")}])
-        # Also exercise the digest pull with the migrated editor and writer.
-        watch = {"epoch": queued["epoch"], "rev": 2}
-        self.rpc("watch", m, watch, 403)
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            listener = pool.submit(self.rpc, "watch", a, watch)
-            assert not wait([listener], timeout=0.25).done
+        epoch = {"epoch": queued["epoch"]}
+        watch = dict(epoch, rev=2)
+        mobile = self.rpc("init", m)
+        self.rpc("writeback", m, expected=403)
+        writer = dict(epoch, verified=2, cursor=self.rpc("init", a)["cursor"])
+        self.rpc("receipts", m, writer, 409)
+        self.rpc("receipts", a, writer)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            listeners = [pool.submit(self.rpc, "watch", token, watch) for token in (a, m)]
+            assert not wait(listeners, timeout=0.25).done
             assert self.rpc("push", m, edit)["rev"] == 3
-            assert listener.result(timeout=3) == {"rev": 3}
-        print("PASS legacy editor push woke authenticated writer over HTTPS")
+            for listener in listeners:
+                assert listener.result(timeout=3) == {"rev": 3}
+        page = self.rpc("pull", m, {"cursor": mobile["cursor"]})
+        assert page["rev"] == 3 and len(page["events"]) == 1 and not page["more"]
+        proof = dict(epoch, verified=3, cursor=page["cursor"])
+        self.rpc("receipts", b, proof, 409)
+        summary = self.rpc("receipts", m, proof)
+        assert summary["rev"] == 3
+        assert {d["id"]: d["verified"] for d in summary["devices"]} == {
+            "desktop-a": 2, "desktop-b": None, "phone": 3}
+        assert self.rpc("writeback", a)["confirmed"] == 2
+        print("PASS migrated editor and writer wake, cursor ownership and independent receipts over HTTPS")
         request = {"rev": 3, "request": "pending-go", "after": 2}
         assert self.rpc("reserve", b, request)["state"] == "reserved"
         assert self.rpc("begin", b, request)["state"] == "granted"
         self.ensure_safe_logs(a, b, m)
         restored = self.recreate()
+        report = self.rpc("receipts", b, epoch)
+        assert report["rev"] == 3
+        assert {d["id"]: (d["verified"], d["presence"]) for d in report["devices"]} == {
+            "desktop-a": (2, "unseen"), "desktop-b": (None, "online"), "phone": (3, "unseen")}
+        assert self.rpc("watch", m, watch) == {"rev": 3}
+        assert self.rpc("pull", m, {"cursor": mobile["cursor"]}) == page
+        assert self.rpc("push", m, edit)["retry"]
+        assert self.rpc("receipts", m, proof)["rev"] == 3
+        print("PASS Compose SIGKILL/recreate preserved receipts, offline catch-up and legacy retry, reset presence")
         self.verify_app(m, latest, package)
         mounts = json.loads(docker("inspect", self.id))[0]["Mounts"]
         assert any(x["Destination"] == "/backups" and x["Type"] == "bind" and Path(x["Source"]) == backup for x in mounts)
