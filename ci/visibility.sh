@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 test "$GITHUB_REPOSITORY" = chengslog/layolink-server
-test "$(gh api repos/"$GITHUB_REPOSITORY" --jq .private)" = true
+test "$GITHUB_REPOSITORY_ID" = 1506773267
+test "$GITHUB_REF" = refs/heads/main
+case "$GITHUB_EVENT_NAME" in push|workflow_dispatch) ;; *) exit 1 ;; esac
+test "$(gh api repos/"$GITHUB_REPOSITORY" --jq .id)" = "$GITHUB_REPOSITORY_ID"
 test "$(gh api repos/"$GITHUB_REPOSITORY"/commits/main --jq .sha)" = "$GITHUB_SHA"
 url=https://api.github.com/users/chengslog/packages/container/layolink-server
 # No registry credentials on the anonymous request. Fail closed on unexpected errors.
@@ -24,7 +27,7 @@ check_package() {
     and (.repository.full_name == null or .repository.full_name == $repo)
     and (.repository.id == null or (.repository.id|tostring) == $id)
   ' "$RUNNER_TEMP/package.json" >/dev/null || return 1
-  echo "Verified private GHCR package and private repository $GITHUB_REPOSITORY"
+  echo "Verified private GHCR package and trusted repository $GITHUB_REPOSITORY"
 }
 for attempt in 1 2 3 4; do
   if check_package "$1"; then exit 0; fi

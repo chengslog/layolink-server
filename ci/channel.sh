@@ -21,7 +21,7 @@ check_version_target() {
   fi
 }
 check_channel() {
-  local digest="$1" fixed="go-sha-$GITHUB_SHA" list
+  local digest="$1" fixed="go-sha-${IMAGE_REVISION:-$GITHUB_SHA}" list
   require_release
   [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
   for attempt in 1 2 3 4 5 6; do
@@ -49,7 +49,7 @@ reject_anonymous() {
   echo "Anonymous pull denied for $1"
 }
 inspect_go() {
-  docker image inspect "$1" | jq -e --arg ref "$2" --arg sha "$GITHUB_SHA" --arg version "$RELEASE_VERSION" '
+  docker image inspect "$1" | jq -e --arg ref "$2" --arg sha "${IMAGE_REVISION:-$GITHUB_SHA}" --arg version "$RELEASE_VERSION" '
     .[0] | (.RepoDigests|index($ref)) != null and .Os == "linux" and .Architecture == "amd64"
     and .Config.User == "1000:1000" and .Config.Entrypoint == ["/layolink"]
     and .Config.Labels["org.opencontainers.image.source"] == "https://github.com/chengslog/layolink-server"

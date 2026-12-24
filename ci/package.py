@@ -52,7 +52,7 @@ def package(path, image, revision, release):
                        "compose.latest.yaml": templates[1][0], "VERSION": release + "\n",
                        "install.html": html, "REVISION": revision + "\n", "IMAGE": image + "\n"}.items():
         (path / name).write_bytes(data.encode())
-    for name in ["INSTALL.md", "BRAND.md"]:
+    for name in ["INSTALL.md", "BRAND.md", "LICENSE", "NOTICE.md"]:
         shutil.copyfile(SOURCE / name, path / name)
     shots = os.environ.get("SCREENSHOTS")
     if shots:

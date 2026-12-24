@@ -70,7 +70,7 @@ def console_check(container):
         expect(page.locator("#title")).to_have_text("概览")
         page.locator('button[data-do="about"]:visible').first.click()
         expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
-        expect(page.get_by_text(os.environ["GITHUB_SHA"][:12], exact=True)).to_be_visible()
+        expect(page.get_by_text(os.environ["IMAGE_REVISION"][:12], exact=True)).to_be_visible()
         page.locator('button[data-do="cert"]:visible').first.click()
         expect(page.locator("#title")).to_have_text("域名与证书")
         page.locator('button[data-do="config"]:visible').first.click()

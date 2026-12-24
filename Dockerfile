@@ -2,6 +2,13 @@ FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f366835
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+COPY LICENSE NOTICE.md /licenses/
+RUN set -eu; cp "$(go env GOROOT)/LICENSE" /licenses/Go; \
+    awk '$2 ~ /^v[0-9]/ {print $1 "@" $2}' go.mod > /modules; \
+    while read -r mod; do \
+      mkdir -p "/licenses/$mod"; \
+      cp "$(go env GOMODCACHE)/$mod/LICENSE" "/licenses/$mod/"; \
+    done < /modules
 COPY *.go ./
 COPY web ./web
 COPY router/ax9000.sh ./router/ax9000.sh
@@ -19,6 +26,7 @@ LABEL org.opencontainers.image.source="https://github.com/chengslog/layolink-ser
       org.opencontainers.image.revision="${REVISION}"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build --chown=1000:1000 /rootfs/ /
+COPY --from=build /licenses/ /licenses/
 COPY --from=build /layolink /layolink
 ENV GOMEMLIMIT=1024MiB GOMAXPROCS=2
 USER 1000:1000

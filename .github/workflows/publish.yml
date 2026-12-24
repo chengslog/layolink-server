@@ -1,4 +1,4 @@
-name: Private Go server image
+name: Go server · private GHCR
 on:
   push:
     # Every new main HEAD invalidates an in-flight release in ci/visibility.sh.
@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      verify_135:
+        description: Only verify the existing v1.3.5 channel (no publish)
+        type: boolean
+        default: false
       offline:
         description: Include a private offline image archive for three days
         type: boolean
@@ -20,7 +24,7 @@ concurrency:
 
 jobs:
   verify-publish:
-    if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    if: github.repository == 'chengslog/layolink-server' && github.repository_id == '1506773267' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.verify_135))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -133,12 +137,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Save optional offline image
-        if: inputs.offline
+        if: github.event.repository.private && inputs.offline
         run: |
           docker save "ghcr.io/chengslog/layolink-server:$RELEASE_VERSION" ghcr.io/chengslog/layolink-server:latest ghcr.io/chengslog/layolink-server:go | gzip > layolink-server.tar.gz
           sha256sum layolink-server.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: inputs.offline
+        if: github.event.repository.private && inputs.offline
         with:
           name: layolink-amd64-${{ github.sha }}
           path: |
@@ -149,14 +153,21 @@ jobs:
 
   fresh-latest:
     needs: verify-publish
+    if: >-
+      !cancelled() &&
+      github.repository == 'chengslog/layolink-server' && github.repository_id == '1506773267' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.verify_135 && needs.verify-publish.result == 'skipped') ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.verify-publish.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       packages: read
     env:
-      EXPECTED_DIGEST: ${{ needs.verify-publish.outputs.digest }}
-      RELEASE_VERSION: ${{ needs.verify-publish.outputs.release }}
+      # Pin the completed promotion from run 51515509969. Keep GITHUB_SHA for the live HEAD gate.
+      IMAGE_REVISION: ${{ inputs.verify_135 && '1e1fd829382cebeed25cd68034280d2c7e09fc86' || github.sha }}
+      EXPECTED_DIGEST: ${{ inputs.verify_135 && 'sha256:326d8acfe72866d8641ab7ef11234f195fa8fee5037970fe8df7167596f79bdf' || needs.verify-publish.outputs.digest }}
+      RELEASE_VERSION: ${{ inputs.verify_135 && 'v1.3.5' || needs.verify-publish.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

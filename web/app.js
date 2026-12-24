@@ -413,7 +413,7 @@ function storageCard(){
  help('在绿联上如何找到数据？','<p>打开绿联 Docker，在叠应容器详情中查看存储挂载。默认查找 /data 和 /private 两行，对应的卷名通常带项目名前缀。实际位置以挂载信息为准。</p><p>更新时保留原项目和两个卷。网页导出的加密备份只包含数据库，完整备份需停服后同时备份两个卷。配置卷内含密钥，请勿共享。</p>')
 }
 function about(){
- return stack(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]]))+storageCard())
+ return stack(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['AGPL-3.0-only',/^[a-f0-9]{40}$/.test(version)?`<a href="https://github.com/chengslog/layolink-server/tree/${version}" rel="noreferrer" target="_blank">获取对应源码</a>`:'开发构建'],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]]))+storageCard())
 }
 function restore(){
  return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
