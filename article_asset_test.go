@@ -26,14 +26,19 @@ func assetDevice(s store, id, role string) (string, string) {
 
 func assetRequest(t *testing.T, s store, token, endpoint string, b M, status int) *httptest.ResponseRecorder {
 	t.Helper()
+	w := assetResponse(s, token, endpoint, b)
+	if w.Code != status {
+		t.Fatalf("%s got %d want %d (response length %d)", endpoint, w.Code, status, w.Body.Len())
+	}
+	return w
+}
+
+func assetResponse(s store, token, endpoint string, b M) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "/v1/"+endpoint, strings.NewReader(encode(b)))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.syncHandler(&activity{}).ServeHTTP(w, r)
-	if w.Code != status {
-		t.Fatalf("%s got %d want %d (response length %d)", endpoint, w.Code, status, w.Body.Len())
-	}
 	return w
 }
 
@@ -174,6 +179,70 @@ func TestArticleAssetFormats(t *testing.T) {
 	}
 }
 
+func TestArticleAssetReplace(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestStore(t, dir)
+	_, epoch := assetFixture(t, s)
+	pc1, _ := assetDevice(s, "pc1", "writer")
+	pc2, _ := assetDevice(s, "pc2", "writer")
+	const up = "article-asset/upload"
+	request := func(data []byte) M {
+		return M{"articleId": "a", "epoch": epoch, "path": "assets/sub/a.png", "dataBase64": base64.StdEncoding.EncodeToString(data)}
+	}
+	old := assetPNG(2)
+	first := request(old)
+	for _, bad := range []any{nil, 7, "", strings.Repeat("A", 64), strings.Repeat("0", 63), strings.Repeat("g", 64)} {
+		first["previousSha256"] = bad
+		assetRequest(t, s, pc1, up, first, 422)
+	}
+	first["previousSha256"] = strings.Repeat("0", 64)
+	assetRequest(t, s, pc1, up, first, 200)
+	before := assetRequest(t, s, pc1, "init", M{}, 200).Body.String()
+
+	// Two independent connections race to replace the same confirmed image.
+	other := newTestStore(t, dir)
+	images := [][]byte{assetPNG(3), assetPNG(4)}
+	tokens := []string{pc1, pc2}
+	type result struct{ index, status int }
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	replace := func(i int) M {
+		b := request(images[i])
+		b["previousSha256"] = hash(string(old))
+		return b
+	}
+	for i, db := range []store{s, other} {
+		go func() {
+			<-start
+			results <- result{i, assetResponse(db, tokens[i], up, replace(i)).Code}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if loser.status == 200 {
+		winner, loser = loser, winner
+	}
+	if winner.status != 200 || loser.status != 409 {
+		t.Fatalf("unexpected results %v %v", winner, loser)
+	}
+	assetRequest(t, s, tokens[winner.index], up, replace(winner.index), 200)
+	stale := request(old)
+	assetRequest(t, s, tokens[loser.index], up, stale, 409)
+	stale["previousSha256"] = hash(string(old))
+	if decode(assetRequest(t, s, tokens[loser.index], up, stale, 409).Body.Bytes())["error"] != "asset_conflict" {
+		t.Fatal("wrong conflict")
+	}
+	delete(stale, "dataBase64")
+	assetRequest(t, s, pc1, "article-asset", stale, 422)
+	delete(stale, "previousSha256")
+	if !bytes.Equal(assetRequest(t, s, pc1, "article-asset", stale, 200).Body.Bytes(), images[winner.index]) {
+		t.Fatal("stale upload overwrote winner")
+	}
+	if assetRequest(t, s, pc1, "init", M{}, 200).Body.String() != before {
+		t.Fatal("image replacement changed sync view")
+	}
+}
+
 func TestArticleAssetRestore(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestStore(t, dir)
@@ -181,6 +250,11 @@ func TestArticleAssetRestore(t *testing.T) {
 	data := assetPNG(2)
 	b := M{"epoch": epoch, "articleId": "a", "path": "assets/sub/a.png", "dataBase64": base64.StdEncoding.EncodeToString(data)}
 	assetRequest(t, s, token, "article-asset/upload", b, 200)
+	b["previousSha256"] = hash(string(data))
+	data = assetPNG(3)
+	b["dataBase64"] = base64.StdEncoding.EncodeToString(data)
+	assetRequest(t, s, token, "article-asset/upload", b, 200)
+	delete(b, "previousSha256")
 	delete(b, "dataBase64")
 	const pass = "synthetic backup password"
 	var snapshot, legacy bytes.Buffer

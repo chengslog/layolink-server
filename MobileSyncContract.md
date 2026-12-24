@@ -19,7 +19,9 @@
 沿用设备 Bearer 和 JSON POST。先同步文章，再传图。只认当前库文章 `body` 中的 Markdown 图片引用，普通链接、代码和单独的 `localImages` 列表均不授权。路径按原文精确匹配，必须为 `assets/` 下的相对路径，不能含空段、点段、反斜杠、空格、百分号、查询或片段。
 
 - `/v1/article-asset` 接收 `{"epoch":"E","articleId":"a","path":"assets/a.png"}`。reader、editor、writer 均可下载，200 直接返回原图和对应 Content-Type。文章、引用或图片缺失返回 404。
-- `/v1/article-asset/upload` 在上面三个字段之外增加 `dataBase64`，使用标准带填充 Base64，无前缀、无换行。仅 editor、writer 可写。JPEG、PNG、GIF、WebP 的扩展名与格式须一致，每张原图最多 8 MiB。成功或相同内容重试返回 200 `{"ok":true}`。同文章同路径不同内容返回 409 `asset_conflict`，超限返回 413，参数错误返回 422。
+- `/v1/article-asset/upload` 在上面三个字段之外增加 `dataBase64`，使用标准带填充 Base64，无前缀、无换行。仅 editor、writer 可写。JPEG、PNG、GIF、WebP 的扩展名与格式须一致，每张原图最多 8 MiB。成功返回 200 `{"ok":true}`，超限返回 413，参数错误返回 422。
+
+同文章同路径换图时，上传可带 `previousSha256`，值为本机上次确认的原图字节的 SHA-256（64 位小写十六进制）。无旧图时可直接写入，内容相同时重试仍返回 200。内容不同时，仅当该值与库内旧图匹配才原子替换。缺少该值或不匹配返回 409 `asset_conflict`，客户端应保留冲突并核对图片，不能自动拿最新摘要覆盖。
 
 图片按文章和路径存入同步库，随加密快照备份，计入现有 4 GiB 快照限制。移除引用会同步删除对应图片。恢复不含图片表的旧快照后需重新上传。图片操作不改正文、rev 或设备序号，不唤醒 watch。
 

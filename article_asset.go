@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -20,6 +23,8 @@ import (
 
 const assetMax = 8 << 20
 const assetEncodedMax = (assetMax + 2) / 3 * 4
+
+var assetSHA256 = regexp.MustCompile("^[0-9a-f]{64}$")
 
 func assetFormat(p string) string {
 	if !strings.HasPrefix(p, "assets/") || path.Clean(p) != p || jslen(p) > 2048 ||
@@ -98,7 +103,16 @@ func (t tx) articleAsset(d, b M, upload bool) M {
 	check(b["epoch"] == hash(t.get("epoch")), 410, "reset_required")
 	id, p := str(b["articleId"]), str(b["path"])
 	format := assetFormat(p)
-	require(valid(id) && format != "" && ((upload && len(b) == 4) || (!upload && len(b) == 3)))
+	require(valid(id) && format != "")
+	fields := 3
+	if upload {
+		fields++
+		if previous, ok := b["previousSha256"]; ok {
+			require(assetSHA256.MatchString(str(previous)))
+			fields++
+		}
+	}
+	require(len(b) == fields)
 	view := parse(t.get("view"))
 	referenced := false
 	for _, v := range arr(section(obj(view["packet"]), "articles")["articles"]) {
@@ -122,8 +136,11 @@ func (t tx) articleAsset(d, b M, upload bool) M {
 	require(assetMatches(data, format))
 	if stored == nil {
 		t.run("INSERT INTO article_assets(article,path,data) VALUES(?,?,?)", id, p, data)
-	} else {
-		check(bytes.Equal(stored, data), 409, "asset_conflict")
+	} else if !bytes.Equal(stored, data) {
+		// The immediate SQLite transaction covers both the read and the update.
+		// A lost response can be retried even when its previous hash is stale.
+		check(b["previousSha256"] == fmt.Sprintf("%x", sha256.Sum256(stored)), 409, "asset_conflict")
+		t.run("UPDATE article_assets SET data=? WHERE article=? AND path=?", data, id, p)
 	}
 	return M{"ok": true}
 }
