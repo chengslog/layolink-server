@@ -120,6 +120,9 @@ func tlsService(handler http.Handler, cfg *tls.Config, timeout time.Duration) *h
 	return &http.Server{Handler: handler, TLSConfig: cfg, ReadHeaderTimeout: 8 * time.Second, ReadTimeout: timeout, WriteTimeout: timeout, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0)}
 }
 func main() {
+	if len(os.Args) > 1 && directoryCommand(os.Args[1:]) {
+		return
+	}
 	stage := "环境配置，请检查 ADMIN_IP 是否为局域网 IPv4，端口是否正确"
 	defer func() {
 		if recover() != nil {

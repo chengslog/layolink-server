@@ -21,8 +21,18 @@ def validate(page, directory, image, mode, dav=None, backups=False):
     file.write_bytes(body.encode("utf8"))
     command = [os.environ["COMPOSE_BIN"]] if os.getenv("COMPOSE_BIN") else ["docker", "compose"]
     model = json.loads(subprocess.check_output(command + ["-p", "ll-check", "-f", str(file), "config", "--format", "json"]))
-    assert list(model["services"]) == ["layolink"]
+    assert set(model["services"]) == {"layolink", "directory-init"}
     app = model["services"]["layolink"]
+    init = model["services"]["directory-init"]
+    assert app["depends_on"]["directory-init"]["condition"] == "service_completed_successfully"
+    assert init["image"] == image and init["user"] == "0:0" and init["network_mode"] == "none"
+    assert init["read_only"] and init["restart"] == "no" and init["healthcheck"]["disable"]
+    assert init["command"] == ["init-directories", "Apps"] + (["backups"] if backups else [])
+    assert set(init["cap_add"]) == {"CHOWN", "SETUID", "SETGID"} and not app.get("cap_add")
+    for service in [app, init]:
+        assert service["cap_drop"] == ["ALL"] and not service.get("privileged")
+        assert service["security_opt"] == ["no-new-privileges:true"]
+        assert (service.get("pull_policy") == "always") == image.endswith(":latest")
     assert app["image"] == image and app["platform"] == "linux/amd64"
     assert (app.get("pull_policy") == "always") == image.endswith(":latest")
     assert not app.get("build") and not app.get("secrets")
@@ -40,14 +50,15 @@ def validate(page, directory, image, mode, dav=None, backups=False):
     writable = {v["target"]: v for v in app["volumes"] if not v.get("read_only")}
     assert writable["/apps"]["type"] == "bind"
     assert Path(writable["/apps"]["source"]).resolve() == (directory / "Apps").resolve()
-    assert body.count("      - ./Apps:/apps\n") == 1
+    assert body.count("      - ./Apps:/apps\n") == 2
+    assert {v["target"]: v for v in init["volumes"]} == {k: v for k, v in writable.items() if k in ("/apps", "/backups")}
     assert set(writable) - {"/apps"} == ({"/private", "/data", "/backups"} if backups else {"/private", "/data"})
     for target, name in [("/private", "go_private"), ("/data", "go_data")]:
         assert writable[target]["type"] == "volume" and writable[target]["source"] == name
     if backups:
         assert writable["/backups"]["type"] == "bind"
         assert Path(writable["/backups"]["source"]).resolve() == (directory / "backups").resolve()
-        assert body.count("      - ./backups:/backups\n") == 1
+        assert body.count("      - ./backups:/backups\n") == 2
         assert page.locator("#backup-help").is_visible()
     else:
         assert not page.locator("#backup-help").is_visible()

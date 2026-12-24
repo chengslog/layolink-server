@@ -1,4 +1,4 @@
-"""Build one-service manifests for the stable channel and a pinned fallback."""
+"""Build matching server and directory initializer manifests."""
 import base64
 import hashlib
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from version import BASE, VERSION_PATTERN
+from version import VERSION_PATTERN
 
 IMAGE = "ghcr.io/chengslog/layolink-server"
 SOURCE = Path(__file__).resolve().parent.parent
@@ -16,8 +16,10 @@ SOURCE = Path(__file__).resolve().parent.parent
 def render(image, migration=False, *, include_tls=True):
     assert re.fullmatch(re.escape(IMAGE) + r"(@sha256:[0-9a-f]{64}|:go-sha-[0-9a-f]{40}|:go|:latest|:" + VERSION_PATTERN + ")", image)
     text = (SOURCE / "compose.yaml").read_text(encoding="utf-8").rstrip() + "\n"
-    assert text.count(IMAGE + ":" + BASE) == 1 and "pull_policy" not in text
-    text = text.replace(IMAGE + ":" + BASE, image + ("\n    pull_policy: always" if image == IMAGE + ":latest" else ""))
+    source = re.findall(r"^    image: (\S+)$", text, re.M)
+    assert len(source) == 2 and source[0] == source[1] and "pull_policy" not in text
+    assert re.fullmatch(re.escape(IMAGE) + ":" + VERSION_PATTERN, source[0])
+    text = text.replace(source[0], image + ("\n    pull_policy: always" if image == IMAGE + ":latest" else ""))
     if migration:
         text = "# 先停旧项目，使用全新项目名。核对文末原卷名称，保持只读。\n" + text
         text = text.replace("    environment:\n", '    environment:\n      IMPORT_LEGACY: "yes"\n')

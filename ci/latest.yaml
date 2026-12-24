@@ -1,5 +1,8 @@
 # Only used on a clean, temporary GitHub runner. No ports leave this bridge.
 services:
+  directory-init:
+    image: ghcr.io/chengslog/layolink-server:latest
+    pull_policy: never
   layolink:
     image: ghcr.io/chengslog/layolink-server:latest
     ports: !reset []

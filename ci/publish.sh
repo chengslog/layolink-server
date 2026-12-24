@@ -48,7 +48,7 @@ for file in dist/compose*.yaml; do
   if [[ "$file" == dist/compose.latest.yaml ]]; then ref="$image:latest"; fi
   if [[ "$file" == dist/compose.pinned.yaml ]]; then ref="$LAYOLINK_IMAGE"; fi
   docker compose -p ll-verify -f "$file" config --format json | jq -e --arg ref "$ref" \
-    '(.services|keys) == ["layolink"] and .services.layolink.image == $ref and .services.layolink.build == null'
+    '(.services|keys) == ["directory-init","layolink"] and all(.services[]; .image == $ref and .build == null)'
 done
 for alias in "$RELEASE_VERSION" go latest; do
   bash ci/visibility.sh after

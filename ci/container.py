@@ -130,6 +130,43 @@ def old_volumes(tmp):
         docker("volume", "rm", PROJECT + "_sync_data", PROJECT + "_tls_bundle", check=False)
 
 
+def directory_cases(tmp):
+    base = tmp / "directory-cases"
+    base.mkdir()
+    apps, backups = base / "Apps", base / "backups"
+    sudo("install", "-d", "-m", "0755", apps, backups)
+
+    def probe(source=apps, mode="rw", extra=()):
+        return docker("run", "--rm", "--network=none", "--read-only", "--no-healthcheck",
+                      "--user=0:0", "--security-opt=no-new-privileges:true", "--cap-drop=ALL",
+                      "--cap-add=CHOWN", "--cap-add=SETUID", "--cap-add=SETGID",
+                      "-v", f"{source}:/apps:{mode}", "-v", f"{backups}:/backups",
+                      IMAGE, "init-directories", "Apps", *extra)
+
+    def state(folder):
+        return sudo("stat", "-c", "%u:%g:%a", folder)
+
+    other = base / "other"
+    sudo("install", "-d", "-m", "0755", other)
+    probe(other)
+    assert state(other) == "0:0:755" and state(backups) == "0:0:755"
+    probe(mode="ro")
+    assert state(apps) == "0:0:755"
+    sudo("chmod", "775", apps)
+    probe()
+    assert state(apps) == "0:0:775"
+    sudo("chmod", "755", apps)
+    sudo("ln", "-s", "../backups", apps / ".existing")
+    print(probe(extra=("backups",)), flush=True)
+    assert state(apps) == "0:0:755" and (apps / ".existing").is_symlink()
+    assert state(backups) == "1000:0:755" and not list(backups.iterdir())
+    before = backups.stat().st_ctime_ns
+    probe(extra=("backups",))
+    assert backups.stat().st_ctime_ns == before
+    sudo("chown", f"{os.getuid()}:{os.getgid()}", apps, backups, other)
+    print("PASS directory guard, wrong source, read-only, mode, hidden link, optional backup and idempotence")
+
+
 class Stack:
     def __init__(self, tmp, gateway, root, migration, *, include_tls=True):
         self.tmp = tmp
@@ -140,7 +177,7 @@ class Stack:
         self.legacy_mounts = ({"/legacy", "/legacy-tls"} if include_tls else {"/legacy"}) if migration else set()
         self.file.write_text(raw)
         cfg = json.loads(docker("compose", "-p", PROJECT, "-f", self.file, "config", "--format", "json"))
-        assert list(cfg["services"]) == ["layolink"]
+        assert set(cfg["services"]) == {"layolink", "directory-init"}
         spec = cfg["services"]["layolink"]
         assert not spec.get("build") and spec["image"] == IMAGE
         assert set((p["host_ip"], str(p["published"]), p["target"]) for p in spec["ports"]) == {
@@ -161,7 +198,7 @@ class Stack:
         spec = json.loads(self.dc("config", "--format", "json"))
         assert not spec["services"]["layolink"].get("ports")
         self.dc("create", "--no-build", "--pull", "never")
-        self.id = self.dc("ps", "-aq")
+        self.id = self.dc("ps", "-aq", "layolink")
         assert self.id and len(self.id.splitlines()) == 1
         self.data, self.private = [volume_path(PROJECT + "_" + name) for name in ("go_data", "go_private")]
         if fresh:
@@ -178,6 +215,20 @@ class Stack:
                 print("PASS read-only private volume prevented startup and was not chmodded by service")
         self.dc("start")
         detail = json.loads(docker("inspect", self.id))[0]
+        if apps_mounted:
+            init = json.loads(docker("inspect", self.dc("ps", "-aq", "directory-init")))[0]
+            assert init["State"]["Status"] == "exited" and init["State"]["ExitCode"] == 0
+            assert init["State"]["FinishedAt"] <= detail["State"]["StartedAt"]
+            host = init["HostConfig"]
+            assert init["Image"] == detail["Image"] and init["Config"]["User"] == "0:0"
+            assert host["NetworkMode"] == "none" and host["ReadonlyRootfs"] and not host["Privileged"]
+            assert {c.removeprefix("CAP_") for c in host["CapAdd"]} == {"CHOWN", "SETUID", "SETGID"}
+            assert {c.removeprefix("CAP_") for c in host["CapDrop"]} == {"ALL"}
+            assert "no-new-privileges" in str(host["SecurityOpt"])
+            assert all(m["Type"] == "bind" and m["Destination"] in ("/apps", "/backups") for m in init["Mounts"])
+            if fresh and not self.migration:
+                assert sudo("stat", "-c", "%u:%g:%a", self.tmp / "Apps") == "1000:0:755"
+                print("PASS isolated directory-init completed before server, empty root Apps repaired")
         assert detail["Config"]["User"] == "1000:1000"
         assert detail["Config"]["Entrypoint"] == ["/layolink"]
         assert detail["HostConfig"]["ReadonlyRootfs"] and not detail["HostConfig"]["PortBindings"]
@@ -205,6 +256,11 @@ class Stack:
             pass
         assert self.admin("health", method="GET") == {"ok": True}
         docker("exec", self.id, "/layolink", "probe")
+        status = sudo("cat", f"/proc/{detail['State']['Pid']}/status")
+        fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+        assert all(set(fields[k].split()) == {"1000"} for k in ("Uid", "Gid"))
+        assert all(int(fields[k], 16) == 0 for k in ("CapEff", "CapPrm", "CapBnd", "CapAmb"))
+        assert fields["NoNewPrivs"].strip() == "1"
         assert len(self.dc("ps", "-q").splitlines()) == 1
         assert sudo("stat", "-c", "%a", self.data) == "770"
         assert sudo("stat", "-c", "%a", self.private) == "770"
@@ -396,7 +452,10 @@ class Stack:
         self.dc("rm", "-f", "layolink")
         # Switch the same project to its regular two-volume manifest after
         # migration. Its administrator and the pending operation must survive.
-        self.file.write_text(render(IMAGE).replace("      - ./Apps:/apps\n", ""))
+        self.dc("rm", "-f", "directory-init")
+        legacy = render(IMAGE).split("  directory-init:\n    image:", 1)[0]
+        legacy = legacy.split("    depends_on:", 1)[0] + "    platform:" + legacy.split("    platform:", 1)[1]
+        self.file.write_text(legacy.replace("      - ./Apps:/apps\n", "") + "volumes:\n  go_data: {}\n  go_private: {}\n")
         self.legacy_mounts = set()
         after = self.start(False, apps_mounted=False)
         assert after["apps"]["issue"] == "apps_folder"
@@ -610,7 +669,8 @@ if __name__ == "__main__":
     import shutil
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        (directory / "Apps").mkdir()
+        directory_cases(directory)
+        sudo("install", "-d", "-m", "0755", directory / "Apps")
         with bridge(directory) as (gateway, ca):
             fresh = Stack(directory, gateway, ca, False)
             try:

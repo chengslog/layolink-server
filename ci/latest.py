@@ -105,11 +105,14 @@ def verify():
     try:
         assert json.loads(docker("network", "inspect", NETWORK))[0]["Internal"]
         spec = json.loads(compose("config", "--format", "json"))["services"]
-        assert list(spec) == ["layolink"] and spec["layolink"]["image"] == IMAGE
+        assert set(spec) == {"layolink", "directory-init"} and all(s["image"] == IMAGE for s in spec.values())
         assert not spec["layolink"].get("ports") and not spec["layolink"].get("build")
         compose("up", "-d", "--no-build", "--pull", "never")
-        container, = compose("ps", "-aq").splitlines()
+        container, = compose("ps", "-aq", "layolink").splitlines()
+        init = json.loads(docker("inspect", compose("ps", "-aq", "directory-init")))[0]
         detail = json.loads(docker("inspect", container))[0]
+        assert init["State"]["Status"] == "exited" and init["State"]["ExitCode"] == 0
+        assert init["Image"] == detail["Image"] and init["State"]["FinishedAt"] <= detail["State"]["StartedAt"]
         assert detail["Config"]["User"] == "1000:1000"
         assert detail["Config"]["Entrypoint"] == ["/layolink"]
         assert detail["Image"] == docker("image", "inspect", "--format", "{{.Id}}", IMAGE)

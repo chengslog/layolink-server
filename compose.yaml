@@ -1,7 +1,10 @@
 # 绿联安装时将两处 192.168.1.20 替换为 NAS 的局域网 IPv4。
 services:
   layolink:
-    image: ghcr.io/chengslog/layolink-server:v1.3.0
+    image: ghcr.io/chengslog/layolink-server:v1.3.12
+    depends_on:
+      directory-init:
+        condition: service_completed_successfully
     platform: linux/amd64
     restart: unless-stopped
     stop_grace_period: 35s
@@ -21,10 +24,27 @@ services:
     volumes:
       - go_data:/data
       - go_private:/private
-      # 叠应应用管理。先在项目目录创建 Apps，授予 UID 1000 读写权限。
+      # 只绑定项目内专用的普通目录，禁止使用链接或共享根目录。
       - ./Apps:/apps
     logging:
       options: {max-size: "2m", max-file: "2"}
+  directory-init:
+    image: ghcr.io/chengslog/layolink-server:v1.3.12
+    platform: linux/amd64
+    command: ["init-directories", "Apps"]
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    volumes:
+      - ./Apps:/apps
 volumes:
   go_data: {}
   go_private: {}

@@ -29,17 +29,17 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 </style></head>
 <body>
 <header><div class="head"><img alt="叠应同步" src="data:image/svg+xml;base64,@@LOGO@@"><span class="tag">离线配置 · 不联网</span></div></header>
-<main><h1>绿联单容器部署</h1><p>填写 NAS 局域网地址，复制配置到绿联 Docker。新装或迁移请新建项目，更新 Go 请沿用原项目。此页不接收密码或密钥。</p>
+<main><h1>绿联项目部署</h1><p>填写 NAS 局域网地址，复制配置到绿联 Docker。新装或迁移请新建项目，更新 Go 请沿用原项目。此页不接收密码或密钥。</p>
 <div class="grid"><section>
 <h2>1　选择安装方式</h2>
-<label>安装方式<select id="mode"><option value="0">新装或更新 Go 单容器</option><option value="1">只读迁移旧数据和证书卷</option><option value="2">只读迁移旧数据卷（无证书卷）</option></select></label>
+<label>安装方式<select id="mode"><option value="0">新装或更新 Go</option><option value="1">只读迁移旧数据和证书卷</option><option value="2">只读迁移旧数据卷（无证书卷）</option></select></label>
 <label>镜像版本<select id="channel"><option value="0">固定版本 · @@VERSION@@（推荐）</option><option value="1">跟随最新正式版 · :latest</option><option value="2">固定到本包的镜像摘要</option></select></label>
 <label>NAS 的局域网 IPv4<input id="ip" placeholder="例如 192.168.1.20" inputmode="decimal" autocomplete="off"></label>
 <label>共享 HTTPS 端口（IPv6）<input id="port" type="number" min="1025" max="65535" value="18443"></label>
 <p class="note">新服务使用不同子域名，共用上方端口。部署后在「外网访问 → 添加服务」设置。</p>
-<p class="note">应用管理使用 ./Apps:/apps。请在 compose.yaml 同级创建 Apps，允许 UID 1000 读写，与备份文件夹并列。升级时保留原备份挂载。</p>
+<p class="note">仅使用项目内专用普通目录 ./Apps:/apps，禁止链接。directory-init 只尝试修复新建的空 root:0 0755 目录，完成后退出属正常。已有目录如不可写，请核对 UID 1000 权限。升级时保留原备份挂载。</p>
 <label class="toggle"><input id="backups" type="checkbox">挂载项目中的 backups 备份目录</label>
-<p class="note" id="backup-help" hidden>先在绿联项目目录创建 backups 文件夹，允许 UID 1000 读写。原数据和配置卷保持不变。部署后到「系统 → 加密备份」设置定时备份，口令只在管理后台输入。</p>
+<p class="note" id="backup-help" hidden>仅绑定项目内专用普通目录 backups，同样检查目录权限。原数据和配置卷保持不变。部署后到「系统 → 加密备份」设置定时备份，口令只在管理后台输入。</p>
 <label class="toggle"><input id="dav" type="checkbox">升级时保留已有 WebDAV 独立端口</label>
 <div id="dav-fields" hidden>
 <label>IPv6 外网端口<input id="dav-public" type="number" min="1025" max="65535" value="18445"></label>
@@ -102,7 +102,8 @@ function update(){
  let text=templates[channel][mode].replace('HTTPS_PORT: "18443"','HTTPS_PORT: "'+port+'"')
   .replace('[::]:18443:','[::]:'+port+':').replace(/192\.168\.1\.20|layolink_sync_data|layolink_tls_bundle/g,match=>replacements[match])
  if(dav)text=text.replace('\n    ports:\n','\n      WEBDAV_PORT: "'+publicPort+'"\n      WEBDAV_NAS_PORT: "'+localPort+'"\n    ports:\n      - "[::]:'+publicPort+':8445/tcp"\n')
- if($('backups').checked)text=text.replace('      - go_private:/private\n','      - go_private:/private\n      - ./backups:/backups\n')
+ if($('backups').checked)text=text.replaceAll('      - ./Apps:/apps\n','      - ./backups:/backups\n      - ./Apps:/apps\n')
+  .replace('["init-directories", "Apps"]','["init-directories", "Apps", "backups"]')
  $('yaml').value=text
  $('address').textContent='管理地址　https://'+ip+':18444'
  $('copy').disabled=false
