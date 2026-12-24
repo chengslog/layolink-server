@@ -1,15 +1,9 @@
 name: Private Go server image
 on:
   push:
+    # Every new main HEAD invalidates an in-flight release in ci/visibility.sh.
+    # Even a docs-only push needs a successor run.
     branches: [main]
-    # INSTALL.md and BRAND.md ship in dist. Keep those and all ci/ changes.
-    paths-ignore:
-      - '.github/workflows/publish.yml'
-      - '.gitignore'
-      - 'README.md'
-      - 'HANDOFF.md'
-      - 'OPERATIONS.md'
-      - 'MobileSyncContract.md'
   workflow_dispatch:
     inputs:
       offline:
