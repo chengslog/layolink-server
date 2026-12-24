@@ -1,0 +1,85 @@
+name: Private feed integration test
+on:
+  push:
+    branches: [chengslog/layolink-feed]
+
+permissions:
+  contents: read
+
+jobs:
+  isolated:
+    if: github.repository == 'chengslog/layolink-server' && github.event.repository.private == true && github.ref == 'refs/heads/chengslog/layolink-feed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The installer renderer requires this naming scheme. No registry login or push.
+      LAYOLINK_IMAGE: ghcr.io/chengslog/layolink-server:go-sha-${{ github.sha }}
+      RELEASE_VERSION: feed-test-${{ github.run_id }}
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated fixtures and browser
+        run: |
+          mkdir "$RUNNER_TEMP/legacy" "$RUNNER_TEMP/prior"
+          git archive 272f2e91099f6a59e8c0a26ba9e6ef38bd711ab3 -- server.mjs exchange.mjs | tar -x -C "$RUNNER_TEMP/legacy"
+          git archive bc8dcb73b59f3f79e6e720c05138f62905a73018 -- server.mjs exchange.mjs handoff.mjs tls.mjs | tar -x -C "$RUNNER_TEMP/prior"
+          echo "LEGACY_SERVER=$RUNNER_TEMP/legacy/server.mjs" >> "$GITHUB_ENV"
+          echo "PRIOR_SERVER=$RUNNER_TEMP/prior/server.mjs" >> "$GITHUB_ENV"
+          echo "GO_SERVER=$RUNNER_TEMP/adapter" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install playwright==1.66.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          google-chrome --version
+          docker compose version
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Verify storage, permissions, LAN console, DNS-01 and certificate lifecycle
+        run: |
+          go mod verify
+          test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v . | tee "$RUNNER_TEMP/tests.log"
+          pkg=$(go list -m)
+          CGO_ENABLED=0 go test -c -ldflags="-X $pkg.revision=$GITHUB_SHA -X $pkg.releaseVersion=$RELEASE_VERSION" -o "$GO_SERVER" .
+      - name: Original protocol suite, real lease expiry and bidirectional SQLite upgrade
+        run: |
+          REAL_LEASE=1 node --test test.mjs | tee "$RUNNER_TEMP/sync.log"
+          node ci/roundtrip.mjs | tee -a "$RUNNER_TEMP/sync.log"
+      - name: Chromium desktop, mobile, encrypted restore and offline installer
+        run: |
+          python ci/browser.py
+          python ci/test_installer.py
+      - name: Build one Linux amd64 image and exercise isolated Compose
+        run: |
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+          sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
+          python ci/container.py | tee "$RUNNER_TEMP/docker.log"
+      - name: Record private test evidence
+        run: |
+          {
+            echo "Test commit $GITHUB_SHA"
+            docker image inspect --format 'Local image {{.Id}} {{.Os}}/{{.Architecture}}' "$LAYOLINK_IMAGE"
+            grep '^--- PASS:' "$RUNNER_TEMP/tests.log"
+            grep -E '^(PASS |ℹ (tests|pass|fail|skipped)|# (tests|pass|fail|skipped))' "$RUNNER_TEMP/sync.log"
+            grep '^PASS ' "$RUNNER_TEMP/docker.log"
+          } | tee feed-results.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: feed-results-${{ github.sha }}
+          path: feed-results.txt
+          if-no-files-found: error
+          retention-days: 7

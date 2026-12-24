@@ -322,12 +322,12 @@ class Stack:
     def directory_backup(self):
         # This directory only exists inside the disposable CI fixture. The
         # service must not chmod a NAS directory to bypass a read-only ACL.
-        folder = self.tmp / "backups"
+        folder = self.tmp / "backup"
         folder.mkdir(mode=0o700)
         original = folder.stat()
         manifest = self.file.read_text()
         self.file.write_text(manifest.replace("      - go_private:/private\n",
-                                             "      - go_private:/private\n      - ./backups:/backups\n"))
+                                             "      - go_private:/private\n      - ./backup:/backups\n"))
         secret = secrets.token_urlsafe(27)
         plan = {"operation": "save", "revision": 0, "at": "03:00", "keep": 1, "pass": secret}
         try:
@@ -394,6 +394,8 @@ class Stack:
         boundary = secrets.token_hex(16)
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="ipa"; filename="demo.ipa"\r\n\r\n'.encode()
                 + package.getvalue() + f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="notes"\r\n\r\ntest\r\n--{boundary}--\r\n'.encode())
+        self.send("/api/apps/layolink/latest", "GET", {}, 401, token=publisher)
+        self.send("/api/apps/layolink/releases", "POST", {}, 401, token=token)
         conn = http.client.HTTPConnection(self.ip)
         conn.sock = self.connect()
         try:
@@ -408,7 +410,14 @@ class Stack:
         latest = self.send("/api/apps/layolink/latest", "GET", {}, 200, token=token)
         assert latest["build"] == 1 and latest["notes"] == "test"
         assert latest["downloadURL"].endswith(release["downloadURL"])
-        self.ensure_safe_logs(publisher, token, latest["sourceURL"].split("/")[-2])
+        readonly = latest["sourceURL"].split("/")[-2]
+        self.send("/api/apps/layolink/latest", "GET", {}, 401, token=readonly)
+        self.send("/api/apps/layolink/releases", "POST", {}, 401, token=readonly)
+        self.ensure_safe_logs(publisher, token, readonly)
+        source = sudo("cat", self.tmp / "Apps" / "source.json")
+        assert not any(key in source for key in (publisher, token, readonly))
+        assert sudo("cat", self.tmp / "Apps" / Path(release["downloadURL"]).parent / "notes.txt") == "test"
+        print("PASS publisher, pairing and read tokens isolated, no credentials in disk manifest or logs")
         return latest, package.getvalue()
 
     def verify_app(self, token, latest, package):
@@ -427,14 +436,25 @@ class Stack:
                 if key == "downloadURL":
                     assert data == package
                 else:
-                    assert json.loads(data)["apps"][0]["versions"][0]["downloadURL"] == latest["downloadURL"]
+                    version = json.loads(data)["apps"][0]["versions"][0]
+                    assert version["downloadURL"] == latest["downloadURL"]
+                    assert version["sha256"] == hashlib.sha256(package).hexdigest()
+                    assert version["size"] == len(package) and version["buildVersion"] == "1"
             finally:
                 conn.close()
-        print("PASS Apps bind, HTTPS private source and exact IPA after container recreation")
+        self.admin("apps", {"operation": "rotate"})
+        for key in ("sourceURL", "downloadURL"):
+            self.send(urlsplit(latest[key]).path, "GET", {}, 404)
+        print("PASS Apps bind, HTTPS private source, exact IPA and read link revocation after recreation, SHA-256", hashlib.sha256(package).hexdigest())
 
 
     def upgrade(self, old):
-        sudo("chown", "1000:1000", self.tmp / "Apps")
+        backup = self.tmp / "backup"
+        files = list(backup.glob("*.age"))
+        assert len(files) == 1
+        original = sudo("sha256sum", files[0]).split()[0]
+        sudo("chown", "1000:1000", self.tmp / "Apps", backup)
+        self.file.write_text(self.file.read_text().replace("      - ./Apps:/apps\n", "      - ./Apps:/apps\n      - ./backup:/backups\n"))
         f = json.loads((old / "fixture.json").read_text())
         state = self.start()
         assert state["rev"] == 2 and state["pending"]["rev"] == 2 and len(state["devices"]) == 3
@@ -499,6 +519,10 @@ class Stack:
         self.ensure_safe_logs(a, b, m)
         restored = self.recreate()
         self.verify_app(m, latest, package)
+        mounts = json.loads(docker("inspect", self.id))[0]["Mounts"]
+        assert any(x["Destination"] == "/backups" and x["Type"] == "bind" and Path(x["Source"]) == backup for x in mounts)
+        assert sudo("sha256sum", files[0]).split()[0] == original
+        print("PASS sibling Apps and backup bind mounts, encrypted backup unchanged after recreation")
         assert restored["rev"] == 3 and restored["pending"]["rev"] == 3
         assert second == serial() and self.rpc("begin", b, request)["state"] == "inspect"
         assert restored["webdav"]["ready"]
@@ -543,4 +567,4 @@ if __name__ == "__main__":
                     updated.upgrade(source)
                 finally:
                     updated.teardown()
-                    sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", directory / "Apps")
+                    sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", directory / "Apps", directory / "backup")
