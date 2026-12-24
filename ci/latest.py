@@ -65,8 +65,18 @@ def console_check(container):
         page.locator('input[name="code"]').fill(code)
         page.locator('input[name="password"]').fill(password)
         page.locator('input[name="repeat"]').fill(password)
-        page.get_by_role("button", name="认领并登录", exact=True).click()
+        # Separate transport, recovery dialog and status refresh failures.
+        # Never log request bodies, response bodies, credentials or the DOM.
+        with page.expect_response(url + "/api/claim") as claim:
+            page.get_by_role("button", name="认领并登录", exact=True).click()
+        print("Claim HTTP status", claim.value.status)
+        assert claim.value.status == 200
+        recovery = page.locator("#once")
+        expect(recovery).to_be_visible()
+        assert len(recovery.text_content()) == 48
+        expect(page.locator("body[aria-busy]")).to_have_count(0)
         page.get_by_role("button", name="已保存", exact=True).click()
+        expect(recovery).to_have_count(0)
         expect(page.locator("#title")).to_have_text("概览")
         page.locator('button[data-do="about"]:visible').first.click()
         expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
