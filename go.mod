@@ -8,8 +8,10 @@ require (
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.1.13
 	github.com/alibabacloud-go/tea v1.3.13
 	github.com/google/uuid v1.6.0
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
+	howett.net/plist v1.0.1
 	modernc.org/sqlite v1.64.0
 )
 

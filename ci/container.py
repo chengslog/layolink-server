@@ -186,6 +186,8 @@ class Stack:
         self.ip6 = interface["GlobalIPv6Address"]
         assert ipaddress.ip_address(self.ip).is_private
         assert ipaddress.IPv6Address(self.ip6).is_private
+        apps, = [m for m in detail["Mounts"] if m["Destination"] == "/apps"]
+        assert apps["Type"] == "bind" and apps["RW"] and Path(apps["Source"]) == self.tmp / "Apps"
         old = [m for m in detail["Mounts"] if m["Destination"].startswith("/legacy")]
         assert {m["Destination"] for m in old} == self.legacy_mounts and all(not m["RW"] for m in old)
         fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", self.logs()), 20).group(1)
@@ -374,7 +376,65 @@ class Stack:
             assert before[key] == after[key]
         print("PASS data-only read-only import, detached legacy mount and reused both Go volumes with existing admin and devices")
 
+    def app_release(self, token):
+        import io
+        import plistlib
+        import struct
+        import zipfile
+
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w") as ipa:
+            ipa.writestr("Payload/Demo.app/Info.plist", plistlib.dumps({
+                "CFBundlePackageType": "APPL", "CFBundleIdentifier": "com.chengslog.chaoxi",
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleExecutable": "Demo",
+            }, fmt=plistlib.FMT_BINARY))
+            ipa.writestr("Payload/Demo.app/Demo", struct.pack("<10I", 0xfeedfacf, 0x100000c, 0, 2, 1, 72,
+                                                             0, 0, 0x19, 72) + bytes(64))
+        publisher = self.admin("apps", {"operation": "publisher"})["publisher"]
+        boundary = secrets.token_hex(16)
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="ipa"; filename="demo.ipa"\r\n\r\n'.encode()
+                + package.getvalue() + f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="notes"\r\n\r\ntest\r\n--{boundary}--\r\n'.encode())
+        conn = http.client.HTTPConnection(self.ip)
+        conn.sock = self.connect()
+        try:
+            conn.request("POST", "/api/apps/layolink/releases", body, {
+                "Host": "sync.example.test:18443", "Authorization": "Bearer " + publisher,
+                "Content-Type": "multipart/form-data; boundary=" + boundary})
+            res = conn.getresponse()
+            assert res.status == 201
+            release = json.loads(res.read())
+        finally:
+            conn.close()
+        latest = self.send("/api/apps/layolink/latest", "GET", {}, 200, token=token)
+        assert latest["build"] == 1 and latest["notes"] == "test"
+        assert latest["downloadURL"].endswith(release["downloadURL"])
+        self.ensure_safe_logs(publisher, token, latest["sourceURL"].split("/")[-2])
+        return latest, package.getvalue()
+
+    def verify_app(self, token, latest, package):
+        from urllib.parse import urlsplit
+        assert self.send("/api/apps/layolink/latest", "GET", {}, 200, token=token) == latest
+        for key in ("sourceURL", "downloadURL"):
+            conn = http.client.HTTPConnection(self.ip)
+            conn.sock = self.connect()
+            try:
+                url = urlsplit(latest[key])
+                assert url.netloc == "sync.example.test:18443"
+                conn.request("GET", url.path, headers={"Host": url.netloc})
+                res = conn.getresponse()
+                assert res.status == 200
+                data = res.read()
+                if key == "downloadURL":
+                    assert data == package
+                else:
+                    assert json.loads(data)["apps"][0]["versions"][0]["downloadURL"] == latest["downloadURL"]
+            finally:
+                conn.close()
+        print("PASS Apps bind, HTTPS private source and exact IPA after container recreation")
+
+
     def upgrade(self, old):
+        sudo("chown", "1000:1000", self.tmp / "Apps")
         f = json.loads((old / "fixture.json").read_text())
         state = self.start()
         assert state["rev"] == 2 and state["pending"]["rev"] == 2 and len(state["devices"]) == 3
@@ -411,6 +471,7 @@ class Stack:
         self.send("/api/session", "GET", {}, 404)
         self.rpc("init", "", expected=401)
         a, b, m = f["home"], f["laptop"], f["phone"]
+        latest, package = self.app_release(m)
         ticket, queued = f["ticket"], f["mobileEdit"]
         assert self.rpc("push", m, queued)["retry"]
         assert len(self.rpc("pull", m, {"cursor": f["cursor"]})["events"]) == 1
@@ -437,6 +498,7 @@ class Stack:
         assert self.rpc("begin", b, request)["state"] == "granted"
         self.ensure_safe_logs(a, b, m)
         restored = self.recreate()
+        self.verify_app(m, latest, package)
         assert restored["rev"] == 3 and restored["pending"]["rev"] == 3
         assert second == serial() and self.rpc("begin", b, request)["state"] == "inspect"
         assert restored["webdav"]["ready"]
@@ -463,6 +525,7 @@ if __name__ == "__main__":
     import shutil
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
+        (directory / "Apps").mkdir()
         with bridge(directory) as (gateway, ca):
             fresh = Stack(directory, gateway, ca, False)
             try:
@@ -480,3 +543,4 @@ if __name__ == "__main__":
                     updated.upgrade(source)
                 finally:
                     updated.teardown()
+                    sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", directory / "Apps")

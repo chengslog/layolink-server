@@ -38,7 +38,10 @@ def validate(page, directory, image, mode, dav=None, backups=False):
         assert "WEBDAV_PORT" not in app["environment"]
     assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == bindings
     writable = {v["target"]: v for v in app["volumes"] if not v.get("read_only")}
-    assert set(writable) == ({"/private", "/data", "/backups"} if backups else {"/private", "/data"})
+    assert writable["/apps"]["type"] == "bind"
+    assert Path(writable["/apps"]["source"]).resolve() == (directory / "Apps").resolve()
+    assert body.count("      - ./Apps:/apps\n") == 1
+    assert set(writable) - {"/apps"} == ({"/private", "/data", "/backups"} if backups else {"/private", "/data"})
     for target, name in [("/private", "go_private"), ("/data", "go_data")]:
         assert writable[target]["type"] == "volume" and writable[target]["source"] == name
     if backups:
@@ -55,7 +58,7 @@ def validate(page, directory, image, mode, dav=None, backups=False):
         names = {"test18443_sync_data", "001"} if mode == 1 else {"test18443_sync_data"}
         assert {v["name"] for v in model["volumes"].values() if v.get("external")} == names
     else:
-        assert len(app["volumes"]) == 2 + int(backups) and "IMPORT_LEGACY" not in app["environment"]
+        assert len(app["volumes"]) == 3 + int(backups) and "IMPORT_LEGACY" not in app["environment"]
 
 
 def run():

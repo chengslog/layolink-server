@@ -12,6 +12,14 @@
 
 管理页面只供内网 IPv4 HTTPS 18444 访问，同步和启用的转发域名共用 IPv6 HTTPS 18443。保留绿联 DDNS，用户同意协议后服务才通过 AliDNS 添加本次 DNS-01 挑战 TXT。无可用证书时同步端拒绝握手，管理端仍能排障。不要公开管理端或将令牌、RAM 密钥写进 Compose。
 
+## 叠应私有更新源
+
+先在 Compose 项目内、原备份目录旁创建 `Apps` 并允许 UID 1000 读写。使用 `./Apps:/apps`，原同步卷和备份路径保持不变。后台「系统 → 应用管理」提供上传、历史记录、私有源二维码和发布令牌管理。见[绿联升级及添加源](INSTALL.md#在绿联更新叠应应用)。
+
+- 设备使用现有配对 Bearer 调用 `GET /api/apps/layolink/latest`，无版本返回 204，有版本返回 `{version:string, build:number, notes:string, sourceURL:string, downloadURL:string}`。获取只读地址后无需再附带任何认证头，禁止将同步令牌交给侧载工具。
+- 构建服务用独立发布 Bearer 调用 `POST /api/apps/layolink/releases`，发送 multipart 文件 `ipa` 和文本 `notes`。成功返回 201，错误认证 401，非法包 422，重复或过旧构建 409。版本来自包内 Info.plist。令牌只显示一次，存入构建系统的密钥管理器。
+- 隔离联调在新检出目录执行 `go test -count=1 -run '^TestAppCatalog$' -v .`，只用临时目录和模拟请求，覆盖发布、重载、下载、撤销及同步。若有可信的 iOS 第 39 版检出目录（提交 `5484e14`），将 `LAYOLINK_IOS_39` 设为该目录的绝对路径后运行 `go test -count=1 -run ^TestAppPublisher39$ -v .`。它在回环 HTTPS 上调用该版真实上传脚本，使用模拟 arm64 元数据，核对配对认证、源、下载字节、两个深链地址和重启持久化。安装 Playwright 后执行 `python ci/browser.py`，可用 `CHROME_BIN` 指定浏览器。此测试使用回环 HTTPS、模拟证书和临时数据。Linux CI 的 `ci/container.py` 使用独立内部网络和临时项目验证真实镜像重建，禁止指向已有项目。真机需使用独立测试域名、受信证书、全新测试项目及真实测试 IPA，分别验证两个工具的首次安装、构建升级、覆盖安装数据保留、后台续签及撤销后重新添加源。勿复用生产卷、设备令牌或苹果凭据。
+
 ## 同步数据定时备份
 
 在绿联项目里添加可选挂载 `./backups:/backups`，保留 `go_data` 和 `go_private`。部署后到「系统 → 加密备份」设置每日时间、保留份数和独立口令。首次启用立即写入并验证，后续无需浏览器保持打开。仅备份同步数据库，配置卷和客户端密钥须另行保管。详见[安装说明第六节](INSTALL.md)。

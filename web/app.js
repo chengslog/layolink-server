@@ -7,12 +7,13 @@ const titles={
  overview:'概览',devices:'同步管理',services:'外网访问',system:'系统设置',
  pair:'添加设备',device:'设备详情',handoff:'写回状态',cert:'域名与证书',config:'配置域名与凭据',certDetail:'证书详情',
  ports:'防火墙',legacy:'旧入口详情',route:'服务详情',template:'添加服务',editService:'填写服务',confirmService:'确认转发',
- diagnostics:'诊断与日志',backup:'加密备份',schedule:'备份计划',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
+ apps:'应用管理',diagnostics:'诊断与日志',backup:'加密备份',schedule:'备份计划',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
 }
 const tabs={overview:'概览',devices:'同步',services:'外网访问',system:'系统'}
-const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','diagnostics','backup','schedule','restore','security','change','about']}
+const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','apps','diagnostics','backup','schedule','restore','security','change','about']}
 const groupOf=k=>Object.entries(groups).find(([,set])=>set.includes(k))?.[0]||'overview'
 const paths={
+ apps:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  services:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
  system:'M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2M12 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  next:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',
@@ -48,6 +49,10 @@ const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-
 const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
 const message={
+ apps_folder:'请在原项目创建 Apps 并追加 ./Apps:/apps 挂载，允许 UID 1000 读写后重新部署。',
+ apps_invalid:'请核对源清单与原配置卷，勿覆盖已有文件。',
+ apps_cert:'请先配置有效的同步域名与 HTTPS 证书并发布应用。',
+ apps_busy:'已有版本正在上传，请稍后重试。',apps_build:'请提高整数构建号，并确认版本号没有回退。',apps_bundle:'请选择原始标识为 com.chengslog.chaoxi 的叠应包。',invalid_ipa:'请核对 IPA 结构、arm64 主程序、版本、构建号及更新说明。',
  ...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
@@ -199,7 +204,7 @@ function shell(){
  ${n('overview','概览')}
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
  <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
- <h2>系统设置</h2>${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
+ <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
  </nav><div class="foot">${icon('security',17)}<div class="grow">局域网管理<small>${esc(release)}</small></div>${iconBtn('退出登录','logout','logout')}</div></aside>
  <div class="main"><header><div class="headerInner">
  <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('刷新状态','refresh','refresh')}</div>
@@ -344,8 +349,41 @@ function diagnostics(){
  return (currentIssues.length?card('当前事项',issueRows(currentIssues)):block(`<div class="line static">${tile('pulse','good')}<span><b>暂无待处理问题</b><small>以下日志包含本次启动以来的历史记录。</small></span></div>`))+
  card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
 }
+function appManagement(){
+ const a=state.apps, versions=a.versions||[]
+ const location='<p>文件保存在 compose.yaml 同级的 <code>./Apps/</code>，与备份目录并列。每个版本包含 LayoLink.ipa 和 notes.txt，根目录保存 source.json。</p>'
+ if(a.issue)return card('叠应 · LayoLink',location+info('应用管理不可用',message[a.issue],'warn'))
+ const latest=versions[0]
+ const source=latest?dl([['当前版本',esc(latest.version)+' ('+esc(latest.buildVersion)+')'],['Bundle ID',esc(a.bundle)]])+
+ '<div class="actions">'+button('查看源链接与二维码','app-link','copy','primary')+button('撤销旧链接','app-rotate')+'</div>':'<p>仅接受 com.chengslog.chaoxi。请先核对应用来源。</p>'
+ const history=versions.map(v=>`<details><summary>${esc(v.version)} (${esc(v.buildVersion)}) · ${databaseSize(v.size)} · ${esc(new Date(v.date).toLocaleDateString())}</summary><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
+ return stack(card('叠应 · LayoLink',source+'<p>在 AltStore Classic 或 SideStore 添加私有源。持链接者可下载全部版本。续签由手机端工具完成，请勿向 NAS 提供 Apple 凭据。</p>')+
+ card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea name="notes" rows="4" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
+ card('版本历史',location+(history||'<p>尚未发布版本</p>'))+
+ card('自动发布','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher')+(a.publishing?button('停用发布令牌','app-disable'):'')+'</div>'))
+}
+function appSecret(value,qr){
+ let image=''
+ if(qr){
+  const path=qr.map((row,y)=>row.map((ink,x)=>ink?'M'+x+' '+y+'h1v1h-1z':'').join('')).join('')
+  image=`<svg class="app-qr" viewBox="0 0 ${qr.length} ${qr.length}" role="img" aria-label="私有源二维码" shape-rendering="crispEdges"><path fill="black" d="${path}"/></svg>`
+ }
+ dialog(qr?'私有源链接':'保存发布令牌',image+`<div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy')}</div><small>${qr?'扫描获取地址，复制到侧载工具的添加源页面。':'仅显示一次，请存入构建服务的密钥管理器。'} 2 分钟后关闭。</small>`)
+ secretTimer=setTimeout(closeModal,120000)
+}
+async function appOperation(op){
+ if(op==='link'){
+  const session=csrf
+  const result=await api('apps',{operation:op})
+  if(session===csrf&&page==='apps')appSecret(result.link,result.qr)
+  return
+ }
+ const prompt={rotate:['撤销旧链接','旧源、二维码和下载地址将失效。请重新添加新源。'],publisher:['生成发布令牌','旧发布令牌立即失效。新令牌可发布更新，请私密保存。'],disable:['停用发布令牌','停止自动发布，保留已发布版本和只读链接。']}[op]
+ confirmAction('apps',prompt[0],prompt[1],prompt[0],`<input type="hidden" name="operation" value="${op}">`)
+}
+
 function system(){
- return stack(block(line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
+ return stack(block(line('apps','应用管理','叠应 · 私有更新源','apps')+line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
  block(line('security','管理安全','','security')+line('about','服务信息','版本与数据存储位置','about','<small>'+esc(release)+'</small>'))+button('退出登录','logout','','full ghost'))
 }
 function databaseSize(bytes){
@@ -384,8 +422,8 @@ function change(){
 }
 
 
-const renderers={overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,schedule,about,change}
-const formPages=['editService','confirmService','pair','config','schedule','restore','change']
+const renderers={apps:appManagement,overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,schedule,about,change}
+const formPages=['apps','editService','confirmService','pair','config','schedule','restore','change']
 function setStale(){
  if(statusStale||!csrf||!state)return
  statusStale=true
@@ -450,6 +488,7 @@ async function act(action){
   go('diagnostics')
   return
  }
+ if(type.startsWith('app-'))return appOperation(type.slice(4))
  if(type.startsWith('backup-'))return backupAction(type)
  if(type.startsWith('service-'))return serviceAction(type,ix)
  if(Object.hasOwn(titles,type)){
@@ -510,7 +549,7 @@ document.addEventListener('submit',async e=>{
   if(cmd==='configure'){b.wait=Number(b.wait);b.accepted=!!b.accepted}
   if(cmd==='freeze'||cmd==='abandon'||cmd==='webdav')b.confirmed=!!b.confirmed
   delete b.repeat
-  let data=b
+  let data=cmd==='app-upload'?fd:b
   if(cmd==='restore'){
    data=new FormData()
    for(const k of ['pass','confirm','file'])data.append(k,fd.get(k))
@@ -531,6 +570,7 @@ document.addEventListener('submit',async e=>{
   form.reset();closeModal()
   if(cmd==='webdav'&&b.operation==='inspect'){davDialog('enable',result);return}
   if(cmd==='webdav')notify(b.operation==='enable'?'旧入口已启用，请核对防火墙规则':'旧入口已停用')
+  else if(result.publisher)appSecret(result.publisher)
   else if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
   else if(cmd==='ports')notify(({inspect:'已核对路由器配置和运行状态',open:'已放行并核对规则',close:'已撤销并核对规则',forget:'已移除本地记录'})[b.operation])

@@ -469,3 +469,7 @@ input[readonly]{background:var(--subtle)}
  .device-actions{gap:0}
  .filters select{min-width:96px}
 }
+
+.app-qr{display:block;width:min(100%,300px);margin:12px auto;background:white}
+.app-hash,.app-notes{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
+form[data-form="app-upload"] textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid #999;border-radius:10px;padding:10px;resize:vertical}

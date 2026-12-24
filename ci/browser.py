@@ -222,7 +222,7 @@ def exercise(browser, info, directory, screenshots):
         document.querySelector('.tabbar').getBoundingClientRect().top + 1""")
     size()
     for tab, sub in (("devices","device:0"),("devices","handoff"),("services","cert"),
-                     ("system","backup"),("system","security"),("system","diagnostics"),("system","about")):
+                     ("system","apps"),("system","backup"),("system","security"),("system","diagnostics"),("system","about")):
         act(tab)
         expect(page.locator(".tabbar")).to_be_visible()
         expect(page.locator('.tabbar [aria-current=page]')).to_have_attribute("data-do", tab)
@@ -230,6 +230,16 @@ def exercise(browser, info, directory, screenshots):
         act(sub)
         expect(page.locator(".tabbar")).not_to_be_visible()
         expect(page.locator("#title")).to_be_focused()
+        if sub == "apps":
+            expect(page.locator("#view")).to_contain_text("./Apps/")
+            field("ipa").set_input_files(directory / "demo.ipa")
+            page.locator("textarea[name=notes]").fill("测试更新")
+            button("发布到私有源").click()
+            expect(page.locator("#view")).to_contain_text("1.2.3 (7)")
+            act("app-link")
+            expect(page.locator(".app-qr")).to_be_visible()
+            expect(page.locator("#once")).to_contain_text("/source.json")
+            act("cancel")
         if sub == "device:0":
             expect(page.locator("#view .presence")).to_have_text("在线")
             ctx.set_offline(True)
@@ -532,7 +542,7 @@ def exercise(browser, info, directory, screenshots):
     button("已保存").click()
     assert not errors, errors
     ctx.close()
-    print("PASS browser: session reuse, certificate, three devices, task + journal, reservation, revoke, scheduled and manual backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
+    print("PASS browser: IPA upload, private source QR, session reuse, certificate, three devices, task + journal, reservation, revoke, scheduled and manual backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
 
 
 def run():

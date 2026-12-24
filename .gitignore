@@ -1,5 +1,7 @@
 data/
 backups/
+/Apps/
+*.ipa
 *.db*
 *.token
 *.cx
