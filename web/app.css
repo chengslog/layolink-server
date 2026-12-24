@@ -100,9 +100,9 @@ form .primary{min-height:40px}
 form h3+p{margin-top:-10px}
 p+form{margin-top:18px}
 label{display:grid;gap:6px;font-size:13px;font-weight:550;color:var(--text);min-width:0}
-input,select{display:block;min-width:0;width:100%;padding:8px 12px;border-radius:var(--radius-control);border:1px solid var(--field);color:var(--ink);background:var(--surface);outline:none;font-size:14px;line-height:22px;font-weight:400}
-input:hover,select:hover{border-color:#94a3b8}
-input:focus,select:focus{outline:none;box-shadow:0 0 0 3px #3b82f629;border-color:var(--focus)}
+input,select,.app-upload-notes{display:block;min-width:0;width:100%;padding:8px 12px;border-radius:var(--radius-control);border:1px solid var(--field);color:var(--ink);background:var(--surface);outline:none;font-size:14px;line-height:22px;font-weight:400}
+input:hover,select:hover,.app-upload-notes:hover{border-color:#94a3b8}
+input:focus,select:focus,.app-upload-notes:focus{outline:none;box-shadow:0 0 0 3px #3b82f629;border-color:var(--focus)}
 input::placeholder{color:#8797ab}
 input[type=file]{font-size:13px}
 input[type=checkbox]{accent-color:var(--accent);height:16px;width:16px;flex-shrink:0;margin:3px 0 0}
@@ -345,7 +345,7 @@ input[readonly]{background:var(--subtle)}
  button{font-size:14px}
  button.icon,.port-tools button.icon{width:44px}
  button.icon svg,button.back svg{width:20px;height:20px}
- input:not([type=checkbox]),select,.filters select{font-size:16px;min-height:45px}
+ input:not([type=checkbox]),select,.filters select,.app-upload-notes{font-size:16px;min-height:45px}
  .check{padding:6px 0;align-items:flex-start}
  input[type=checkbox]{width:19px;height:19px;margin-top:1px}
  form{gap:15px}
@@ -472,4 +472,13 @@ input[readonly]{background:var(--subtle)}
 
 .app-qr{display:block;width:min(100%,300px);margin:12px auto;background:white}
 .app-hash,.app-notes{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
-form[data-form="app-upload"] textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid #999;border-radius:10px;padding:10px;resize:vertical}
+.app-guide p+p{margin-top:8px}
+.app-guide strong{color:var(--text)}
+.app-guide code{overflow-wrap:anywhere}
+form[data-form=app-upload]{--control-height:42px;row-gap:12px}
+form[data-form=app-upload] input{height:var(--control-height);margin:0}
+form[data-form=app-upload] .primary{justify-self:end}
+.app-upload-notes{font-family:inherit;field-sizing:content;min-height:var(--control-height);max-height:216px;resize:none;overflow-y:auto}
+@media(max-width:760px){
+ form[data-form=app-upload]{--control-height:46px}
+}
