@@ -202,6 +202,7 @@ func (t tx) writeback(path string, d, b M) M {
 		m["confirmed"] = confirmed
 		m["rev"] = rev
 		m["busy"] = nil
+		m["receipts"] = true
 		m["needsOrigin"] = len(t.origins()) > 0
 		if lease != nil {
 			m["expires"] = lease["expires"]

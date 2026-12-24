@@ -13,6 +13,7 @@ import (
 
 type activity struct {
 	mu      sync.Mutex
+	changes chan struct{}
 	events  []M
 	last    string
 	devices map[string]time.Time
@@ -124,6 +125,7 @@ func requestHash(data []byte) string {
 }
 func (s store) syncHandler(a *activity) http.Handler {
 	slots := make(chan struct{}, 3)
+	watchers := make(chan struct{}, 32)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer handle(w, a)
 		if r.URL.Path == "/health" && r.Method == "GET" {
@@ -138,6 +140,16 @@ func (s store) syncHandler(a *activity) http.Handler {
 		token := raw[7:]
 		var id string
 		check(s.QueryRow("SELECT id FROM devices WHERE token=?", hash(token)).Scan(&id) == nil, 401, "unauthorized")
+		if r.URL.Path == "/v1/watch" {
+			select {
+			case watchers <- struct{}{}:
+				defer func() { <-watchers }()
+			default:
+				check(false, 503, "busy")
+			}
+			s.watch(w, r, a, token, id)
+			return
+		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -154,7 +166,13 @@ func (s store) syncHandler(a *activity) http.Handler {
 		s.gate.RLock()
 		defer s.gate.RUnlock()
 		res := s.atomic(func(t tx) M { return t.route(path, token, b, digest) })
+		if path == "push" && res["retry"] == false {
+			a.published()
+		}
 		a.record(id)
+		if path == "receipts" {
+			a.addPresence(res)
+		}
 		send(w, 200, res)
 	})
 }

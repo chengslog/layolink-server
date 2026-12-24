@@ -1,6 +1,7 @@
 """One real container, no host port publishing and no external network route.
 The fake CA and AliDNS APIs listen only on a throwaway internal bridge.
 """
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import hashlib
 import base64
@@ -431,7 +432,15 @@ class Stack:
             assert sock.getpeercert()["serialNumber"] == second
         edit = dict(queued, id="new-edit", n=2, changes=[{"kind": "tasks", "id": "t", "base": 2,
                                                         "value": dict(packet["snapshot"]["things"]["tasks"][0], title="Go edit")}])
-        assert self.rpc("push", m, edit)["rev"] == 3
+        # Also exercise the digest pull with the migrated editor and writer.
+        watch = {"epoch": queued["epoch"], "rev": 2}
+        self.rpc("watch", m, watch, 403)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            listener = pool.submit(self.rpc, "watch", a, watch)
+            assert not wait([listener], timeout=0.25).done
+            assert self.rpc("push", m, edit)["rev"] == 3
+            assert listener.result(timeout=3) == {"rev": 3}
+        print("PASS legacy editor push woke authenticated writer over HTTPS")
         request = {"rev": 3, "request": "pending-go", "after": 2}
         assert self.rpc("reserve", b, request)["state"] == "reserved"
         assert self.rpc("begin", b, request)["state"] == "granted"

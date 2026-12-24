@@ -200,6 +200,11 @@ func (t tx) push(d, b M, digest string) M {
 	nextN := num(d["n"]) + 1
 	check(nextN == b["n"], 409, "sequence", M{"expected": nextN})
 	check(b["epoch"] == hash(t.get("epoch")), 410, "reset_required")
+	// New Windows clients check cross-ID trade candidates against this head.
+	// Older clients continue to use per-row CAS alone.
+	if head, ok := b["tradeRev"]; ok {
+		check(head == t.head(), 409, "conflict")
+	}
 	t.beforePush(d, b)
 	view := parse(t.get("view"))
 	e := t.build(b, view)
@@ -223,6 +228,8 @@ func (t tx) route(path, token string, b M, digest string) M {
 	switch path {
 	case "init":
 		return M{"view": parse(t.get("view")), "device": d["id"], "next": next, "epoch": hash(t.get("epoch")), "cursor": t.cursor(d["id"], rev), "rev": rev, "writeback": t.capabilities(d)}
+	case "receipts":
+		return t.receipts(d, b)
 	case "capabilities":
 		return M{"writeback": t.capabilities(d)}
 	case "push":
