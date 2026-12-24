@@ -299,6 +299,7 @@ class Stack:
     def first_launch(self):
         state = self.start()
         assert not state["certificate"]["configured"] and not state["devices"]
+        assert not state["schedule"]["enabled"] and not state["schedule"]["mounted"]
         try:
             self.connect().close()
         except ssl.SSLError:
@@ -314,6 +315,49 @@ class Stack:
         assert self.admin("status")["devices"][0]["revoked"]
         self.ensure_safe_logs(token)
         print("PASS one UID 1000 container, 0770 parent unchanged, private 0600 keys, no published ports, claim and forced recreation")
+        self.directory_backup()
+
+    def directory_backup(self):
+        # This directory only exists inside the disposable CI fixture. The
+        # service must not chmod a NAS directory to bypass a read-only ACL.
+        folder = self.tmp / "backups"
+        folder.mkdir(mode=0o700)
+        original = folder.stat()
+        manifest = self.file.read_text()
+        self.file.write_text(manifest.replace("      - go_private:/private\n",
+                                             "      - go_private:/private\n      - ./backups:/backups\n"))
+        secret = secrets.token_urlsafe(27)
+        plan = {"operation": "save", "revision": 0, "at": "03:00", "keep": 1, "pass": secret}
+        try:
+            sudo("chown", "1000:1000", folder)
+            sudo("chmod", "500", folder)
+            status = self.recreate()
+            assert status["schedule"]["mounted"] and status["devices"][0]["id"] == "new-phone"
+            assert self.admin("schedule", plan, expected=422)["error"] == "schedule_write"
+            assert sudo("stat", "-c", "%a", folder) == "500"
+            sudo("chmod", "700", folder)
+            self.admin("schedule", plan)
+
+            def success(previous=""):
+                schedule = self.admin("status")["schedule"]
+                assert secret not in json.dumps(schedule) and not schedule["issue"]
+                if schedule.get("file") and schedule["file"] != previous and not schedule["running"]:
+                    assert re.fullmatch(r"layolink-\d{8}-\d{6}-[0-9a-f]{16}\.db\.age", schedule["file"])
+                    return schedule["file"]
+
+            first = eventually(success)
+            assert sudo("stat", "-c", "%u:%g:%a", folder / first) == "1000:1000:600"
+            assert sudo("head", "-c", "21", folder / first) == "age-encryption.org/v1"
+            restored = self.recreate()["schedule"]
+            assert restored["enabled"] and restored["file"] == first
+            self.admin("schedule", {"operation": "run", "revision": restored["revision"]})
+            latest = eventually(lambda: success(first))
+            assert sudo("ls", "-A", folder) == latest
+            self.ensure_safe_logs(secret)
+            print("PASS optional backup bind, UID 1000 write denial, encryption, restart and rotation")
+        finally:
+            sudo("chown", f"{original.st_uid}:{original.st_gid}", folder)
+            folder.chmod(0o700)
 
     def data_only(self):
         before = self.start()

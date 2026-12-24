@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -45,6 +45,7 @@ type console struct {
 	ports      *portControl
 	dav        *davRelay
 	services   *serviceHub
+	backups    *backupScheduler
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
@@ -53,6 +54,7 @@ func newConsole(host string, s store, v vault, c *certificates, migrated bool) (
 	con.ports = newPortControl(host, v)
 	con.dav = newDAV(v, con.ports, c)
 	con.services = newServiceHub(v, con.ports, c, con.dav)
+	con.backups = newBackupScheduler(s, v, c.log, "/backups")
 	if v.exists("admin") {
 		must(v.load("admin", &con.user))
 		require(len(con.user.Password) == 32 && len(con.user.Salt) == 32)
@@ -85,7 +87,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/health":
 			must(c.s.Ping())
 			send(w, 200, M{"ok": true})
-		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
 				name = "/index.html"
@@ -139,6 +141,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = M{"ok": true}
 	case "status":
 		result = c.status()
+	case "schedule":
+		result = c.changeSchedule(b)
 	case "password":
 		c.verify(r, str(b["password"]))
 		recovery := c.setPassword(str(b["next"]))
@@ -173,6 +177,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "backup", "previous":
 		path := filepath.Join(c.v.dir, "before-restore.age")
 		if cmd == "backup" {
+			check(c.backups.op.TryLock(), 409, "schedule_busy")
+			defer c.backups.op.Unlock()
 			pass := str(b["pass"])
 			check(passOK(pass) && !c.matchesPassword(pass), 422, "backup_pass")
 			tmp, clean := workspace(c.v.dir)
@@ -332,6 +338,7 @@ func (c *console) status() M {
 	m["started"] = c.started
 	m["migrated"] = c.migrated
 	m["previous"] = c.v.exists("before-restore.age")
+	m["schedule"] = c.backups.status()
 	c.log.mu.Lock()
 	defer c.log.mu.Unlock()
 	m["events"] = append([]M{}, c.log.events...)
@@ -355,6 +362,8 @@ func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.authorize(r, true)
+	check(c.backups.op.TryLock(), 409, "schedule_busy")
+	defer c.backups.op.Unlock()
 	r.Body = http.MaxBytesReader(w, r.Body, backupMax+16<<20)
 	reader, err := r.MultipartReader()
 	check(err == nil, 400, "invalid")

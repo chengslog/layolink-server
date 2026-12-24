@@ -11,7 +11,7 @@ from package import IMAGE, package
 from version import bump
 
 
-def validate(page, directory, image, mode, dav=None):
+def validate(page, directory, image, mode, dav=None, backups=False):
     body = page.locator("#yaml").input_value()
     assert image in body and ":go" not in body and not page.locator("#copy").is_disabled()
     assert page.locator("#ref").text_content() == image
@@ -37,7 +37,17 @@ def validate(page, directory, image, mode, dav=None):
     else:
         assert "WEBDAV_PORT" not in app["environment"]
     assert {(p["host_ip"], str(p["published"]), p["target"]) for p in app["ports"]} == bindings
-    assert {v["target"] for v in app["volumes"] if not v.get("read_only")} == {"/private", "/data"}
+    writable = {v["target"]: v for v in app["volumes"] if not v.get("read_only")}
+    assert set(writable) == ({"/private", "/data", "/backups"} if backups else {"/private", "/data"})
+    for target, name in [("/private", "go_private"), ("/data", "go_data")]:
+        assert writable[target]["type"] == "volume" and writable[target]["source"] == name
+    if backups:
+        assert writable["/backups"]["type"] == "bind"
+        assert Path(writable["/backups"]["source"]).resolve() == (directory / "backups").resolve()
+        assert body.count("      - ./backups:/backups\n") == 1
+        assert page.locator("#backup-help").is_visible()
+    else:
+        assert not page.locator("#backup-help").is_visible()
     if mode:
         assert app["environment"]["IMPORT_LEGACY"] == "yes"
         mounts = {"/legacy", "/legacy-tls"} if mode == 1 else {"/legacy"}
@@ -45,7 +55,7 @@ def validate(page, directory, image, mode, dav=None):
         names = {"test18443_sync_data", "001"} if mode == 1 else {"test18443_sync_data"}
         assert {v["name"] for v in model["volumes"].values() if v.get("external")} == names
     else:
-        assert len(app["volumes"]) == 2 and "IMPORT_LEGACY" not in app["environment"]
+        assert len(app["volumes"]) == 2 + int(backups) and "IMPORT_LEGACY" not in app["environment"]
 
 
 def run():
@@ -100,11 +110,16 @@ def run():
                     validate(page, folder, ref, mode)
                     page.locator("#dav").check()
                     validate(page, folder, ref, mode, ("21445", "6006"))
+                    page.locator("#backups").check()
+                    validate(page, folder, ref, mode, ("21445", "6006"), backups=True)
                     page.locator("#dav").uncheck()
+                    validate(page, folder, ref, mode, backups=True)
+                    page.locator("#backups").uncheck()
+            page.locator("#backups").check()
             page.locator("#dav").check()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            print("PASS offline GUI installer, fixed release, latest and digest, nine IPv6 and migration modes each with and without dedicated WebDAV")
+            print("PASS offline installer: 9 image and migration modes x WebDAV on/off x backups on/off, original named volumes preserved")
 
 
 if __name__ == "__main__":

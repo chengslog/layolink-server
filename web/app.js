@@ -7,10 +7,10 @@ const titles={
  overview:'概览',devices:'同步管理',services:'外网访问',system:'系统设置',
  pair:'添加设备',device:'设备详情',handoff:'写回状态',cert:'域名与证书',config:'配置域名与凭据',certDetail:'证书详情',
  ports:'防火墙',legacy:'旧入口详情',route:'服务详情',template:'添加服务',editService:'填写服务',confirmService:'确认转发',
- diagnostics:'诊断与日志',backup:'加密备份',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
+ diagnostics:'诊断与日志',backup:'加密备份',schedule:'备份计划',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
 }
 const tabs={overview:'概览',devices:'同步',services:'外网访问',system:'系统'}
-const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','diagnostics','backup','restore','security','change','about']}
+const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','diagnostics','backup','schedule','restore','security','change','about']}
 const groupOf=k=>Object.entries(groups).find(([,set])=>set.includes(k))?.[0]||'overview'
 const paths={
  services:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
@@ -48,7 +48,7 @@ const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-
 const brand=`<div class="brand"><img src="/logo-horizontal.svg?v=2" alt="叠应同步"></div>`
 const roles={writer:'桌面写回',editor:'手机编辑',reader:'只读'}
 const message={
- ...portErrors,...davErrors,...serviceErrors,confirm:"请先核对并确认操作。",
+ ...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
  origin:'请从局域网管理地址重新打开页面。',lan_only:'此入口仅允许使用配置的局域网 IP 访问。',dns_config:'请检查域名、解析区、凭据、等待时间和服务协议。密钥必须成对填写。',
@@ -209,7 +209,7 @@ function shell(){
 function paint(){
  if(!app.querySelector('.layout'))shell()
  const group=groupOf(page), root=Object.hasOwn(tabs,page)
- const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',restore:'backup'})[page]||page
+ const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',restore:'backup',schedule:'backup'})[page]||page
  document.querySelectorAll('nav [data-nav]').forEach(el=>{
   const selected=el.dataset.nav===(el.closest('aside')?currentNav:group)
   if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')
@@ -258,6 +258,7 @@ function issues(){
  const add=(ic,name,sub,action,tone='warn')=>list.push({ic,name,sub,action,tone})
  if(c.configured&&!c.busy&&(!certified(c)||c.failed||/失败/.test(c.stage)))add('cert',c.stage,c.hint||'请核对域名和签发进度。','cert-main',c.failed||/失败/.test(c.stage)?'warn':'')
  if(state.pending)add('handoff',state.pending.frozen?'写回已冻结':'等待写回确认',state.pending.device+' · 第 '+state.pending.rev+' 版','handoff',state.pending.frozen?'warn':'')
+ if(state.schedule.issue&&!state.schedule.running)add('backup','定时备份待处理',message[state.schedule.issue]||message.unavailable,'backup')
  if(state.services.broken)add('services','无法加载转发配置','请核对原项目地址和私有卷。','services')
  serviceList().forEach((r,i)=>{
   if(r.cleanup||r.spec.enabled&&(r.problem||r.certificate.failed||(!r.ready&&!r.certificate.busy)))add('services',r.spec.name,r.problem?message[r.problem]:r.cleanup?'仍有证书验证记录需要清理。':r.certificate.hint||r.certificate.stage,'route:'+i,r.problem||r.certificate.failed||r.cleanup?'warn':'')
@@ -370,12 +371,6 @@ function storageCard(){
 function about(){
  return stack(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]]))+storageCard())
 }
-function backup(){
- return stack(card('下载加密备份',`<form data-form="backup">${newPass('独立备份口令','pass')}${field('再次输入口令','repeat','password','required autocomplete="new-password"')}
- <p>口令需与管理密码不同。请将口令与备份文件分开保存。</p>${primary('下载加密备份')}</form>`)+
- block((state.previous?line('backup','下载恢复前的副本','使用上次恢复时的备份口令解密。','previous'):'')+line('upload','从备份恢复','','restore'))+
- help('备份中有哪些内容？','<p>加密快照包含同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则单独保存在配置卷中。</p>'+button('查看数据存储位置','about','next','text after')))
-}
 function restore(){
  return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
  ${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
@@ -389,8 +384,8 @@ function change(){
 }
 
 
-const renderers={overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,about,change}
-const formPages=['editService','confirmService','pair','config','backup','restore','change']
+const renderers={overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,schedule,about,change}
+const formPages=['editService','confirmService','pair','config','schedule','restore','change']
 function setStale(){
  if(statusStale||!csrf||!state)return
  statusStale=true
@@ -455,6 +450,7 @@ async function act(action){
   go('diagnostics')
   return
  }
+ if(type.startsWith('backup-'))return backupAction(type)
  if(type.startsWith('service-'))return serviceAction(type,ix)
  if(Object.hasOwn(titles,type)){
   if(type==='diagnostics'){filter='all';logDomain=''}
@@ -505,6 +501,11 @@ document.addEventListener('submit',async e=>{
  try{
   if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
+  if(cmd==='schedule'){
+   b.revision=Number(b.revision)
+   if(b.operation==='disable')b.confirmed=true
+   else b.keep=Number(b.keep)
+  }
   if(cmd==='ports')portPayload(b)
   if(cmd==='configure'){b.wait=Number(b.wait);b.accepted=!!b.accepted}
   if(cmd==='freeze'||cmd==='abandon'||cmd==='webdav')b.confirmed=!!b.confirmed
@@ -514,7 +515,7 @@ document.addEventListener('submit',async e=>{
    data=new FormData()
    for(const k of ['pass','confirm','file'])data.append(k,fd.get(k))
   }
-  if(cmd==='ports'){
+  if(cmd==='ports'||cmd==='schedule'){
    // Drop input values immediately, including on a timeout or key mismatch.
    for(const el of form.querySelectorAll('input[type=password]'))el.value=''
   }
@@ -523,6 +524,7 @@ document.addEventListener('submit',async e=>{
    fd.delete('sshPassword')
    delete b.sshPassword
   }
+  if(cmd==='schedule'){fd.delete('pass');fd.delete('repeat');delete b.pass}
   const result=await reply
   if(result.csrf)csrf=result.csrf
   if(['claim','reset','login'].includes(cmd)){page='overview';current=frame(page);window.history.replaceState({entry:current.id},'')}
@@ -532,11 +534,13 @@ document.addEventListener('submit',async e=>{
   else if(result.recovery)reveal(result.recovery,true)
   else if(result.token)reveal(result.token)
   else if(cmd==='ports')notify(({inspect:'已核对路由器配置和运行状态',open:'已放行并核对规则',close:'已撤销并核对规则',forget:'已移除本地记录'})[b.operation])
+  else if(cmd==='schedule')notify(b.operation==='disable'?'已停用，原备份已保留':form.querySelector('input[name=pass]')?'计划已启用，正在首次备份':'备份计划已保存')
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')
   if(!['backup','previous'].includes(cmd)){
    await refresh(true)
    if(cmd==='register')go('devices','',true)
    if(cmd==='password')go('security','',true)
+   if(cmd==='schedule'&&page==='schedule')back()
    if(cmd==='restore')go('backup','',true)
    if(cmd==='configure'){go('cert','',true);go('certDetail',state.certificate.domain)}
   }
@@ -576,6 +580,7 @@ async function poll(){
  finally{polling=false}
 }
 setInterval(poll,8000)
+setInterval(()=>{if(page==='backup'&&(state?.schedule?.running||state?.schedule?.queued))poll()},1500)
 document.addEventListener('visibilitychange',poll)
 window.addEventListener('online',poll)
 window.addEventListener('offline',setStale)

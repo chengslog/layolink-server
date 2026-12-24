@@ -1,4 +1,5 @@
 data/
+backups/
 *.db*
 *.token
 *.cx

@@ -284,6 +284,20 @@ input[readonly]{background:var(--subtle)}
 .storage-row code{display:block;margin:4px 0;color:var(--text);font-size:14px;word-break:normal}
 .storage-row small{margin-top:6px}
 .storage p{margin-top:16px;border-top:1px solid var(--divider);padding-top:14px}
+.schedule-card .actions{flex-wrap:wrap}
+.schedule-card .actions .danger{margin-right:auto}
+.schedule-card .mount-guide+dl{border-top:1px solid var(--divider);margin-top:16px;padding-top:14px}
+.mount-snippet,.backup-file{display:flex;align-items:center;gap:10px;margin:12px 0;padding:8px 12px;border-radius:8px;background:var(--subtle)}
+.mount-snippet{justify-content:space-between}
+.mount-snippet code,.backup-file code{font-size:13px;color:var(--text);overflow-wrap:anywhere;word-break:normal}
+.backup-file{margin:18px 0 0;color:var(--muted);padding:12px}
+.schedule-card .actions>button{flex:0 0 auto}
+@media(max-width:380px){
+ .schedule-card .actions{gap:6px}
+ .schedule-card .actions>button{padding-inline:9px}
+ .mount-snippet{padding-inline:8px;gap:4px}
+ .mount-snippet code{font-size:12px}
+}
 .help p+button{margin:8px 0 0 -5px}
 #toast{z-index:10}
 @media(min-width:761px){

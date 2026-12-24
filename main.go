@@ -221,8 +221,11 @@ func main() {
 		defer close(done)
 		routesDone := make(chan struct{})
 		go func() { defer close(routesDone); admin.services.run(ctx) }()
+		backupsDone := make(chan struct{})
+		go func() { defer close(backupsDone); admin.backups.run(ctx) }()
 		certs.run(ctx)
 		<-routesDone
+		<-backupsDone
 	}()
 	select {
 	case <-ctx.Done():

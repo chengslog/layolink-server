@@ -96,7 +96,7 @@ func TestConsoleSecurity(t *testing.T) {
 	serve(makeRequest("claim", claim, nil, ""), 403)
 	serve(makeRequest("status", M{}, cookie, "wrong"), 403)
 	serve(makeRequest("status", M{}, cookie, csrf), 200)
-	for _, action := range []string{"register", "role", "revoke", "configure", "renew", "freeze", "abandon", "backup", "restore", "previous", "ports", "webdav", "services", "password"} {
+	for _, action := range []string{"register", "role", "revoke", "configure", "renew", "freeze", "abandon", "backup", "schedule", "restore", "previous", "ports", "webdav", "services", "password"} {
 		serve(makeRequest(action, M{}, nil, csrf), 401)
 		serve(makeRequest(action, M{}, cookie, "wrong"), 403)
 	}
@@ -330,6 +330,7 @@ func TestBrowserHost(t *testing.T) {
 	port := pub.Addr().(*net.TCPAddr).Port
 	t.Setenv("HTTPS_PORT", "18443")
 	admin, code := newConsole(local.Addr().String(), s, v, certs, false)
+	admin.backups.dir = filepath.Join(dir, "backups")
 	sshPass := secret(16)
 	admin.ports = simulatedPorts(v, sshPass)
 	backend := httptest.NewTLSServer(fixtureWebDAV())
@@ -352,6 +353,9 @@ func TestBrowserHost(t *testing.T) {
 	go syncSrv.ServeTLS(pub, "", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	backupDone := make(chan struct{})
+	go func() { defer close(backupDone); admin.backups.run(ctx) }()
+	defer func() { cancel(); <-backupDone }()
 	go certs.run(ctx)
 	stopServices := serveServiceHub(t, admin)
 	defer stopServices()

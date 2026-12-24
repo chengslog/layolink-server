@@ -441,7 +441,49 @@ def exercise(browser, info, directory, screenshots):
     expect(page.get_by_text("已撤销", exact=True)).to_be_visible()
     rpc("/v1/init", phone, expected=401)
     act("backup")
+    expect(page.locator(".schedule-card")).to_contain_text("未挂载")
+    expect(page.locator(".mount-snippet")).to_contain_text("./backups:/backups")
+    widths()
+    shot("17-mobile-mount")
+    folder = directory / "backups"
+    folder.mkdir(mode=0o700)
+    act("refresh")
+    expect(page.locator(".schedule-card")).to_contain_text("未启用")
+    act("schedule")
+    expect(field("at")).to_have_value("03:00")
+    expect(field("keep")).to_have_value("14")
+    widths()
+    shot("18-mobile-setup")
+    field("keep").fill("2")
+    field("pass").fill(passphrase)
+    field("repeat").fill(passphrase)
+    act("refresh")
+    assert field("pass").evaluate("el=>el.value.length>0")
+    button("启用并立即备份").click()
+    expect(page.locator(".schedule-card")).to_contain_text("已启用",timeout=45000)
+    expect(page.locator(".schedule-card")).to_contain_text("2 份")
+    first = page.locator(".backup-file code").inner_text()
+    assert [p.name for p in folder.iterdir()] == [first]
+    assert (folder / first).read_bytes().startswith(b"age-encryption.org/v1")
+    assert page.evaluate("localStorage.length===0 && sessionStorage.length===0 && !document.querySelector('input[type=password]')")
+    widths()
+    shot("19-mobile-scheduled")
+    act("schedule")
+    expect(field("pass")).to_have_count(0)
+    field("keep").fill("3")
+    button("保存计划").click()
+    expect(page.locator(".schedule-card")).to_contain_text("3 份")
+    act("backup-run")
+    expect(page.locator(".backup-file code")).not_to_have_text(first,timeout=45000)
+    expect(page.locator(".schedule-card")).to_contain_text("已启用")
+    assert len(list(folder.glob("*.db.age"))) == 2
+    size(1440,980)
     shot("08-backup")
+    act("backup-stop")
+    button("确认停用").click()
+    expect(page.locator(".schedule-card")).to_contain_text("未启用")
+    assert len(list(folder.glob("*.db.age"))) == 2
+    act("backup-download")
     form = page.locator('form[data-form="backup"]')
     form.locator('[name="pass"]').fill(passphrase)
     form.locator('[name="repeat"]').fill(passphrase)
@@ -451,6 +493,8 @@ def exercise(browser, info, directory, screenshots):
     dest = directory / "snapshot.db.age"
     dl.value.save_as(dest)
     assert dest.read_bytes().startswith(b"age-encryption.org/v1")
+    # Exercise the existing recovery form with actual scheduled ciphertext.
+    dest = folder / first
     act("restore")
     restore_file = page.locator('form[data-form="restore"] [name="file"]').element_handle()
     form = page.locator('form[data-form="restore"]')
@@ -488,7 +532,7 @@ def exercise(browser, info, directory, screenshots):
     button("已保存").click()
     assert not errors, errors
     ctx.close()
-    print("PASS Chromium: session reuse, certificate, three devices, task + journal, reservation, revoke, backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
+    print("PASS browser: session reuse, certificate, three devices, task + journal, reservation, revoke, scheduled and manual backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
 
 
 def run():

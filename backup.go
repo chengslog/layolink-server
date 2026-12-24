@@ -135,10 +135,13 @@ func migrate(oldDir, newDir string) bool {
 }
 
 func (s store) encryptedSnapshot(dir, pass string, w io.Writer) {
+	s.encryptedSnapshotContext(context.Background(), dir, pass, w)
+}
+func (s store) encryptedSnapshotContext(ctx context.Context, dir, pass string, w io.Writer) {
 	tmp, clean := workspace(dir)
 	defer clean()
 	path := filepath.Join(tmp, "backup.db")
-	_, err := s.Exec("VACUUM INTO ?", path)
+	_, err := s.ExecContext(ctx, "VACUUM INTO ?", path)
 	must(err)
 	f, err := os.Open(path)
 	must(err)
@@ -151,7 +154,7 @@ func (s store) encryptedSnapshot(dir, pass string, w io.Writer) {
 	recipient.SetWorkFactor(17)
 	enc, err := age.Encrypt(w, recipient)
 	must(err)
-	_, err = io.Copy(enc, f)
+	_, err = io.Copy(enc, backupReader{ctx, f})
 	must(err)
 	must(enc.Close())
 }
