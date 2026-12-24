@@ -161,10 +161,20 @@ func (s store) syncHandler(a *activity) http.Handler {
 			check(false, 503, "busy")
 		}
 		limit := int64(36 << 20)
+		if r.URL.Path == "/v1/article-asset" {
+			limit = 32 << 10
+		}
+		if r.URL.Path == "/v1/article-asset/upload" {
+			// JSONEncoder can escape every slash in a base64 string.
+			limit = 2*int64(assetEncodedMax) + (32 << 10)
+		}
 		if r.URL.Path == "/v1/receipts" {
 			limit = 2048
 		}
 		data := body(r, limit)
+		if r.URL.Path == "/v1/article-asset" || r.URL.Path == "/v1/article-asset/upload" {
+			check(jsontext.Value(data).IsValid(), 400, "invalid")
+		}
 		b := decode(data)
 		path := strings.TrimPrefix(r.URL.Path, "/v1/")
 		digest := ""
@@ -178,6 +188,13 @@ func (s store) syncHandler(a *activity) http.Handler {
 			a.published()
 		}
 		a.record(id)
+		if path == "article-asset" {
+			w.Header().Set("Content-Type", str(res["mime"]))
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(res["data"].([]byte))
+			return
+		}
 		if path == "receipts" {
 			a.addPresence(res)
 		}

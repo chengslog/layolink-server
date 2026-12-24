@@ -215,6 +215,12 @@ func (s store) restore(dir, pass string, r io.Reader) {
 	must(err)
 	defer tr.Rollback()
 	t := tx{tr}
+	// A pre-image snapshot has no asset table. Never retain blobs from the
+	// outgoing library, even if both snapshots share article IDs and paths.
+	t.run("DELETE FROM main.article_assets")
+	if t.one("SELECT name FROM incoming.sqlite_schema WHERE type='table' AND name='article_assets'") != nil {
+		t.run("INSERT INTO main.article_assets(article,path,data) SELECT article,path,data FROM incoming.article_assets")
+	}
 	for _, table := range backupTables {
 		cols := []string{}
 		for _, column := range t.all("PRAGMA main.table_info(" + table + ")") {

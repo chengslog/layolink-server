@@ -9,7 +9,9 @@ require (
 	github.com/alibabacloud-go/tea v1.3.13
 	github.com/google/uuid v1.6.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+	github.com/yuin/goldmark v1.7.13
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.42.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	howett.net/plist v1.0.1

@@ -61,6 +61,7 @@ func openStore(path string) store {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS article_assets(article TEXT NOT NULL,path TEXT NOT NULL,data BLOB NOT NULL CHECK(typeof(data)='blob' AND length(data) BETWEEN 1 AND 8388608),PRIMARY KEY(article,path));
  CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,token TEXT UNIQUE,role TEXT,n INTEGER DEFAULT 0);
  DROP INDEX IF EXISTS writer;
  CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY,id TEXT UNIQUE,device TEXT,n INTEGER,digest TEXT,data TEXT);
@@ -213,6 +214,7 @@ func (t tx) push(d, b M, digest string) M {
 	validate(p)
 	check(len(encode(p)) <= 33554432, 413, "snapshot_too_large")
 	t.set("view", encode(next))
+	t.pruneArticleAssets(arr(e["changes"]))
 	rev := t.head() + 1
 	t.afterPush(d, b, rev, p)
 	t.run("DELETE FROM reservation")
@@ -226,6 +228,8 @@ func (t tx) route(path, token string, b M, digest string) M {
 	rev := t.head()
 	next := num(d["n"]) + 1
 	switch path {
+	case "article-asset", "article-asset/upload":
+		return t.articleAsset(d, b, path == "article-asset/upload")
 	case "init":
 		return M{"view": parse(t.get("view")), "device": d["id"], "next": next, "epoch": hash(t.get("epoch")), "cursor": t.cursor(d["id"], rev), "rev": rev, "writeback": t.capabilities(d)}
 	case "receipts":
