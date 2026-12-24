@@ -354,11 +354,17 @@ function appManagement(){
  const location='<p>文件保存在 compose.yaml 同级的 <code>./Apps/</code>，与备份目录并列。每个版本包含 LayoLink.ipa 和 notes.txt，根目录保存 source.json。</p>'
  if(a.issue)return card('叠应 · LayoLink',location+info('应用管理不可用',message[a.issue],'warn'))
  const latest=versions[0]
- const source=latest?dl([['当前版本',esc(latest.version)+' ('+esc(latest.buildVersion)+')'],['Bundle ID',esc(a.bundle)]])+
- '<div class="actions">'+button('查看源链接与二维码','app-link','copy','primary')+button('撤销旧链接','app-rotate')+'</div>':'<p>仅接受 com.chengslog.chaoxi。请先核对应用来源。</p>'
+ const source=latest?dl([['当前版本',esc(latest.version)+' ('+esc(latest.buildVersion)+')']])+
+ '<div class="actions">'+button('查看源链接与二维码','app-link','copy','primary')+button('撤销旧链接','app-rotate')+'</div>':''
+ const guide=`<div class="app-guide">
+ <p>仅支持上传叠应 iPhone 安装包（IPA），系统将自动校验应用标识，请核对来源。</p>
+ <p><strong>安装与更新</strong>　在 AltStore Classic 或 SideStore 中添加私有源，即可安装和更新叠应。签名和续签由手机端工具完成。</p>
+ <p><strong>安全提示</strong>　持链接者可下载全部版本，请妥善保管链接。无需向 NAS 提供 Apple 凭据。</p>
+ <details><summary>技术详情</summary><p>原始应用标识（Bundle ID）<code>${esc(a.bundle||'com.chengslog.chaoxi')}</code></p></details>
+ </div>`
  const history=versions.map(v=>`<details><summary>${esc(v.version)} (${esc(v.buildVersion)}) · ${databaseSize(v.size)} · ${esc(new Date(v.date).toLocaleDateString())}</summary><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
- return stack(card('叠应 · LayoLink',source+'<p>在 AltStore Classic 或 SideStore 添加私有源。持链接者可下载全部版本。续签由手机端工具完成，请勿向 NAS 提供 Apple 凭据。</p>')+
- card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea name="notes" rows="4" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
+ return stack(card('叠应 · LayoLink',guide+source)+
+ card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
  card('版本历史',location+(history||'<p>尚未发布版本</p>'))+
  card('自动发布','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher')+(a.publishing?button('停用发布令牌','app-disable'):'')+'</div>'))
 }
@@ -464,6 +470,23 @@ function repaint(){
 async function copyText(value){
  try{await navigator.clipboard.writeText(value);notify('地址已复制')}
  catch{dialog('复制地址','<p>请长按或选中下方地址复制。</p><code class="secret">'+esc(value)+'</code>')}
+}
+// Older browsers need an explicit height for wrapped lines.
+if(!CSS.supports('field-sizing','content')){
+ const selector='form[data-form=app-upload] textarea'
+ function fitNotes(notes){
+  notes.style.height='auto'
+  notes.style.height=(notes.scrollHeight+notes.offsetHeight-notes.clientHeight)+'px'
+ }
+ document.addEventListener('input',e=>{if(e.target.matches(selector))fitNotes(e.target)})
+ document.addEventListener('reset',e=>{
+  const notes=e.target.querySelector(selector)
+  if(notes)notes.style.height=''
+ })
+ window.addEventListener('resize',()=>{
+  const notes=document.querySelector(selector)
+  if(notes)fitNotes(notes)
+ })
 }
 document.addEventListener('input',e=>{
  if(e.target.closest('form[data-form=service]'))updateServiceForm()
