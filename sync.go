@@ -160,7 +160,11 @@ func (s store) syncHandler(a *activity) http.Handler {
 		default:
 			check(false, 503, "busy")
 		}
-		data := body(r, 36<<20)
+		limit := int64(36 << 20)
+		if r.URL.Path == "/v1/receipts" {
+			limit = 2048
+		}
+		data := body(r, limit)
 		b := decode(data)
 		path := strings.TrimPrefix(r.URL.Path, "/v1/")
 		digest := ""

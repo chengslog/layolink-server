@@ -34,9 +34,11 @@ func (s store) watch(w http.ResponseWriter, r *http.Request, a *activity, token,
 		return s.atomic(func(t tx) M {
 			d := t.one("SELECT id,role FROM devices WHERE token=?", hash(token))
 			check(d != nil && d["id"] == id, 401, "unauthorized")
-			check(d["role"] == "writer", 403, "forbidden")
+			check(in(d["role"], "writer", "editor"), 403, "forbidden")
 			check(b["epoch"] == hash(t.get("epoch")), 410, "reset_required")
-			return M{"rev": t.head()}
+			head := t.head()
+			check(num(b["rev"]) <= head, 410, "reset_required")
+			return M{"rev": head}
 		})
 	}
 	ch := a.subscription()
@@ -57,16 +59,22 @@ func (s store) watch(w http.ResponseWriter, r *http.Request, a *activity, token,
 // Receipts are a device's last self-reported local readback. A pull, ping,
 // global writeback, or old client's presence must never imply a receipt.
 func (t tx) receipts(d, b M) M {
-	check(d["role"] == "writer", 403, "forbidden")
+	check(in(d["role"], "writer", "editor"), 403, "forbidden")
 	rev := t.head()
-	check(b["epoch"] == hash(t.get("epoch")), 410, "reset_required")
-	prefix := "seen:" + hash(t.get("epoch")) + ":"
-	if b["verified"] != nil {
-		check(b["verified"] == rev && rev > 0 && b["cursor"] == t.cursor(d["id"], rev) && rev == t.checkpoint(), 409, "checkpoint_changed")
+	epoch := hash(t.get("epoch"))
+	check(b["epoch"] == epoch, 410, "reset_required")
+	prefix := "seen:" + epoch + ":"
+	if verified, writing := b["verified"]; writing {
+		require(len(b) == 3 && integer(verified) && str(b["cursor"]) != "")
+		// Editors verify their local replica independently of desktop writeback.
+		check(verified == rev && rev > 0 && b["cursor"] == t.cursor(d["id"], rev) &&
+			(d["role"] == "editor" || rev == t.checkpoint()), 409, "checkpoint_changed")
 		k := prefix + hash(str(d["id"]))
 		if t.get(k) != encode(rev) {
 			t.set(k, encode(rev))
 		}
+	} else {
+		require(len(b) == 1)
 	}
 	devices := t.all("SELECT id,role FROM devices WHERE token IS NOT NULL ORDER BY rowid")
 	for _, v := range devices {
