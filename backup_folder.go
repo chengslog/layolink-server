@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 )
 
@@ -27,29 +28,80 @@ var backupName = regexp.MustCompile("^layolink-[0-9]{8}-[0-9]{6}-[0-9a-f]{16}[.]
 // Never create a fallback folder in the container or expose the live volumes.
 // Only the administrator's optional bind mount is a destination.
 func (b *backupScheduler) mounted() bool {
+	return b.destination() == nil
+}
+
+func (b *backupScheduler) destination() error {
 	info, err := os.Lstat(b.dir)
-	if err != nil || !info.IsDir() {
-		return false
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return os.ErrInvalid
 	}
 	for _, protected := range []string{filepath.Dir(b.s.path), filepath.Dir(b.v.dir), b.v.dir} {
 		if d, e := os.Stat(protected); e == nil && os.SameFile(info, d) {
-			return false
+			return os.ErrInvalid
 		}
 	}
-	return true
+	return nil
+}
+
+// Only fixed identifiers cross the API and vault boundaries. Never forward
+// error strings: PathError and LinkError may contain sensitive filenames.
+type backupFailure struct {
+	Step   string `json:"step"`
+	Reason string `json:"reason"`
+}
+
+func backupCause(step string, err error) *backupFailure {
+	reason := "unknown"
+	switch {
+	case errors.Is(err, syscall.EROFS):
+		reason = "readonly"
+	case errors.Is(err, syscall.EDQUOT):
+		reason = "quota"
+	case errors.Is(err, syscall.ENOSPC):
+		reason = "space"
+	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
+		reason = "denied"
+	case errors.Is(err, syscall.EOPNOTSUPP), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS), errors.Is(err, errors.ErrUnsupported):
+		reason = "unsupported"
+	}
+	return &backupFailure{Step: step, Reason: reason}
+}
+
+// Missing and unsafe destinations keep the existing mount guidance.
+func folderFailure(err error) *backupFailure {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrInvalid) {
+		return nil
+	}
+	return backupCause("folder", err)
+}
+
+func checkProbe(step string, err error) {
+	if err != nil {
+		check(false, 422, "schedule_write", M{"failure": backupCause(step, err)})
+	}
 }
 
 func (b *backupScheduler) checkDestination() {
-	check(b.mounted(), 422, "schedule_folder")
+	if err := b.destination(); err != nil {
+		if failure := folderFailure(err); failure != nil {
+			check(false, 422, "schedule_folder", M{"failure": failure})
+		}
+		check(false, 422, "schedule_folder")
+	}
 	root, err := os.OpenRoot(b.dir)
-	check(err == nil, 422, "schedule_write")
+	checkProbe("open", err)
 	defer root.Close()
 	probe := ".layolink-check-" + secret(12)
 	f, err := root.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	check(err == nil, 422, "schedule_write")
+	checkProbe("probe_create", err)
 	closeErr := f.Close()
 	removeErr := root.Remove(probe)
-	check(closeErr == nil && removeErr == nil, 422, "schedule_write")
+	checkProbe("probe_close", closeErr)
+	checkProbe("probe_remove", removeErr)
 }
 
 type backupReader struct {
@@ -76,32 +128,59 @@ func syncBackupDir(root *os.Root) error {
 	return d.Sync()
 }
 
+// Observe the existing ciphertext stream so destination failures are
+// distinguishable from preparing the SQLite snapshot in the private volume.
+type backupWriter struct {
+	dst io.Writer
+	err error
+}
+
+func (w *backupWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
 // The cleartext SQLite snapshot and the restore check stay on the private
 // volume. Only ciphertext is streamed to a temporary file on the bind mount.
 // A second read through the real restore decoder checks the entire envelope
 // and database before making a .db.age name visible on that same filesystem.
-func (b *backupScheduler) snapshot(ctx context.Context, pass string) (receipt backupReceipt, issue string) {
-	stage := "schedule_folder"
+func (b *backupScheduler) snapshot(ctx context.Context, pass string) (receipt backupReceipt, issue string, failure *backupFailure) {
+	stage, step := "schedule_folder", "folder"
+	var out backupWriter
 	defer func() {
 		if e := recover(); e != nil {
 			issue = stage
 			if p, ok := e.(problem); ok && p.data["error"] == "backup_size" {
 				issue = "backup_size"
+				return
 			}
+			err, _ := e.(error)
+			if out.err != nil {
+				step, err = "write", out.err
+			}
+			failure = backupCause(step, err)
 		}
 	}()
-	require(b.mounted())
+	if err := b.destination(); err != nil {
+		return receipt, stage, folderFailure(err)
+	}
+	step = "open"
 	root, err := os.OpenRoot(b.dir)
 	must(err)
 	defer root.Close()
 	stage = "schedule_write"
 	temp := ".layolink-" + secret(12) + ".partial"
+	step = "create"
 	f, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	must(err)
 	defer root.Remove(temp)
 	defer f.Close()
 
 	stage = "schedule_snapshot"
+	step = "snapshot"
 	// Use an independent read transaction. VACUUM INTO must not occupy the
 	// sole connection used by sync clients while copying a large WAL database.
 	path, err := filepath.Abs(b.s.path)
@@ -118,31 +197,41 @@ func (b *backupScheduler) snapshot(ctx context.Context, pass string) (receipt ba
 	must(err)
 	defer db.Close()
 	source := store{DB: db}
-	source.encryptedSnapshotContext(ctx, b.v.dir, pass, f)
+	out.dst = f
+	source.encryptedSnapshotContext(ctx, b.v.dir, pass, &out)
 	stage = "schedule_write"
+	step = "sync"
 	must(f.Sync())
+	step = "seek"
 	_, err = f.Seek(0, io.SeekStart)
 	must(err)
 	stage = "schedule_verify"
+	step = "verify"
 	sum := sha256.New()
 	tmp, clean := workspace(b.v.dir)
 	defer clean()
-	decryptSnapshot(io.TeeReader(backupReader{ctx, f}, sum), pass, filepath.Join(tmp, "check.db"))
+	decodeSnapshot(io.TeeReader(backupReader{ctx, f}, sum), pass, filepath.Join(tmp, "check.db"), must)
+	step = "stat"
 	info, err := f.Stat()
 	must(err)
+	step = "close"
 	must(f.Close())
 	must(ctx.Err())
+	step = "check"
 	disk, err := root.Lstat(temp)
 	must(err)
 	require(disk.Mode().IsRegular() && os.SameFile(disk, info) && disk.Size() == info.Size())
 	stage = "schedule_write"
 	stamp := b.now()
 	name := "layolink-" + stamp.In(backupZone).Format("20060102-150405") + "-" + secret(8) + ".db.age"
+	step = "target"
 	_, err = root.Lstat(name)
 	require(errors.Is(err, os.ErrNotExist))
+	step = "rename"
 	must(root.Rename(temp, name))
+	step = "sync_dir"
 	must(syncBackupDir(root))
-	return backupReceipt{Name: name, At: stamp, Size: info.Size(), SHA256: hex.EncodeToString(sum.Sum(nil))}, ""
+	return backupReceipt{Name: name, At: stamp, Size: info.Size(), SHA256: hex.EncodeToString(sum.Sum(nil))}, "", nil
 }
 
 // Match both the original name and the digest in the encrypted private
@@ -190,27 +279,33 @@ func expireBackup(ctx context.Context, root *os.Root, f backupReceipt) error {
 	return root.Remove(f.Name)
 }
 
-func (b *backupScheduler) prune(ctx context.Context, files []backupReceipt, keep int) ([]backupReceipt, string) {
-	if !b.mounted() {
-		return files, "schedule_cleanup"
+func (b *backupScheduler) prune(ctx context.Context, files []backupReceipt, keep int) ([]backupReceipt, string, *backupFailure) {
+	if err := b.destination(); err != nil {
+		return files, "schedule_cleanup", backupCause("cleanup", err)
 	}
 	root, err := os.OpenRoot(b.dir)
 	if err != nil {
-		return files, "schedule_cleanup"
+		return files, "schedule_cleanup", backupCause("open", err)
 	}
 	defer root.Close()
 	var remaining []backupReceipt
-	issue := ""
+	var failure *backupFailure
 	for _, old := range files[:len(files)-keep] {
 		if err := expireBackup(ctx, root, old); err != nil {
-			issue = "schedule_cleanup"
+			if failure == nil {
+				failure = backupCause("cleanup", err)
+			}
 			if !errors.Is(err, os.ErrInvalid) {
 				remaining = append(remaining, old)
 			}
 		}
 	}
-	if syncBackupDir(root) != nil {
-		issue = "schedule_cleanup"
+	if err := syncBackupDir(root); err != nil && failure == nil {
+		failure = backupCause("sync_dir", err)
 	}
-	return append(remaining, files[len(files)-keep:]...), issue
+	remaining = append(remaining, files[len(files)-keep:]...)
+	if failure != nil {
+		return remaining, "schedule_cleanup", failure
+	}
+	return remaining, "", nil
 }

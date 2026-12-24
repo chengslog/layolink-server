@@ -169,17 +169,24 @@ func (s store) backupFile(dir, pass, path string) {
 	must(durableRename(f.Name(), path))
 }
 func decryptSnapshot(r io.Reader, pass, path string) {
+	decodeSnapshot(r, pass, path, func(err error) { check(err == nil, 422, "backup_invalid") })
+}
+
+// Restore still reports malformed input uniformly. The scheduler can preserve
+// the cause of I/O failures while verifying its own newly written ciphertext.
+func decodeSnapshot(r io.Reader, pass, path string, checkRead func(error)) {
 	identity, err := age.NewScryptIdentity(pass)
 	must(err)
 	identity.SetMaxWorkFactor(17)
 	dec, err := age.Decrypt(r, identity)
-	check(err == nil, 422, "backup_invalid")
+	checkRead(err)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	must(err)
 	defer f.Close()
 	n, err := io.Copy(f, io.LimitReader(dec, backupMax+1))
 	check(n <= backupMax, 413, "backup_size")
-	check(err == nil && n > 0, 422, "backup_invalid")
+	checkRead(err)
+	check(n > 0, 422, "backup_invalid")
 	must(f.Close())
 	db, err := sql.Open("sqlite", path+"?_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
 	must(err)

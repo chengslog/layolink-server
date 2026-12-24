@@ -511,6 +511,15 @@ def exercise(browser, info, directory, screenshots):
     field("repeat").fill(passphrase)
     act("refresh")
     assert field("pass").evaluate("el=>el.value.length>0")
+    # A rejected probe must be visible inline, without exposing native errors.
+    page.route("**/api/schedule", lambda r: r.fulfill(status=422, json={
+        "error": "schedule_write", "failure": {"step": "probe_remove", "reason": "denied"}}), times=1)
+    button("启用并立即备份").click()
+    expect(page.locator('form[data-form="schedule"] .error')).to_contain_text("删除检查文件失败。访问被拒绝")
+    expect(field("pass")).to_have_value("")
+    widths()
+    field("pass").fill(passphrase)
+    field("repeat").fill(passphrase)
     button("启用并立即备份").click()
     expect(page.locator(".schedule-card")).to_contain_text("已启用",timeout=45000)
     expect(page.locator(".schedule-card")).to_contain_text("2 份")
@@ -520,6 +529,16 @@ def exercise(browser, info, directory, screenshots):
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0 && !document.querySelector('input[type=password]')")
     widths()
     shot("19-mobile-scheduled")
+    for reason, hint in [("readonly", "文件系统只读"), ("space", "存储空间或可用文件数不足"),
+                         ("quota", "已超出配额"), ("unsupported", "文件系统不支持"), ("unknown", "未能确定具体原因")]:
+        card = page.evaluate("""reason => {
+            const saved = state.schedule
+            try {
+                state.schedule = {...saved, issue:'schedule_write', failure:{step:'rename', reason}}
+                return scheduleCard()
+            } finally { state.schedule = saved }
+        }""", reason)
+        assert "重命名备份文件失败。" + hint in card
     act("schedule")
     expect(field("pass")).to_have_count(0)
     field("keep").fill("3")

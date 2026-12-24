@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -218,7 +221,7 @@ func TestScheduleRotationRejectsUnowned(t *testing.T) {
 	old := backupReceipt{Name: file, Size: 4, SHA256: hex.EncodeToString(hash[:])}
 	latest := backupReceipt{Name: "latest"}
 	must(os.WriteFile(target, []byte("edit"), 0600))
-	if _, issue := b.prune(t.Context(), []backupReceipt{old, latest}, 1); issue != "schedule_cleanup" {
+	if _, issue, _ := b.prune(t.Context(), []backupReceipt{old, latest}, 1); issue != "schedule_cleanup" {
 		t.Fatal("replacement not detected")
 	}
 	if d, e := os.ReadFile(target); e != nil || string(d) != "edit" {
@@ -226,7 +229,7 @@ func TestScheduleRotationRejectsUnowned(t *testing.T) {
 	}
 	must(os.Remove(target))
 	if err := os.Symlink(other, target); err == nil {
-		if _, issue := b.prune(t.Context(), []backupReceipt{old, latest}, 1); issue != "schedule_cleanup" {
+		if _, issue, _ := b.prune(t.Context(), []backupReceipt{old, latest}, 1); issue != "schedule_cleanup" {
 			t.Fatal("link followed")
 		}
 		if _, err := os.Lstat(target); err != nil {
@@ -283,7 +286,7 @@ func TestScheduleSnapshotReadsCommittedWAL(t *testing.T) {
 	tx{tr}.admin("register", "uncommitted", "reader")
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	file, issue := b.snapshot(ctx, scheduleSecret)
+	file, issue, _ := b.snapshot(ctx, scheduleSecret)
 	if issue != "" {
 		t.Fatalf("snapshot with live writer: %s", issue)
 	}
@@ -305,5 +308,66 @@ func TestScheduleSnapshotReadsCommittedWAL(t *testing.T) {
 	must(c.s.QueryRow("SELECT count(*) FROM devices").Scan(&count))
 	if count != 2 {
 		t.Fatal("backup changed the live database")
+	}
+}
+
+func TestBackupFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{syscall.EPERM, "denied"}, {syscall.EACCES, "denied"}, {syscall.EROFS, "readonly"},
+		{syscall.ENOSPC, "space"}, {syscall.EDQUOT, "quota"}, {syscall.EOPNOTSUPP, "unsupported"},
+		{syscall.ENOSYS, "unsupported"}, {syscall.EINVAL, "unknown"}, {errors.New("permission denied: " + scheduleSecret), "unknown"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			err := &os.PathError{Op: "create", Path: scheduleSecret, Err: tc.err}
+			defer func() {
+				p, ok := recover().(problem)
+				if !ok || p.status != 422 || p.data["error"] != "schedule_write" {
+					t.Fatal("probe protocol")
+				}
+				b, e := json.Marshal(p.data)
+				if e != nil || bytes.Contains(b, []byte(scheduleSecret)) || len(p.data) != 2 {
+					t.Fatal("unsafe diagnostic")
+				}
+				if *p.data["failure"].(*backupFailure) != (backupFailure{"probe_create", tc.reason}) {
+					t.Fatal("incorrect cause")
+				}
+			}()
+			checkProbe("probe_create", err)
+		})
+	}
+}
+
+func TestBackupFailurePersistenceAndRetry(t *testing.T) {
+	c, now := scheduleFixture(t)
+	b := c.backups
+	must(os.Mkdir(b.dir, 0700))
+	// A pre-diagnostics vault record must still be usable.
+	must(c.v.save(backupSettings, M{"At": "03:00", "Keep": 14, "Issue": "schedule_write", "Pass": scheduleSecret, "Next": *now}))
+	b = rebootPlan(c)
+	if b.broken || b.status()["failure"] != nil || b.status()["issue"] != "schedule_write" {
+		t.Fatal("legacy schedule")
+	}
+	real := b.s.path
+	b.s.path = filepath.Join(t.TempDir(), "missing.db")
+	b.due(t.Context())
+	b.s.path = real
+	b = rebootPlan(c)
+	status := b.status()
+	if status["issue"] != "schedule_snapshot" || b.plan.Failure == nil || *b.plan.Failure != (backupFailure{"snapshot", "unknown"}) {
+		t.Fatal("missing failure on reload")
+	}
+	raw, err := json.Marshal(status)
+	must(err)
+	if bytes.Contains(raw, []byte("missing.db")) || bytes.Contains(raw, []byte(scheduleSecret)) {
+		t.Fatal("leaked failure")
+	}
+	*now = b.plan.Next
+	b.due(t.Context())
+	b = rebootPlan(c)
+	if b.status()["issue"] != "" || b.status()["failure"] != nil || len(b.plan.Files) != 1 {
+		t.Fatal("stale diagnostic after retry")
 	}
 }

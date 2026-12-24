@@ -22,6 +22,7 @@ type backupPlan struct {
 	Next     time.Time
 	Attempt  time.Time
 	Issue    string
+	Failure  *backupFailure  `json:",omitempty"`
 	Files    []backupReceipt // oldest first, only files published by this installation
 }
 
@@ -77,16 +78,23 @@ func (b *backupScheduler) status() M {
 	b.mu.Lock()
 	p, running := b.plan, b.running
 	b.mu.Unlock()
-	mounted := b.mounted()
+	dirErr := b.destination()
+	mounted := dirErr == nil
 	enabled := p.Pass != ""
 	m := M{"revision": p.Revision, "enabled": enabled, "mounted": mounted, "running": running,
 		"at": p.At, "keep": p.Keep, "issue": p.Issue}
 	if enabled {
 		m["next"] = p.Next
 		m["queued"] = !running && !b.now().Before(p.Next)
-		if !mounted {
+	}
+	if !mounted {
+		if failure := folderFailure(dirErr); failure != nil {
+			m["issue"], m["failure"] = "schedule_folder", failure
+		} else if enabled {
 			m["issue"] = "schedule_folder"
 		}
+	} else if p.Failure != nil && p.Issue != "" {
+		m["failure"] = p.Failure
 	}
 	if !p.Attempt.IsZero() {
 		m["attempt"] = p.Attempt
@@ -148,12 +156,14 @@ func (c *console) changeSchedule(input M) M {
 		p.Next = now
 	case "disable":
 		check(input["confirmed"] == true, 422, "confirm")
-		p.Pass, p.Issue, p.Next = "", "", time.Time{}
+		p.Pass, p.Issue, p.Next, p.Failure = "", "", time.Time{}, nil
 		p.Revision++
 	default:
 		check(false, 422, "invalid")
 	}
-	check(b.v.save(backupSettings, p) == nil, 503, "schedule_config")
+	if err := b.v.save(backupSettings, p); err != nil {
+		check(false, 503, "schedule_config", M{"failure": backupCause("config", err)})
+	}
 	b.plan = p
 	if p.Pass == "" {
 		c.log.note("定时备份", "已停用并移除保存的备份口令，已有文件保留。")
@@ -195,12 +205,12 @@ func (b *backupScheduler) due(ctx context.Context) {
 		b.running = false
 		b.mu.Unlock()
 	}()
-	f, issue := b.snapshot(ctx, p.Pass)
+	f, issue, failure := b.snapshot(ctx, p.Pass)
 	// A cancelled job remains due so the next start catches up.
 	if ctx.Err() != nil && issue != "" {
 		return
 	}
-	p.Attempt, p.Issue = b.now(), issue
+	p.Attempt, p.Issue, p.Failure = b.now(), issue, failure
 	p.Next = p.nextTime(p.Attempt)
 	if issue != "" {
 		if retry := p.Attempt.Add(time.Hour); retry.Before(p.Next) {
@@ -210,12 +220,12 @@ func (b *backupScheduler) due(ctx context.Context) {
 		p.Files = append(p.Files, f)
 	}
 	// Record the verified replacement durably before expiring any older file.
-	if b.v.save(backupSettings, p) != nil {
-		p.Issue = "schedule_config"
+	if err := b.v.save(backupSettings, p); err != nil {
+		p.Issue, p.Failure = "schedule_config", backupCause("config", err)
 	} else if issue == "" && len(p.Files) > p.Keep {
-		p.Files, p.Issue = b.prune(ctx, p.Files, p.Keep)
-		if b.v.save(backupSettings, p) != nil {
-			p.Issue = "schedule_config"
+		p.Files, p.Issue, p.Failure = b.prune(ctx, p.Files, p.Keep)
+		if err := b.v.save(backupSettings, p); err != nil {
+			p.Issue, p.Failure = "schedule_config", backupCause("config", err)
 		}
 	}
 	b.mu.Lock()

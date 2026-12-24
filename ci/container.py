@@ -340,14 +340,25 @@ class Stack:
             sudo("chmod", "500", folder)
             status = self.recreate()
             assert status["schedule"]["mounted"] and status["devices"][0]["id"] == "new-phone"
-            assert self.admin("schedule", plan, expected=422)["error"] == "schedule_write"
+            denied = self.admin("schedule", plan, expected=422)
+            assert denied == {"error": "schedule_write", "failure": {"step": "probe_create", "reason": "denied"}}
             assert sudo("stat", "-c", "%a", folder) == "500"
             sudo("chmod", "700", folder)
+            writable = self.file.read_text()
+            self.file.write_text(writable.replace("./backup:/backups", "./backup:/backups:ro"))
+            self.recreate()
+            readonly = self.admin("schedule", plan, expected=422)
+            assert readonly == {"error": "schedule_write", "failure": {"step": "probe_create", "reason": "readonly"}}
+            self.file.write_text(writable)
+            self.recreate()
             self.admin("schedule", plan)
 
             def success(previous=""):
                 schedule = self.admin("status")["schedule"]
-                assert secret not in json.dumps(schedule) and not schedule["issue"]
+                assert secret not in json.dumps(schedule)
+                if schedule["running"] or schedule["queued"]:
+                    return None
+                assert not schedule["issue"] and "failure" not in schedule
                 if schedule.get("file") and schedule["file"] != previous and not schedule["running"]:
                     assert re.fullmatch(r"layolink-\d{8}-\d{6}-[0-9a-f]{16}\.db\.age", schedule["file"])
                     return schedule["file"]
@@ -357,11 +368,22 @@ class Stack:
             assert sudo("head", "-c", "21", folder / first) == "age-encryption.org/v1"
             restored = self.recreate()["schedule"]
             assert restored["enabled"] and restored["file"] == first
+            sudo("chmod", "500", folder)
+            self.admin("schedule", {"operation": "run", "revision": restored["revision"]})
+
+            def failed():
+                state = self.admin("status")["schedule"]
+                return state if state["issue"] and not state["running"] else None
+
+            failed_run = eventually(failed)
+            assert failed_run["issue"] == "schedule_write" and failed_run["file"] == first
+            assert failed_run["failure"] == {"step": "create", "reason": "denied"}
+            sudo("chmod", "700", folder)
             self.admin("schedule", {"operation": "run", "revision": restored["revision"]})
             latest = eventually(lambda: success(first))
             assert sudo("ls", "-A", folder) == latest
             self.ensure_safe_logs(secret)
-            print("PASS optional backup bind, UID 1000 write denial, encryption, restart and rotation")
+            print("PASS optional backup bind, UID 1000 denial, read-only bind, retry, encryption, restart and rotation")
         finally:
             sudo("chown", f"{original.st_uid}:{original.st_gid}", folder)
             folder.chmod(0o700)

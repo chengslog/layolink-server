@@ -79,7 +79,7 @@ async function api(cmd,data={},download=false){
  const result=await r.json()
  if(!r.ok){
   if(['login_required','csrf'].includes(result.error)){signOut()}
-  throw Error(message[result.error]||'操作未完成，请检查输入和服务状态。')
+  throw Error(cmd==='schedule'&&result.failure?backupMessage(result.error,result.failure):message[result.error]||'操作未完成，请检查输入和服务状态。')
  }
  return result
 }
@@ -263,7 +263,7 @@ function issues(){
  const add=(ic,name,sub,action,tone='warn')=>list.push({ic,name,sub,action,tone})
  if(c.configured&&!c.busy&&(!certified(c)||c.failed||/失败/.test(c.stage)))add('cert',c.stage,c.hint||'请核对域名和签发进度。','cert-main',c.failed||/失败/.test(c.stage)?'warn':'')
  if(state.pending)add('handoff',state.pending.frozen?'写回已冻结':'等待写回确认',state.pending.device+' · 第 '+state.pending.rev+' 版','handoff',state.pending.frozen?'warn':'')
- if(state.schedule.issue&&!state.schedule.running)add('backup','定时备份待处理',message[state.schedule.issue]||message.unavailable,'backup')
+ if(state.schedule.issue&&!state.schedule.running)add('backup','定时备份待处理',backupMessage(state.schedule.issue,state.schedule.failure),'backup')
  if(state.services.broken)add('services','无法加载转发配置','请核对原项目地址和私有卷。','services')
  serviceList().forEach((r,i)=>{
   if(r.cleanup||r.spec.enabled&&(r.problem||r.certificate.failed||(!r.ready&&!r.certificate.busy)))add('services',r.spec.name,r.problem?message[r.problem]:r.cleanup?'仍有证书验证记录需要清理。':r.certificate.hint||r.certificate.stage,'route:'+i,r.problem||r.certificate.failed||r.cleanup?'warn':'')
