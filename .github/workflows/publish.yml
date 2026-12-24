@@ -2,6 +2,14 @@ name: Private Go server image
 on:
   push:
     branches: [main]
+    # INSTALL.md and BRAND.md ship in dist. Keep those and all ci/ changes.
+    paths-ignore:
+      - '.github/workflows/publish.yml'
+      - '.gitignore'
+      - 'README.md'
+      - 'HANDOFF.md'
+      - 'OPERATIONS.md'
+      - 'MobileSyncContract.md'
   workflow_dispatch:
     inputs:
       offline:
@@ -10,6 +18,8 @@ on:
         default: false
 
 permissions: {}
+env:
+  PLAYWRIGHT_VERSION: '1.66.0'
 concurrency:
   group: layolink-server-main
   cancel-in-progress: false
@@ -50,6 +60,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - &pip-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ runner.arch }}-ubuntu24-playwright-${{ env.PLAYWRIGHT_VERSION }}
       - name: Prepare isolated fixtures and browser
         run: |
           mkdir "$RUNNER_TEMP/legacy" "$RUNNER_TEMP/prior"
@@ -59,12 +74,14 @@ jobs:
           echo "PRIOR_SERVER=$RUNNER_TEMP/prior/server.mjs" >> "$GITHUB_ENV"
           echo "GO_SERVER=$RUNNER_TEMP/adapter" >> "$GITHUB_ENV"
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install playwright==1.66.0
+          "$RUNNER_TEMP/venv/bin/pip" install "playwright==$PLAYWRIGHT_VERSION"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           google-chrome --version
           docker compose version
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          if ! dpkg -s fonts-noto-cjk 2>/dev/null | grep -qx 'Status: install ok installed'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
       - name: Verify storage, permissions, LAN console, DNS-01 and certificate lifecycle
         run: |
           go mod verify
@@ -81,15 +98,39 @@ jobs:
         run: |
           python ci/browser.py
           python ci/test_installer.py
-      - name: Build one Linux amd64 image and exercise isolated Compose
+      - name: Restore the immutable image on reruns and manual releases
+        if: github.run_attempt > 1 || github.event_name == 'workflow_dispatch'
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash ci/visibility.sh after
+          source ci/registry-auth.sh
+          source ci/channel.sh
+          fixed=$(lookup_tag "go-sha-$GITHUB_SHA")
+          if [[ -n "$fixed" ]]; then
+            [[ "$fixed" =~ ^sha256:[a-f0-9]{64}$ ]]
+            check_version_target "$RELEASE_VERSION" "$fixed"
+            ref="${LAYOLINK_IMAGE%:*}@$fixed"
+            docker pull --platform linux/amd64 "$ref"
+            inspect_go "$ref" "$ref"
+            docker tag "$ref" "$LAYOLINK_IMAGE"
+            echo "digest=$fixed" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build one Linux amd64 image
+        if: steps.restore.outputs.digest == ''
         run: |
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+      - name: Exercise isolated Compose
+        run: |
           sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
           python ci/container.py
       - name: Publish private SHA, retest by digest and promote stable version, go and latest
         id: promote
         env:
           GH_TOKEN: ${{ github.token }}
+          RESTORED_DIGEST: ${{ steps.restore.outputs.digest }}
         run: bash ci/publish.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -130,10 +171,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/verify-latest.sh
+      - *pip-cache
       - name: Start the pulled single-container image and use its embedded console
         run: |
           python3 -m venv "$RUNNER_TEMP/fresh"
-          "$RUNNER_TEMP/fresh/bin/pip" install playwright==1.66.0
+          "$RUNNER_TEMP/fresh/bin/pip" install "playwright==$PLAYWRIGHT_VERSION"
           "$RUNNER_TEMP/fresh/bin/python" ci/latest.py
       - name: Verify private package after startup
         env:

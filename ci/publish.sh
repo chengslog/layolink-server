@@ -18,6 +18,9 @@ echo 'Package inventory before promotion'
 inventory
 original=$(docker image inspect --format '{{.Id}}' "$tag")
 fixed=$(lookup_tag "go-sha-$GITHUB_SHA")
+if [[ -n "${RESTORED_DIGEST:-}" ]]; then
+  test "$fixed" = "$RESTORED_DIGEST"
+fi
 check_version_target "$RELEASE_VERSION" "$fixed"
 if [[ -z "$fixed" ]]; then
   push_image "$tag"
