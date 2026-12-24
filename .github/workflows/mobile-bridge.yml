@@ -1,0 +1,46 @@
+name: Private mobile Compose check
+on:
+  push:
+    branches: [chengslog/check-mobile-sync]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'chengslog/layolink-server' && github.event.repository.private == true && github.ref == 'refs/heads/chengslog/check-mobile-sync'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      LAYOLINK_IMAGE: ghcr.io/chengslog/layolink-server:go-sha-${{ github.sha }}
+      RELEASE_VERSION: mobile-test-${{ github.run_id }}
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare legacy fixture and edge host
+        run: |
+          git diff --exit-code f75774d99809ef6460de7fa588cd182307b075e4 HEAD -- . ':!ci/container.py' ':!.github/workflows/mobile-bridge.yml'
+          mkdir "$RUNNER_TEMP/prior"
+          git archive bc8dcb73b59f3f79e6e720c05138f62905a73018 -- server.mjs exchange.mjs handoff.mjs tls.mjs | tar -x -C "$RUNNER_TEMP/prior"
+          echo "PRIOR_SERVER=$RUNNER_TEMP/prior/server.mjs" >> "$GITHUB_ENV"
+          echo "GO_SERVER=$RUNNER_TEMP/adapter" >> "$GITHUB_ENV"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/adapter" .
+          sudo setcap cap_net_bind_service=+ep "$RUNNER_TEMP/adapter"
+      - name: Build local image only
+        run: |
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+      - name: Internal IPv6 bridge, Compose recreation and legacy rollback
+        shell: bash
+        run: |
+          docker compose version
+          python3 -u ci/container.py | tee "$RUNNER_TEMP/check.log"
+          grep '^PASS ' "$RUNNER_TEMP/check.log" >> "$GITHUB_STEP_SUMMARY"
