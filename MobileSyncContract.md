@@ -16,7 +16,7 @@
 
 ## 投资手记文章与待办备注图片
 
-沿用设备 Bearer 和 JSON POST。先同步文章或待办，再传图。只认当前库文章 `body` 或待办 `notes` 中的 Markdown 图片引用，普通链接、代码、HTML 和单独的 `localImages` 列表均不授权。请求 `path` 必须为 `assets/` 下的规范相对路径（支持 `assets/siyuan-things/...` 及合法思源 `assets/...` 相对路径），不能含空段、点段、反斜杠、空格、百分号、查询或片段；正文/备注里以 `/assets/` 开头的 Markdown 图片目标在核对引用时会规范为 `assets/...`。
+沿用设备 Bearer 和 JSON POST。先同步文章或待办，再传图。只认当前库文章 `body`、`note` 或待办 `notes` 中的 Markdown 图片引用，普通链接、代码、HTML 和单独的 `localImages` 列表均不授权。请求 `path` 必须为 `assets/` 下的规范相对路径（支持 `assets/siyuan-things/...` 及合法思源 `assets/...` 相对路径），不能含空段、点段、反斜杠、空格、百分号、查询或片段；正文/笔记/备注里以 `/assets/` 开头的 Markdown 图片目标在核对引用时会规范为 `assets/...`。
 
 - `/v1/article-asset` 接收 `{"epoch":"E","articleId":"a","path":"assets/a.png"}`；`/v1/task-asset` 接收 `{"epoch":"E","taskId":"t","path":"assets/siyuan-things/a.png"}`。reader、editor、writer 均可下载，200 直接返回原图与对应 `Content-Type`（附 `Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`）。记录、引用或图片缺失返回 404。
 - `/v1/article-asset/upload` 与 `/v1/task-asset/upload` 在上面三个字段之外增加 `dataBase64`，使用标准带填充 Base64，无前缀、无换行。仅 editor、writer 可写。JPEG、PNG、GIF、WebP 的扩展名与容器魔数须一致，每张原图最多 8 MiB。成功返回 200 `{"ok":true}`，超限返回 413，参数错误返回 422。

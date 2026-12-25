@@ -277,3 +277,178 @@ func TestArticleAssetRestore(t *testing.T) {
 		t.Fatal("snapshot lost image")
 	}
 }
+
+func TestArticleNoteAsset(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestStore(t, dir)
+	editor, epoch := assetDevice(s, "phone", "editor")
+	writer, _ := assetDevice(s, "desktop", "writer")
+	reader, _ := assetDevice(s, "reader", "reader")
+
+	const bodyPath = "assets/body/b1.png"
+	const notePath = "assets/note/n1.png"
+	const slashPath = "assets/note/slash.png"
+	const fakeLinkPath = "assets/note/link.png"
+	const fakeCodePath = "assets/note/code.png"
+	const fakeFencePath = "assets/note/fence.png"
+	const fakeHTMLPath = "assets/note/html.png"
+	const onlyLocalPath = "assets/note/local-only.png"
+
+	a := M{
+		"id": "art-note", "title": "带笔记配图文章", "createdAt": "2026-12-25",
+		"body": "正文 ![](assets/body/b1.png)",
+		"note": "笔记 ![备注图](assets/note/n1.png \"说明\")\n![斜杠](/assets/note/slash.png)\n[link](" + fakeLinkPath + ") `![](" + fakeCodePath + ")`\n```\n![](" + fakeFencePath + ")\n```\n<img src=\"" + fakeHTMLPath + "\">",
+		"localImages": A{
+			bodyPath, notePath, slashPath,
+			fakeLinkPath, fakeCodePath, fakeFencePath, fakeHTMLPath, onlyLocalPath,
+		},
+	}
+	noteOnly := M{
+		"id": "art-note-only", "title": "仅笔记配图", "createdAt": "2026-12-25",
+		"note": "![仅笔记](assets/note/only.png)",
+	}
+	seed := M{
+		"format": 1, "direction": "chaoxi-desktop-v1", "profile": "sample", "transfer": "seed-note",
+		"snapshot": M{
+			"schema": 1, "complete": true, "source": "siyuan-export-v1", "zone": "Asia/Shanghai", "day": "2026-12-25", "seq": 1,
+			"feeds":   M{"market": M{}},
+			"things":  M{"areas": A{}, "tags": A{}, "projects": A{}, "tasks": A{}},
+			"journal": M{"stocks": A{}, "entries": A{}, "plans": A{}, "articles": A{a, noteOnly}},
+		},
+	}
+	assetRequest(t, s, editor, "push", M{"id": "seed-note", "n": 1, "epoch": epoch, "seed": seed}, 200)
+
+	const down = "article-asset"
+	const up = down + "/upload"
+	bodyData := assetPNG(2)
+	noteData1 := assetPNG(3)
+	noteData2 := assetPNG(4)
+	slashData := assetPNG(5)
+	onlyData := assetPNG(6)
+
+	// Non-image constructs in article.note and standalone localImages must not authorize upload or download.
+	for _, disallowed := range []string{fakeLinkPath, fakeCodePath, fakeFencePath, fakeHTMLPath, onlyLocalPath} {
+		assetRequest(t, s, writer, up, M{
+			"epoch": epoch, "articleId": "art-note", "path": disallowed,
+			"dataBase64": base64.StdEncoding.EncodeToString(noteData1),
+		}, 404)
+		assetRequest(t, s, reader, down, M{"epoch": epoch, "articleId": "art-note", "path": disallowed}, 404)
+	}
+
+	// Upload images referenced by article.body, article.note (plain and leading-slash), and note-only article.
+	before := assetRequest(t, s, editor, "init", M{}, 200).Body.String()
+	for _, tc := range []struct {
+		id, path string
+		data     []byte
+	}{
+		{"art-note", bodyPath, bodyData},
+		{"art-note", notePath, noteData1},
+		{"art-note", slashPath, slashData},
+		{"art-note-only", "assets/note/only.png", onlyData},
+	} {
+		assetRequest(t, s, writer, up, M{
+			"epoch": epoch, "articleId": tc.id, "path": tc.path,
+			"dataBase64": base64.StdEncoding.EncodeToString(tc.data),
+		}, 200)
+		w := assetRequest(t, s, reader, down, M{"epoch": epoch, "articleId": tc.id, "path": tc.path}, 200)
+		if !bytes.Equal(w.Body.Bytes(), tc.data) ||
+			w.Header().Get("Content-Type") != "image/png" ||
+			w.Header().Get("Cache-Control") != "private, no-store" ||
+			w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("download mismatch for %s %s", tc.id, tc.path)
+		}
+	}
+	if assetRequest(t, s, editor, "init", M{}, 200).Body.String() != before {
+		t.Fatal("article.note image upload changed sync view")
+	}
+
+	// Replace article.note image with previousSha256 protection.
+	assetRequest(t, s, writer, up, M{
+		"epoch": epoch, "articleId": "art-note", "path": notePath,
+		"dataBase64": base64.StdEncoding.EncodeToString(noteData2),
+	}, 409)
+	assetRequest(t, s, writer, up, M{
+		"epoch": epoch, "articleId": "art-note", "path": notePath,
+		"dataBase64":     base64.StdEncoding.EncodeToString(noteData2),
+		"previousSha256": hash(string(noteData1)),
+	}, 200)
+
+	// Encrypted backup and restore preserves both article.body and article.note images,
+	// while legacy snapshot without article_assets clears them.
+	const pass = "synthetic note backup password"
+	var snapshot, legacy bytes.Buffer
+	s.encryptedSnapshot(dir, pass, &snapshot)
+	old := newTestStore(t, t.TempDir())
+	oldTok, oldEpoch := assetDevice(old, "old", "editor")
+	assetRequest(t, old, oldTok, "push", M{"id": "seed-note", "n": 1, "epoch": oldEpoch, "seed": seed}, 200)
+	_, err := old.Exec("DROP TABLE article_assets")
+	must(err)
+	old.encryptedSnapshot(dir, pass, &legacy)
+
+	s.restore(dir, pass, &legacy)
+	restoredReader, freshEpoch := assetDevice(s, "legacy-reader", "reader")
+	assetRequest(t, s, restoredReader, down, M{"epoch": freshEpoch, "articleId": "art-note", "path": notePath}, 404)
+	assetRequest(t, s, restoredReader, down, M{"epoch": freshEpoch, "articleId": "art-note-only", "path": "assets/note/only.png"}, 404)
+
+	s.restore(dir, pass, &snapshot)
+	restoredEditor, freshEpoch := assetDevice(s, "restored-editor", "editor")
+	for _, tc := range []struct {
+		id, path string
+		data     []byte
+	}{
+		{"art-note", bodyPath, bodyData},
+		{"art-note", notePath, noteData2},
+		{"art-note", slashPath, slashData},
+		{"art-note-only", "assets/note/only.png", onlyData},
+	} {
+		w := assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": tc.id, "path": tc.path}, 200)
+		if !bytes.Equal(w.Body.Bytes(), tc.data) {
+			t.Fatalf("snapshot lost %s %s", tc.id, tc.path)
+		}
+	}
+
+	// Updating article.body while keeping article.note retains note images; removing note reference prunes only removed image.
+	keepNote := M{
+		"id": "art-note", "title": "带笔记配图文章", "createdAt": "2026-12-25",
+		"body": "正文已改 ![](assets/body/b1.png)",
+		"note": "笔记 ![备注图](assets/note/n1.png)\n![斜杠](/assets/note/slash.png)",
+	}
+	assetRequest(t, s, restoredEditor, "push", M{
+		"id": "edit-body-keep-note", "n": 1, "epoch": freshEpoch, "profile": "sample",
+		"changes": A{M{"kind": "articles", "id": "art-note", "base": 1, "value": keepNote}},
+	}, 200)
+	if !bytes.Equal(assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": "art-note", "path": notePath}, 200).Body.Bytes(), noteData2) {
+		t.Fatal("editing body pruned note image")
+	}
+
+	dropOneNoteImg := M{
+		"id": "art-note", "title": "带笔记配图文章", "createdAt": "2026-12-25",
+		"body":        "正文已改 ![](assets/body/b1.png)",
+		"note":        "[link](" + notePath + ") `![](" + notePath + ")`\n![斜杠](/assets/note/slash.png)",
+		"localImages": A{bodyPath, notePath, slashPath},
+	}
+	assetRequest(t, s, restoredEditor, "push", M{
+		"id": "prune-note-image", "n": 2, "epoch": freshEpoch, "profile": "sample",
+		"changes": A{
+			M{"kind": "articles", "id": "art-note", "base": 2, "value": dropOneNoteImg},
+			M{"kind": "articles", "id": "art-note-only", "base": 1, "value": M{"id": "art-note-only", "title": "仅笔记配图", "createdAt": "2026-12-25", "note": ""}},
+		},
+	}, 200)
+	assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": "art-note", "path": notePath}, 404)
+	assetRequest(t, s, restoredEditor, up, M{
+		"epoch": freshEpoch, "articleId": "art-note", "path": notePath,
+		"dataBase64": base64.StdEncoding.EncodeToString(noteData2),
+	}, 404)
+	assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": "art-note-only", "path": "assets/note/only.png"}, 404)
+	if !bytes.Equal(assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": "art-note", "path": bodyPath}, 200).Body.Bytes(), bodyData) {
+		t.Fatal("body image unexpectedly pruned")
+	}
+	if !bytes.Equal(assetRequest(t, s, restoredEditor, down, M{"epoch": freshEpoch, "articleId": "art-note", "path": slashPath}, 200).Body.Bytes(), slashData) {
+		t.Fatal("remaining note image unexpectedly pruned")
+	}
+	var count int
+	must(s.QueryRow("SELECT count(*) FROM article_assets").Scan(&count))
+	if count != 2 {
+		t.Fatalf("expected 2 remaining article assets, got %d", count)
+	}
+}

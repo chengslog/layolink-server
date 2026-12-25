@@ -41,36 +41,36 @@ func assetFormat(p string) string {
 }
 
 type assetSpec struct {
-	kind      string
-	idField   string
-	textField string
-	listPaths string
-	deleteOne string
-	selectOne string
-	insertOne string
-	updateOne string
+	kind       string
+	idField    string
+	textFields []string
+	listPaths  string
+	deleteOne  string
+	selectOne  string
+	insertOne  string
+	updateOne  string
 }
 
 var articleAssetSpec = assetSpec{
-	kind:      "articles",
-	idField:   "articleId",
-	textField: "body",
-	listPaths: "SELECT path FROM article_assets WHERE article=?",
-	deleteOne: "DELETE FROM article_assets WHERE article=? AND path=?",
-	selectOne: "SELECT data FROM article_assets WHERE article=? AND path=?",
-	insertOne: "INSERT INTO article_assets(article,path,data) VALUES(?,?,?)",
-	updateOne: "UPDATE article_assets SET data=? WHERE article=? AND path=?",
+	kind:       "articles",
+	idField:    "articleId",
+	textFields: []string{"body", "note"},
+	listPaths:  "SELECT path FROM article_assets WHERE article=?",
+	deleteOne:  "DELETE FROM article_assets WHERE article=? AND path=?",
+	selectOne:  "SELECT data FROM article_assets WHERE article=? AND path=?",
+	insertOne:  "INSERT INTO article_assets(article,path,data) VALUES(?,?,?)",
+	updateOne:  "UPDATE article_assets SET data=? WHERE article=? AND path=?",
 }
 
 var taskAssetSpec = assetSpec{
-	kind:      "tasks",
-	idField:   "taskId",
-	textField: "notes",
-	listPaths: "SELECT path FROM task_assets WHERE task=?",
-	deleteOne: "DELETE FROM task_assets WHERE task=? AND path=?",
-	selectOne: "SELECT data FROM task_assets WHERE task=? AND path=?",
-	insertOne: "INSERT INTO task_assets(task,path,data) VALUES(?,?,?)",
-	updateOne: "UPDATE task_assets SET data=? WHERE task=? AND path=?",
+	kind:       "tasks",
+	idField:    "taskId",
+	textFields: []string{"notes"},
+	listPaths:  "SELECT path FROM task_assets WHERE task=?",
+	deleteOne:  "DELETE FROM task_assets WHERE task=? AND path=?",
+	selectOne:  "SELECT data FROM task_assets WHERE task=? AND path=?",
+	insertOne:  "INSERT INTO task_assets(task,path,data) VALUES(?,?,?)",
+	updateOne:  "UPDATE task_assets SET data=? WHERE task=? AND path=?",
 }
 
 // Only Markdown image nodes grant access. Plain links, code, HTML and stale
@@ -94,6 +94,18 @@ func markdownImages(body string) map[string]bool {
 	return refs
 }
 
+func (s assetSpec) referencedImages(item M) map[string]bool {
+	refs := map[string]bool{}
+	for _, field := range s.textFields {
+		if src := str(item[field]); src != "" {
+			for p := range markdownImages(src) {
+				refs[p] = true
+			}
+		}
+	}
+	return refs
+}
+
 func (t tx) pruneAssets(changes A) {
 	for _, raw := range changes {
 		c := obj(raw)
@@ -111,7 +123,7 @@ func (t tx) pruneAssets(changes A) {
 		if len(paths) == 0 {
 			continue
 		}
-		refs := markdownImages(str(obj(c["value"])[spec.textField]))
+		refs := spec.referencedImages(obj(c["value"]))
 		for _, row := range paths {
 			if !refs[str(row["path"])] {
 				t.run(spec.deleteOne, id, row["path"])
@@ -163,7 +175,7 @@ func (t tx) mediaAsset(d, b M, spec assetSpec, upload bool) M {
 	referenced := false
 	for _, v := range arr(section(obj(view["packet"]), spec.kind)[spec.kind]) {
 		if item := obj(v); item["id"] == id {
-			referenced = markdownImages(str(item[spec.textField]))[p]
+			referenced = spec.referencedImages(item)[p]
 			break
 		}
 	}
