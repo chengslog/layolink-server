@@ -1,0 +1,49 @@
+name: Isolated storage checks only
+on:
+  push:
+    branches: [chengslog/acl-precheck-0ba2a9a]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git checkout --detach 9b3865af40bed45cdc86dfed18b20c424e1d6442
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Verify immutable historical images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/storage-fixtures.sh
+      - name: Build and exercise isolated Linux Docker and Compose
+        run: |
+          set -euo pipefail
+          export GITHUB_SHA=$(git rev-parse HEAD)
+          export RELEASE_VERSION=$(python3 ci/version.py)
+          export LAYOLINK_IMAGE=ghcr.io/chengslog/layolink-server:go-sha-$GITHUB_SHA
+          echo "$GITHUB_SHA $RELEASE_VERSION"
+          go mod verify
+          test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v -run 'TestPOSIXACL|TestStorageGuards|TestServiceIdentity' .
+          pkg=$(go list -m)
+          export GO_SERVER=$RUNNER_TEMP/adapter
+          CGO_ENABLED=0 go test -c -ldflags="-X $pkg.revision=$GITHUB_SHA -X $pkg.releaseVersion=$RELEASE_VERSION" -o "$GO_SERVER" .
+          sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+          PYTHONPATH=ci python3 -u - <<'PY'
+          from container import Path, tempfile, bridge, acl_refusals, bind_cases
+          with tempfile.TemporaryDirectory() as tmp:
+              base=Path(tmp)
+              with bridge(base) as (gateway,ca):
+                  acl_refusals(base)
+                  for mode in ("acl","simple","previous","single","upgrade","compat"):
+                      bind_cases(base,gateway,ca,mode)
+          PY
