@@ -64,9 +64,22 @@ def bind_cases(tmp, gateway, ca, mode):
     apps,backups=base/"Apps",base/"backups"
     sources=(data,private,apps,backups)
     assert not any(p.exists() for p in sources)
-    s.dc("create","--no-build","--pull","never")
-    assert all(sudo("stat","-c","%u:%g:%a",p)=="0:0:755" and not list(p.iterdir()) for p in sources)
-    s.dc("down")
+    # Engines may defer short-bind creation until container *start*. Use
+    # the same image's read-only probe first: it must reject the empty
+    # pair and leave the four Docker-created roots empty for our fixtures.
+    text=s.file.read_text()
+    assert text.count('command: ["start-nas-managed-new"]')==1
+    s.file.write_text(text.replace('command: ["start-nas-managed-new"]','command: ["probe-nas-managed"]'))
+    try:
+        s.dc("up","-d","--no-build","--pull","never")
+        s.id=s.dc("ps","-aq","layolink")
+        eventually(lambda: docker("inspect","--format","{{.State.Status}}",s.id)=="exited",15)
+        assert docker("inspect","--format","{{.State.ExitCode}}",s.id)=="1"
+        assert re.findall(r"^STORAGE ([A-Z0-9_]+)$",s.logs(),re.M)==["NAS_EXPECT_EXISTING"]
+        assert all(p.is_dir() and sudo("stat","-c","%u:%g:%a",p)=="0:0:755" and not list(p.iterdir()) for p in sources)
+    finally:
+        s.dc("down")
+        s.file.write_text(text)
     print("PASS Docker Compose created four missing short binds as empty root-owned 0755 directories",mode,flush=True)
     existing=base/"existing"
     existing.write_text("kept")
