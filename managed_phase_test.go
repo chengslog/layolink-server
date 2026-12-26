@@ -68,7 +68,7 @@ func (l *phaseLab) node(p string) phaseNode {
 
 func (l *phaseLab) policy(service, child bool, i int) phaseReceipt {
 	role := []string{"A", "B"}[i]
-	return readManagedMetadata([]string{ugBit, ugVersion}, !child, role, func(key string, b []byte) (int, error) {
+	return aclInspection{&storageCode}.readManagedMetadata([]string{ugBit, ugVersion}, !child, role, func(key string, b []byte) (int, error) {
 		switch key {
 		case ugBit:
 			binary.LittleEndian.PutUint32(b, 0x13)

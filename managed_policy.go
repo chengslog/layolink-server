@@ -88,6 +88,11 @@ func unavailableView(err error) bool {
 	return absentUG(err) || err == syscall.EACCES || err == syscall.EPERM
 }
 
+// Bootstrap code reports a fixed startup stage. Later atomic writes use
+// a private stage per invocation so concurrent requests never update the
+// startup diagnostic or share state with another operation.
+type aclInspection struct{ stage *string }
+
 // This reader is used ONLY by the explicitly selected NAS-managed entry.
 // The administrator controls all out-of-process sharing and inheritance.
 // Never read a user attribute value or treat its name as a permission.
@@ -96,13 +101,13 @@ func unavailableView(err error) bool {
 // identities. Optional virtual projections can legitimately differ by
 // caller. Check each observable projection independently, without making
 // successful access to it a prerequisite for the service.
-func readManagedMetadata(keys []string, outer bool, role string, read func(string, []byte) (int, error)) phaseReceipt {
+func (c aclInspection) readManagedMetadata(keys []string, outer bool, role string, read func(string, []byte) (int, error)) phaseReceipt {
 	keys = append([]string(nil), keys...)
 	sort.Strings(keys)
 	h := sha256.New()
 	listed := map[string]bool{}
 	for _, k := range keys {
-		storageCode = role + "_ATTR_UNKNOWN"
+		*c.stage = role + "_ATTR_UNKNOWN"
 		if k == "" {
 			continue
 		}
@@ -120,7 +125,7 @@ func readManagedMetadata(keys []string, outer bool, role string, read func(strin
 			require(ok && suffix != "")
 		}
 	}
-	checkUGViews(listed, outer, role, func(key string, buf []byte) (int, error) {
+	c.checkUGViews(listed, outer, role, func(key string, buf []byte) (int, error) {
 		n, err := read(key, buf)
 		if err == nil {
 			require(n >= 0 && n <= len(buf))
@@ -133,10 +138,10 @@ func readManagedMetadata(keys []string, outer bool, role string, read func(strin
 	return phaseReceipt(h.Sum(nil))
 }
 
-func checkUGViews(listed map[string]bool, outer bool, role string, read func(string, []byte) (int, error)) {
+func (c aclInspection) checkUGViews(listed map[string]bool, outer bool, role string, read func(string, []byte) (int, error)) {
 	buf := make([]byte, 65536)
 	defer clear(buf)
-	storageCode = role + "_UG_FLAGS"
+	*c.stage = role + "_UG_FLAGS"
 	n, e := read(ugBit, buf)
 	var bits uint32
 	if e == nil {
@@ -147,13 +152,23 @@ func checkUGViews(listed map[string]bool, outer bool, role string, read func(str
 		require(unavailableView(e))
 	}
 
+	// In the upstream kernel (fs/namei.c, fs/kmugacl/ugacl_module_lib.c)
+	// a pseudo view can describe what *would* be inherited even when
+	// the Linux-mode parent does not initialize child UG ACLs. It is
+	// not an effective grant. Require both actual views to be explicitly
+	// unsupported and decoded inactive flags before making that distinction.
+	potentialOnly := e == nil && n == 4 && bits&(ugInherits|ugHasACL|ugEnabled) == 0 &&
+		!listed[ugSelf] && !listed[ugMerged]
 	// The self view represents an actual ACL. Never downgrade an advertised
 	// direct record to absent or accept a denial of access to that record.
 	// A potential-inheritance projection is also available on Linux-mode
 	// objects and can be denied independently of actual file operations.
 	for i, key := range []string{ugSelf, ugMerged, ugPseudo} {
-		storageCode = role + []string{"_UG_SELF", "_UG_MERGED", "_UG_PSEUDO"}[i]
+		*c.stage = role + []string{"_UG_SELF", "_UG_MERGED", "_UG_PSEUDO"}[i]
 		n, e = read(key, buf)
+		if key != ugPseudo && e != syscall.EOPNOTSUPP {
+			potentialOnly = false
+		}
 		expectedSelf := key == ugSelf && (listed[ugSelf] || bits&ugHasACL != 0)
 		if e != nil {
 			if key == ugSelf {
@@ -165,6 +180,11 @@ func checkUGViews(listed map[string]bool, outer bool, role string, read func(str
 		}
 		if n == 0 {
 			require(!expectedSelf)
+			continue
+		}
+		if key == ugPseudo && potentialOnly {
+			// Check each newly created node's actual owner, mode and
+			// inherited grants independently before storing anything.
 			continue
 		}
 		// Apply the same conservative grant ceiling to both callers.

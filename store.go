@@ -66,11 +66,12 @@ const (
 	storeReopening
 )
 
-func openStore(path string) store { return openStoreMode(path, storeDefault) }
+func openStore(path string) store { return openStoreMode(path, storeDefault, "") }
 
 // Managed roots already contain a checked database or an exclusively created
 // new file. Do not implicitly create an empty database on a missing path.
-func openStoreMode(path string, mode storeOpenMode) store {
+func openStoreMode(path string, mode storeOpenMode, binding string) store {
+	require((mode == storeDefault && binding == "") || (mode != storeDefault && len(binding) == 64))
 	target := path + "?"
 	if mode != storeDefault {
 		require(mode == storeEnrolling || mode == storeReopening)
@@ -99,6 +100,17 @@ func openStoreMode(path string, mode storeOpenMode) store {
 		var tables int
 		must(db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('config','devices','events')").Scan(&tables))
 		require(tables == 3)
+		// Check the original pairing before running any schema or repair
+		// statement. A valid database copied from another instance must
+		// not be adopted. Backup restore deliberately preserves this local
+		// row because it is outside the list of transferable data tables.
+		var name, stored, epoch string
+		must(db.QueryRow("SELECT type FROM sqlite_schema WHERE name='layolink_storage'").Scan(&name))
+		require(name == "table")
+		must(db.QueryRow("SELECT binding FROM layolink_storage WHERE singleton=1").Scan(&stored))
+		require(same(stored, binding))
+		must(db.QueryRow("SELECT v FROM config WHERE k='epoch'").Scan(&epoch))
+		require(len(epoch) == 64)
 	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT NOT NULL);
@@ -113,6 +125,12 @@ func openStoreMode(path string, mode storeOpenMode) store {
  CREATE TABLE IF NOT EXISTS requests(request TEXT PRIMARY KEY,device TEXT NOT NULL,rev INTEGER NOT NULL,base INTEGER,phase TEXT NOT NULL,ackBy TEXT);
  CREATE UNIQUE INDEX IF NOT EXISTS single_pending ON claims(done) WHERE done=0;`)
 	must(err)
+	if mode == storeEnrolling {
+		_, err = db.Exec("CREATE TABLE layolink_storage(singleton INTEGER PRIMARY KEY CHECK(singleton=1), binding TEXT NOT NULL)")
+		must(err)
+		_, err = db.Exec("INSERT INTO layolink_storage VALUES(1,?)", binding)
+		must(err)
+	}
 	_, err = db.Exec("INSERT OR IGNORE INTO config VALUES('epoch',?)", secret(32))
 	must(err)
 	opened = true

@@ -19,10 +19,6 @@ type livePair struct {
 	vault, master, binding, peer, database liveObject
 }
 
-// Only initialized during synchronous bootstrap. Runtime HTTP health callbacks
-// retain their own immutable identities and never write startup diagnostics.
-var activePairTag string
-
 func objectAt(fd int, name string, directory, frozen bool) (liveObject, bool) {
 	var st unix.Stat_t
 	if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Uid != 1000 || st.Gid != 1000 {

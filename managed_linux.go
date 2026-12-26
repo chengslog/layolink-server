@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func managedMetadata(fd int, keys []string, outer bool, role string) phaseReceipt {
-	return readManagedMetadata(keys, outer, role, func(key string, buf []byte) (int, error) {
+func (c aclInspection) managedMetadata(fd int, keys []string, outer bool, role string) phaseReceipt {
+	return c.readManagedMetadata(keys, outer, role, func(key string, buf []byte) (int, error) {
 		return unix.Fgetxattr(fd, key, buf)
 	})
 }
@@ -146,4 +146,30 @@ func managedTree(p, tag, role string, private bool) {
 		}
 		secureNode(file, false)
 	}
+}
+
+// Validate inherited access on newly created private files before putting
+// a key, binding, certificate or settings into them. Recheck the same file
+// before committing a staged write. This entry can be used concurrently.
+func checkManagedOutput(f *os.File) (err error) {
+	if !managedStorage {
+		return nil
+	}
+	parent := path.Dir(f.Name())
+	if parent != "/private/"+isolatedDir+"/layolink" && parent != "/data/"+isolatedDir {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			err = unix.EACCES
+		}
+	}()
+	fd := int(f.Fd())
+	var st unix.Stat_t
+	must(unix.Fstat(fd, &st))
+	require(st.Uid == 1000 && st.Gid == 1000 && st.Mode == unix.S_IFREG|0600 && st.Nlink == 1)
+	var stage string
+	aclInspection{&stage}.readACL(fd, false, false, "NODE")
+	confirmAt(unix.AT_FDCWD, f.Name(), fd, st)
+	return nil
 }

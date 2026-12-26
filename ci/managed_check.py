@@ -134,7 +134,7 @@ def bind_cases(tmp, gateway, ca, mode):
                                  "--rm", "--no-deps", "layolink"],
                                 capture_output=True, timeout=40)
         out = result.stdout + result.stderr
-        assert result.returncode != 0 and any(x.encode() in out for x in ("初始化失败", "实际目录未初始化"))
+        assert result.returncode == 1 and "启动失败".encode() in out
         assert "认领码".encode() not in out and b"SHA-256" not in out
         if reason:
             assert ("STORAGE " + reason).encode() in out, reason
@@ -150,10 +150,22 @@ def bind_cases(tmp, gateway, ca, mode):
         sudo("install", "-d", "-m", "0755", data, private)
         acl_fixture(base,mode)
         if mode=="projected":
-            print("SIMULATED kernel-only views on fresh bind roots: both archive keys and two arbitrary user markers, no POSIX ACL, unsupported self and merged, service pseudo denied",flush=True)
+            print("SIMULATED kernel-only views on fresh bind roots: both archive keys and two arbitrary user markers, no POSIX ACL, unsupported self and merged, startup hypothetical projection, service pseudo denied",flush=True)
         else:
             print("NATIVE unmodified binary: arbitrary user markers on both empty roots, no POSIX ACL",flush=True)
         parent_state=acl_fixture(base,"snapshot")
+        # Explicit create_host_path=false must also be honored by the live CLI.
+        # Only change the test template to reference a nonexistent source.
+        text=s.file.read_text()
+        for source in ("data","private","Apps","backups"):
+            missing = base/("missing-"+source)
+            s.file.write_text(text.replace("source: ./"+source+"\n","source: ./"+missing.name+"\n"))
+            result=subprocess.run(["docker","compose","-p",PROJECT,"-f",s.file,"-f",SOURCE/"ci/managed-single.yaml",
+                                   "create","--no-build","--pull","never"],capture_output=True,timeout=30)
+            assert result.returncode!=0 and not missing.exists() and missing.name.encode() in result.stderr
+            s.dc("down")
+        s.file.write_text(text)
+        print("PASS all missing bind sources rejected without creation",mode,flush=True)
         enroll=False
         configure()
         guard("NAS_EXPECT_EXISTING")
@@ -212,6 +224,15 @@ def bind_cases(tmp, gateway, ca, mode):
         assert sudo("head","-c","21",backup)=="age-encryption.org/v1"
         assert sudo("stat","-c","%u:%g:%a",backup)=="1000:1000:600"
         fingerprint=sudo("sha256sum",backup)
+        def decrypt_backup():
+            cipher=subprocess.check_output(["sudo","-n","cat",backup],stderr=subprocess.PIPE)
+            packet=plan["pass"].encode()+b"\n"+cipher
+            check=subprocess.run([os.environ["GO_SERVER"],"-test.run=^TestManagedBackupReader$","-test.timeout=2m"],
+                                 env=dict(os.environ,LAYOLINK_MANAGED_TEST_SNAPSHOT="yes"),
+                                 input=packet,capture_output=True,timeout=130)
+            assert check.returncode==0 and b"PASS" in check.stdout and b"no tests to run" not in check.stderr
+            print("PASS decrypt isolated age archive, SQLite integrity, both device rows and events",mode,flush=True)
+        decrypt_backup()
         def retained():
             assert serial()==cert
             status=s.admin("status")
@@ -268,6 +289,7 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         print("PASS second claimed recreation: independent original password rejected and recovery password accepted", mode, flush=True)
         retained()
         s.verify_app(phone,latest,ipa)
+        decrypt_backup()
         live_probe(s, data, private, mode)
         s.ensure_safe_logs(new,token,phone,plan["pass"])
         s.dc("down")
@@ -286,6 +308,21 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
             assert sudo("test", "!", "-e", target) == ""
             sudo("mv", base / "held", target)
         print("PASS missing admin, DB, master or either binding: reopen and explicit probe refused without recreation",mode,flush=True)
+        # Replace only the DB by an independently paired, valid-looking
+        # SQLite copy. The original two markers and vault remain unchanged.
+        held=base / "saved-original"
+        sudo("mv",db,held)
+        try:
+            sudo("cp","--preserve=all",held,db)
+            sudo("python3","-I","-c","import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('UPDATE layolink_storage SET binding=lower(hex(randomblob(32)))'); db.commit(); db.close()",db)
+            substitute=digest([db])
+            guard("PAIR_DB")
+            assert substitute==digest([db]) and keys==digest(protected)
+        finally:
+            sudo("mv",db,base/"decoy")
+            sudo("mv",held,db)
+        assert prior==digest([admin,db])
+        print("PASS same-schema database from a different binding rejected, no reinitialization",mode,flush=True)
         marker = sudo("find", private, "-maxdepth", "1", "-name", ".layolink-new-*")
         wrong = private / (".layolink-new-" + secrets.token_hex(16))
         sudo("mv", marker, wrong)

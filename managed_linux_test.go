@@ -87,7 +87,7 @@ func TestManagedNamesBeforeValues(t *testing.T) {
 					t.Fatal("unsupported ACL or invalid list accepted")
 				}
 			}()
-			readManagedMetadata(keys, true, "A", func(string, []byte) (int, error) { t.Fatal("premature read"); return 0, nil })
+			aclInspection{&storageCode}.readManagedMetadata(keys, true, "A", func(string, []byte) (int, error) { t.Fatal("premature read"); return 0, nil })
 		}()
 	}
 	t.Setenv("NAS_MANAGED", "true")
@@ -106,7 +106,7 @@ func TestManagedOpaqueAndProjectionMatrix(t *testing.T) {
 			for _, archiveErr := range []error{nil, unix.EACCES, unix.ENODATA, unix.EOPNOTSUPP} {
 				for _, role := range []string{"A", "B"} {
 					calls := 0
-					receipt := readManagedMetadata([]string{ugBit, ugVersion, "user.synthetic_acl", "user.synthetic", "user.ug.archive_bit"}, outer, role, func(k string, b []byte) (int, error) {
+					receipt := aclInspection{&storageCode}.readManagedMetadata([]string{ugBit, ugVersion, "user.synthetic_acl", "user.synthetic", "user.ug.archive_bit"}, outer, role, func(k string, b []byte) (int, error) {
 						calls++
 						switch k {
 						case ugBit:
@@ -153,7 +153,9 @@ func TestManagedIndependentKernelViews(t *testing.T) {
 		stop  string
 	}{
 		{"inactive archive with empty projection", 0x13, nil, nil, ""},
-		{"inactive archive with inherited read for other", 0x13, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
+		{"inactive archive with hypothetical read for other", 0x13, simulatedACE(18, 4, 2, ^uint32(0)), nil, ""},
+		{"active archive with inherited read for other", ugEnabled, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
+		{"inheritance flag with read for other", ugInherits, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
 		{"inactive archive with unusable projection", 0x13, nil, unix.EPERM, ""},
 		{"active archive with unsupported combined view", ugEnabled, nil, nil, ""},
 		{"I/O error not a projection denial", 0x13, nil, unix.EIO, "A_UG_PSEUDO"},
@@ -166,7 +168,7 @@ func TestManagedIndependentKernelViews(t *testing.T) {
 					t.Fatal("unexpected projection result")
 				}
 			}()
-			checkUGViews(map[string]bool{ugBit: true, ugVersion: true}, true, "A", func(k string, b []byte) (int, error) {
+			aclInspection{&storageCode}.checkUGViews(map[string]bool{ugBit: true, ugVersion: true}, true, "A", func(k string, b []byte) (int, error) {
 				switch k {
 				case ugBit:
 					binary.LittleEndian.PutUint32(b, tt.flags)

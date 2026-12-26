@@ -65,7 +65,13 @@ func phaseFixtureRead(fd int, k string, b []byte) (int, error) {
 				return -1, unix.EOPNOTSUPP
 			}
 			if os.Geteuid() == 0 {
-				return 0, nil
+				// A possible projection about an inactive Linux-mode
+				// object is not an actual grant. Model the two callers
+				// observing different data without changing the bind.
+				clear(b[:24])
+				b[0], b[4], b[8], b[12] = 1, 18, 4, 2
+				binary.LittleEndian.PutUint32(b[16:], ^uint32(0))
+				return 24, nil
 			}
 			status, err := os.ReadFile("/proc/thread-self/status")
 			must(err)

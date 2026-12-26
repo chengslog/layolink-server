@@ -117,7 +117,7 @@ def console_check(container, *, mapped_dav=False, managed=False):
         assert not page.locator('input[type="password"]').count()
         page.locator('button[data-do="logout"]:visible').first.click()
         expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
-    print("PASS clean :latest Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
+    print("PASS clean Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
 
 
 def managed_check():
@@ -130,7 +130,8 @@ def managed_check():
         sources = [root / n for n in ("data", "private", "Apps", "backups")]
         subprocess.run(["sudo", "-n", "install", "-d", "-m", "0755", *sources], check=True)
         override = root / "override.yaml"
-        override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1])
+        override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1]
+                            .replace("ghcr.io/chengslog/layolink-server:latest", IMAGE))
         def dc(*args):
             return docker("compose", "--project-directory", root, "-p", PROJECT, "-f",
                           Path("compose.managed-new.yaml").resolve(), "-f", override, *args)
@@ -153,7 +154,7 @@ def managed_check():
             else:
                 raise TimeoutError("managed health")
             assert before == invoke(root, "snapshot")
-            print("PASS fresh :latest managed single service, claim, cert, health, unchanged roots and footer", os.environ["RELEASE_VERSION"])
+            print("PASS fresh managed single service, claim, cert, health, unchanged roots and footer", IMAGE, os.environ["RELEASE_VERSION"])
         finally:
             dc("down")
             subprocess.run(["sudo","-n","chown","-R","--no-dereference",f"{os.getuid()}:{os.getgid()}",root],check=True)

@@ -241,9 +241,16 @@ func main() {
 		// mode explicitly before SQLite opens the new database.
 		db, err := os.OpenFile(filepath.Join(data, "sync.db"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		must(err)
+		policyErr := checkManagedOutput(db)
 		must(db.Close())
+		must(policyErr)
 	}
-	s := openStoreMode(filepath.Join(data, "sync.db"), openMode)
+	dbBinding := ""
+	if managedStorage {
+		require(len(link.ID) == 32 && activePairTag != "")
+		dbBinding = hash("layolink-managed-v1:" + link.ID + ":" + activePairTag)
+	}
+	s := openStoreMode(filepath.Join(data, "sync.db"), openMode, dbBinding)
 	defer s.Close()
 	if !link.Ready {
 		link.Ready = true

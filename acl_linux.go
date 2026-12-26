@@ -109,15 +109,19 @@ func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
 }
 
 func readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) {
+	return aclInspection{&storageCode}.readACL(fd, dir, outer, role)
+}
+
+func (c aclInspection) readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) {
 	names := make([]byte, 65536)
-	storageCode = role + "_ATTR_READ"
+	*c.stage = role + "_ATTR_READ"
 	n, e := unix.Flistxattr(fd, names)
 	must(e)
 	var inherited, access []byte
 	var policy phaseReceipt
 	keys := strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00")
 	if managedStorage {
-		policy = managedMetadata(fd, keys, outer, role)
+		policy = c.managedMetadata(fd, keys, outer, role)
 	}
 	for _, key := range keys {
 		if managedStorage && key != accessACL && key != defaultACL {
@@ -126,10 +130,10 @@ func readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) 
 		if key == "" {
 			continue
 		}
-		storageCode = role + "_ATTR_UNKNOWN"
+		*c.stage = role + "_ATTR_UNKNOWN"
 		require(key == accessACL || (dir && key == defaultACL))
 		buf := make([]byte, 65536)
-		storageCode = role + "_ACL_READ"
+		*c.stage = role + "_ACL_READ"
 		length, e := unix.Fgetxattr(fd, key, buf)
 		must(e)
 		buf = buf[:length]
@@ -137,12 +141,12 @@ func readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) 
 		if !dir {
 			owner = 6
 		}
-		storageCode = role + "_ACL_ACCESS"
+		*c.stage = role + "_ACL_ACCESS"
 		if outer {
 			others = 5
 		}
 		if key == defaultACL {
-			storageCode = role + "_ACL_DEFAULT"
+			*c.stage = role + "_ACL_DEFAULT"
 			others = 5
 			inherited = buf
 		}
@@ -151,7 +155,7 @@ func readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) 
 			access = buf
 		}
 		if outer && key == accessACL {
-			storageCode = role + "_TRAVERSE"
+			*c.stage = role + "_TRAVERSE"
 			require(serviceTraversal(buf))
 		}
 	}

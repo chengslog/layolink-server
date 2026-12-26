@@ -17,8 +17,13 @@ func atomicFile(path string, b []byte) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err == nil {
-		err = f.Sync()
+	if err = checkManagedOutput(f); err == nil {
+		if _, err = f.Write(b); err == nil {
+			err = f.Sync()
+		}
+	}
+	if err == nil {
+		err = checkManagedOutput(f)
 	}
 	closeErr := f.Close()
 	if err != nil {

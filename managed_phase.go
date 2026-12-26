@@ -151,6 +151,10 @@ func phaseReadBoth(mode phaseMode, expected phaseView, inspect func() phaseView,
 // Enrollment and reopening are different operations, including on an empty pair.
 var managedStorage, managedEnrollment bool
 
+// Set only during synchronous initialization. The database is separately
+// tied to the authenticated vault ID and the matching two marker names.
+var activePairTag string
+
 // Do not forward subprocess stderr, paths or payloads.
 func phasePreviewStop(line string) string {
 	for _, role := range []string{"A", "B"} {

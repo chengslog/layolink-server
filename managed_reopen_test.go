@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"database/sql"
 	"os"
@@ -33,7 +34,7 @@ func TestPhaseReopenNoRecreation(t *testing.T) {
 	if files, e := os.ReadDir(private); e != nil || len(files) != 0 {
 		t.Fatal("unexpected vault write")
 	}
-	if !phasePanic(func() { s := openStoreMode(database, storeReopening); s.Close() }) {
+	if !phasePanic(func() { s := openStoreMode(database, storeReopening, hash("local-pair")); s.Close() }) {
 		t.Fatal("recreated missing database")
 	}
 	if _, err := os.Lstat(database); !os.IsNotExist(err) {
@@ -71,7 +72,7 @@ func TestPhaseReopenNoRepair(t *testing.T) {
 	f, e := os.OpenFile(database, os.O_EXCL|os.O_CREATE|os.O_RDWR, 0600)
 	must(e)
 	must(f.Close())
-	s := openStoreMode(database, storeEnrolling)
+	s := openStoreMode(database, storeEnrolling, hash("local-pair"))
 	_, e = s.Exec("INSERT INTO config(k,v) VALUES('phase-regression','persisted')")
 	must(e)
 	must(s.Close())
@@ -84,7 +85,7 @@ func TestPhaseReopenNoRepair(t *testing.T) {
 	if reopened.bindChecked(dir, false, true) != b {
 		t.Fatal("binding changed")
 	}
-	again := openStoreMode(database, storeReopening)
+	again := openStoreMode(database, storeReopening, hash("local-pair"))
 	defer again.Close()
 	var got string
 	must(again.QueryRow("SELECT v FROM config WHERE k='phase-regression'").Scan(&got))
@@ -109,7 +110,7 @@ func TestPhaseReopenRejectsChangedDatabase(t *testing.T) {
 			}
 			before, e := os.ReadFile(p)
 			must(e)
-			if !phasePanic(func() { s := openStoreMode(p, storeReopening); s.Close() }) {
+			if !phasePanic(func() { s := openStoreMode(p, storeReopening, hash("local-pair")); s.Close() }) {
 				t.Fatal("initialized a substitute DB")
 			}
 			after, e := os.ReadFile(p)
@@ -127,9 +128,9 @@ func TestPhaseReopenURIEscapes(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "synthetic # 50%", "sync.db")
 	must(os.Mkdir(filepath.Dir(p), 0700))
 	must(os.WriteFile(p, nil, 0600))
-	s := openStoreMode(p, storeEnrolling)
+	s := openStoreMode(p, storeEnrolling, hash("local-pair"))
 	must(s.Close())
-	again := openStoreMode(p, storeReopening)
+	again := openStoreMode(p, storeReopening, hash("local-pair"))
 	defer again.Close()
 	if again.path != p {
 		t.Fatal("lost original file path")
@@ -147,4 +148,53 @@ func TestPhaseEnrollmentRefusesUnexpectedMaster(t *testing.T) {
 	if !bytes.Equal(after, bytes.Repeat([]byte{9}, 32)) {
 		t.Fatal("changed pre-existing master")
 	}
+}
+
+func TestManagedDatabaseKeepsItsOwnIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sync.db")
+	must(os.WriteFile(path, nil, 0600))
+	a, b := hash("first-pair"), hash("other-pair")
+	s := openStoreMode(path, storeEnrolling, a)
+	_, e := s.Exec("INSERT INTO config VALUES('sentinel','keep')")
+	must(e)
+	must(s.Close())
+	before, e := os.ReadFile(path)
+	must(e)
+	if !phasePanic(func() { other := openStoreMode(path, storeReopening, b); other.Close() }) {
+		t.Fatal("accepted a different pair")
+	}
+	after, e := os.ReadFile(path)
+	must(e)
+	if !bytes.Equal(before, after) {
+		t.Fatal("changed mismatched database")
+	}
+	original := openStoreMode(path, storeReopening, a)
+	defer original.Close()
+	var got string
+	must(original.QueryRow("SELECT v FROM config WHERE k='sentinel'").Scan(&got))
+	if got != "keep" {
+		t.Fatal("lost sentinel")
+	}
+}
+
+// CI passes one synthetic snapshot and its ephemeral password on stdin,
+// never in the process command line, Docker log or workflow output.
+func TestManagedBackupReader(t *testing.T) {
+	if os.Getenv("LAYOLINK_MANAGED_TEST_SNAPSHOT") != "yes" {
+		t.Skip("isolated Compose backup check")
+	}
+	require(os.Getenv("GITHUB_ACTIONS") == "true")
+	input := bufio.NewReader(os.Stdin)
+	line, err := input.ReadString('\n')
+	must(err)
+	require(len(line) > 24 && len(line) < 96)
+	file := filepath.Join(t.TempDir(), "decoded.db")
+	decryptSnapshot(input, line[:len(line)-1], file)
+	db, err := sql.Open("sqlite", file+"?_pragma=query_only(ON)&_pragma=trusted_schema(OFF)")
+	must(err)
+	defer db.Close()
+	var devices, events int
+	must(db.QueryRow("SELECT COUNT(*) FROM devices WHERE id IN ('persistent-device','fixture-writer')").Scan(&devices))
+	must(db.QueryRow("SELECT COUNT(*) FROM events").Scan(&events))
+	require(devices == 2 && events > 0)
 }
