@@ -50,6 +50,12 @@ def outsider(roots):
         assert list(outer.iterdir()) == [child]
         assert not os.access(child, os.R_OK | os.X_OK)
         try:
+            child.rename(outer / "replaced")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("child replaced")
+        try:
             list(child.iterdir())
         except PermissionError:
             continue

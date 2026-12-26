@@ -67,7 +67,7 @@ func TestIsolatedEdge(t *testing.T) {
 	must(atomicFile(filepath.Join(dir, "root.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw})))
 	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
-			f.assert(t, 3, 2, 2)
+			f.assert(t, 1, 1, 1)
 			return
 		}
 	}

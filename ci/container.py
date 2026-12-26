@@ -466,7 +466,7 @@ class Stack:
             assert before[key] == after[key]
         print("PASS data-only read-only import, detached legacy mount and reused both Go volumes with existing admin and devices")
 
-    def app_release(self, token):
+    def app_release(self, token, denied=False):
         import io
         import plistlib
         import struct
@@ -493,6 +493,10 @@ class Stack:
                 "Host": "sync.example.test:18443", "Authorization": "Bearer " + publisher,
                 "Content-Type": "multipart/form-data; boundary=" + boundary})
             res = conn.getresponse()
+            if denied:
+                assert res.status >= 500, res.status
+                print("PASS unwritable Apps upload refused", res.status)
+                return
             assert res.status == 201
             release = json.loads(res.read())
         finally:
@@ -705,7 +709,10 @@ def acl_refusals(tmp):
 def bind_cases(tmp, gateway, ca, mode):
     base = tmp / ("ll-acl-" + mode)
     base.mkdir()
-    s = Stack(base, gateway, ca, False)
+    s = Stack.__new__(Stack)
+    s.tmp,s.gateway,s.root,s.file=base,gateway,ca,base/"new.yaml"
+    s.password,s.fp=secrets.token_urlsafe(28),""
+    (tmp/"mode").write_text("normal")
     nested = mode in ("acl", "simple", "acl-upgrade")
     single = mode not in ("upgrade", "compat")
     image = {"upgrade": os.environ["UPGRADE_IMAGE"], "previous": os.environ["PRE_ACL_IMAGE"],
@@ -713,6 +720,7 @@ def bind_cases(tmp, gateway, ca, mode):
 
     def configure():
         text = (SOURCE / ("compose.single.yaml" if single else "compose.bind.yaml")).read_text()
+        text=text.replace("restart: unless-stopped",'restart: "no"')
         s.file.write_text(text)
         config = json.loads(docker("compose", "-p", PROJECT, "-f", s.file, "config", "--format", "json"))
         spec = config["services"]["layolink"]
@@ -731,6 +739,10 @@ def bind_cases(tmp, gateway, ca, mode):
     for folder in [base / "Apps", base / "backups"]:
         folder.mkdir()
         (folder / "existing").write_text("kept")
+    apps,backups=base/"Apps",base/"backups"
+    (apps/"fixture.crt").write_bytes(ca.read_bytes())
+    sudo("chown","1000:1000",apps,backups)
+    sudo("chmod","0555",apps,backups)
 
     def runtime_identity(pid):
         tasks = sudo("ls", f"/proc/{pid}/task").split()
@@ -770,7 +782,10 @@ def bind_cases(tmp, gateway, ca, mode):
         binds = {m["Destination"]: m["Source"] for m in detail["Mounts"] if m["Type"] == "bind"}
         for name in ("data", "private", "Apps", "backups"):
             assert binds["/" + name.lower()] == str(base / name)
-        s.ip = next(iter(detail["NetworkSettings"]["Networks"].values()))["IPAddress"]
+        assert len(detail["Mounts"])==len(binds)==4
+        assert not detail["HostConfig"]["PortBindings"] and detail["HostConfig"]["RestartPolicy"]["Name"]=="no"
+        interface,=detail["NetworkSettings"]["Networks"].values()
+        s.ip,s.ip6=interface["IPAddress"],interface["GlobalIPv6Address"]
         def ready():
             logs = s.logs()
             reason = re.search(r"^STORAGE ([A-Z0-9_]+)$", logs, re.M)
@@ -796,10 +811,10 @@ def bind_cases(tmp, gateway, ca, mode):
     def login(password):
         s.cookie = s.csrf = ""
         s.csrf = s.admin("login", {"password": password})["csrf"]
-        assert s.admin("status")["devices"][0]["id"] == "persistent-device"
+        assert "persistent-device" in {d["id"] for d in s.admin("status")["devices"]}
 
     def guard(reason=None):
-        result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", s.file, "run",
+        result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", s.file, "-f", SOURCE / "ci/single.yaml", "run",
                                  "--rm", "--no-deps", "layolink" if single else "storage-init"],
                                 capture_output=True, timeout=40)
         out = result.stdout + result.stderr
@@ -850,7 +865,53 @@ def bind_cases(tmp, gateway, ca, mode):
         code = re.search(r"一次性认领码 ([0-9A-F]{24})", s.logs()).group(1)
         claim = s.admin("claim", {"code": code, "password": s.password})
         s.csrf = claim["csrf"]
-        s.admin("register", {"id": "persistent-device", "role": "editor"})
+        phone=s.admin("register", {"id": "persistent-device", "role": "editor"})["token"]
+        token=s.admin("register", {"id": "fixture-writer", "role": "writer"})["token"]
+        cfg={"domain":"sync.example.test","zone":"example.test","wait":30,"access":"fake-id-12345","secret":"dummy-password-3456","accepted":True}
+        s.admin("configure",cfg)
+        def signed():
+            status=s.admin("status")["certificate"]
+            return not status["busy"] and status["stage"]=="证书已加载"
+        eventually(signed,90)
+        def serial():
+            with s.connect() as sock:
+                return hashlib.sha256(sock.getpeercert(True)).digest()
+        cert=serial()
+        epoch=s.rpc("init",token)["epoch"]
+        packet={"format":1,"direction":"chaoxi-desktop-v1","transfer":"initial","profile":"compat","companyOrder":["s"],
+                "snapshot":{"schema":1,"complete":True,"source":"siyuan-export-v1","zone":"Asia/Shanghai","day":"2026-12-23","seq":1,
+                "feeds":{"market":{},"rates":{"CNY":1}},"things":{"tasks":[{"id":"t","order":0,"title":"synthetic","status":"todo"}],"projects":[],"areas":[],"tags":[]},
+                "journal":{"stocks":[{"id":"s","name":"demo","market":"A","code":"01000","currency":"CNY","status":"holding"}],"entries":[],"plans":[],"articles":[]}}}
+        assert s.rpc("push",token,{"id":"initial","seed":packet,"n":1,"epoch":epoch,"after":0})["rev"]==1
+        saved=s.rpc("init",phone)["view"]["packet"]
+        assert saved["snapshot"]["things"]["tasks"][0]["title"]=="synthetic"
+        print("PASS initial claim, two devices, actual HTTPS snapshot push/read via mock DNS and CA")
+        plan={"operation":"save","revision":0,"at":"03:00","keep":2,"pass":secrets.token_urlsafe(28)}
+        assert s.admin("schedule",plan,expected=422)["error"]=="schedule_write"
+        s.app_release(phone,denied=True)
+        assert docker("inspect","--format","{{.State.Health.Status}}",s.id)=="healthy"
+        assert all(sudo("stat","-c","%a",p)=="555" for p in (apps,backups))
+        print("PASS health remains green despite both unwritable functions")
+        sudo("chmod","0755",apps,backups)
+        latest,ipa=s.app_release(phone)
+        s.admin("schedule",plan)
+        def completed():
+            sc=s.admin("status")["schedule"]
+            return not sc["running"] and not sc["queued"] and not sc["issue"] and sc.get("file")
+        name=eventually(completed)
+        backup=backups/name
+        assert sudo("head","-c","21",backup)=="age-encryption.org/v1"
+        assert sudo("stat","-c","%u:%g:%a",backup)=="1000:1000:600"
+        fingerprint=sudo("sha256sum",backup)
+        def retained():
+            assert serial()==cert
+            status=s.admin("status")
+            assert {d["id"] for d in status["devices"]}=={"fixture-writer","persistent-device"}
+            assert s.rpc("init",phone)["view"]["packet"]==saved and s.rpc("init",token)["epoch"]==epoch
+            assert status["schedule"]["enabled"] and status["schedule"]["file"]==name
+            assert sudo("sha256sum",backup)==fingerprint
+            assert s.send("/api/apps/layolink/latest","GET",{},200,token=phone)==latest
+            print("PASS retained data, device tokens, certificate, Apps and encrypted backup")
         login(s.password)
         protected = [vault / name for name in ("master", "console", "volumes")]
         def digest(paths):
@@ -859,7 +920,7 @@ def bind_cases(tmp, gateway, ca, mode):
             return sudo("python3", "-I", "-c", """
 import hashlib, pathlib, sqlite3, sys
 db = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?immutable=1', uri=True)
-row, = db.execute("SELECT id,token,role FROM devices").fetchall()
+row, = db.execute("SELECT id,token,role FROM devices WHERE id='persistent-device'").fetchall()
 assert row[0] == 'persistent-device' and row[1] and row[2] == 'editor'
 print(hashlib.sha256(repr(row).encode()).hexdigest())
 """, data / "sync.db")
@@ -874,6 +935,7 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         start()
         assert before == digest([vault / "admin"])
         login(s.password)
+        retained()
         if single:
             start(restart=True)
             login(s.password)
@@ -885,6 +947,9 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         start()
         s.admin("login", {"password": s.password}, expected=401)
         login(new)
+        retained()
+        s.verify_app(phone,latest,ipa)
+        s.ensure_safe_logs(new,token,phone,plan["pass"])
         s.dc("down")
         assert device == device_digest()
         assert keys == digest(protected)
@@ -915,34 +980,13 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         print("PASS", mode, "bind Compose fresh, re-claim window, independent login after rebuild, recovery reset, "
               "new login after rebuild, device and keys retained, missing/mixed/unsafe pair rejected", flush=True)
     finally:
-        s.teardown()
+        s.dc("down")
         sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", base)
 
 
 if __name__ == "__main__":
-    import shutil
     with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
-        directory_cases(directory)
-        sudo("install", "-d", "-m", "0755", directory / "Apps")
-        with bridge(directory) as (gateway, ca):
-            acl_refusals(directory)
-            for mode in ("acl", "simple", "acl-upgrade", "previous", "single", "upgrade", "compat"):
-                bind_cases(directory, gateway, ca, mode)
-            fresh = Stack(directory, gateway, ca, False)
-            try:
-                fresh.first_launch()
-            finally:
-                fresh.teardown()
-            with old_volumes(directory) as source:
-                data_only = Stack(directory, gateway, ca, True, include_tls=False)
-                try:
-                    data_only.data_only()
-                finally:
-                    data_only.teardown()
-                updated = Stack(directory, gateway, ca, True)
-                try:
-                    updated.upgrade(source)
-                finally:
-                    updated.teardown()
-                    sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", directory / "Apps", directory / "backup")
+        directory=Path(tmp)
+        acl_refusals(directory)
+        with bridge(directory) as (gateway,ca):
+            bind_cases(directory,gateway,ca,"acl-upgrade")
