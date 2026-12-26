@@ -19,6 +19,18 @@ func TestIsolatedEdge(t *testing.T) { isolatedEdge(t, 3, 2, 2) }
 // Each managed deployment has its own synthetic account and one successful
 // issuance. Reusing state across deployments would mix independent accounts.
 func TestManagedEdge(t *testing.T) { isolatedEdge(t, 1, 1, 1) }
+
+// The route fixture shares one ACME account across synthetic names.
+func TestForwardEdge(t *testing.T) {
+	switch os.Getenv("LAYOLINK_ROUTE_TEST") {
+	case "baseline":
+		isolatedEdge(t, 2, 2, 2)
+	case "upgrade":
+		isolatedEdge(t, 4, 4, 4)
+	default:
+		t.Skip("started by ci/managed_routes.py")
+	}
+}
 func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 	dir := os.Getenv("LAYOLINK_EDGE_DIR")
 	if dir == "" {
@@ -29,6 +41,9 @@ func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 		t.Fatal("private Docker bridge address required")
 	}
 	f := testCA()
+	if t.Name() == "TestForwardEdge" {
+		f.aliases = map[string]string{}
+	}
 	f.base = "https://acme-v02.api.letsencrypt.org"
 	key, private, err := genKey()
 	must(err)
@@ -73,6 +88,13 @@ func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
 			f.assert(t, orders, adds, deletes)
+			if t.Name() == "TestForwardEdge" {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if f.txt != "" || f.aliasAdds != map[string]int{"baseline": 1, "upgrade": 2}[os.Getenv("LAYOLINK_ROUTE_TEST")] {
+					t.Fatal("unexpected route DNS activity")
+				}
+			}
 			return
 		}
 	}
