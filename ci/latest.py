@@ -45,9 +45,9 @@ def wait_for_claim(container):
     raise TimeoutError("first claim")
 
 
-def console_check(container, *, mapped_dav=False):
+def console_check(container, *, mapped_dav=False, managed=False):
     fp, code = wait_for_claim(container)
-    docker("exec", container, "/layolink", "probe")
+    docker("exec", container, "/layolink", "probe-nas-managed" if managed else "probe")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -117,7 +117,47 @@ def console_check(container, *, mapped_dav=False):
         assert not page.locator('input[type="password"]').count()
         page.locator('button[data-do="logout"]:visible').first.click()
         expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
-    print("PASS clean :latest Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
+    print("PASS clean Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
+
+
+def managed_check():
+    # Use the same authenticated digest with four actual directories and
+    # kernel-backed arbitrary user attributes on both outer storage roots.
+    from managed_fixture import invoke
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "ll-acl-managed-latest"
+        root.mkdir()
+        sources = [root / n for n in ("data", "private", "Apps", "backups")]
+        subprocess.run(["sudo", "-n", "install", "-d", "-m", "0755", *sources], check=True)
+        override = root / "override.yaml"
+        override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1]
+                            .replace("ghcr.io/chengslog/layolink-server:latest", IMAGE))
+        def dc(*args):
+            return docker("compose", "--project-directory", root, "-p", PROJECT, "-f",
+                          Path("compose.managed-new.yaml").resolve(), "-f", override, *args)
+        try:
+            invoke(root, "native")
+            before = invoke(root, "snapshot")
+            dc("up", "-d", "--no-build", "--pull", "never")
+            cid, = dc("ps", "-aq").splitlines()
+            obj = json.loads(docker("inspect", cid))[0]
+            assert obj["Image"] == docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
+            assert not obj["HostConfig"]["Privileged"] and not obj["HostConfig"]["PortBindings"]
+            assert obj["HostConfig"]["ReadonlyRootfs"] and obj["HostConfig"]["RestartPolicy"]["Name"] == "no"
+            assert len(obj["Mounts"]) == 4 and all(m["Type"] == "bind" for m in obj["Mounts"])
+            assert {m["Source"] for m in obj["Mounts"]} == {str(p) for p in sources}
+            console_check(cid, mapped_dav=True, managed=True)
+            for _ in range(50):
+                if docker("inspect", "--format", "{{.State.Health.Status}}", cid) == "healthy":
+                    break
+                time.sleep(1)
+            else:
+                raise TimeoutError("managed health")
+            assert before == invoke(root, "snapshot")
+            print("PASS fresh managed single service, claim, cert, health, unchanged roots and footer", IMAGE, os.environ["RELEASE_VERSION"])
+        finally:
+            dc("down")
+            subprocess.run(["sudo","-n","chown","-R","--no-dereference",f"{os.getuid()}:{os.getgid()}",root],check=True)
 
 
 def verify():
@@ -174,6 +214,7 @@ def verify():
                 finally:
                     bound("down")
                     subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", folder], check=True)
+            managed_check()
     finally:
         compose("down", "-v", "--remove-orphans", check=False)
         docker("network", "rm", NETWORK)

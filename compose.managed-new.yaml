@@ -1,0 +1,56 @@
+services:
+  layolink:
+    image: ghcr.io/chengslog/layolink-server:latest
+    command: ["start-nas-managed-new"]
+    healthcheck:
+      test: ["CMD", "/layolink", "probe-nas-managed"]
+      interval: 30s
+      timeout: 6s
+      start_period: 15s
+      retries: 3
+    platform: linux/amd64
+    user: "0:0"
+    restart: "no"
+    stop_grace_period: 35s
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, SETPCAP]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1536m
+    tmpfs: ["/tmp:mode=1777,noexec,nosuid,nodev,size=64m"]
+    pull_policy: always
+    environment:
+      ADMIN_IP: "192.168.1.20"
+      HTTPS_PORT: "18443"
+      WEBDAV_PORT: "18445"
+      WEBDAV_NAS_PORT: "5006"
+    ports:
+      - "192.168.1.20:18444:18444/tcp"
+      - "[::]:18443:8443/tcp"
+      - "[::]:18445:8445/tcp"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./private
+        target: /private
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backups
+        target: /backups
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./Apps
+        target: /apps
+        bind:
+          create_host_path: false
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"

@@ -1,0 +1,145 @@
+// Compiled in the generated test images only. No production imports or switches.
+package main
+
+import (
+	"encoding/binary"
+	"golang.org/x/sys/unix"
+	"os"
+	"time"
+)
+
+var stood = map[string]bool{}
+var startupObservation = map[string]*os.File{}
+
+// Keep proof of a completed (non-denied) synthetic view lookup until exec.
+// These handles are close-on-exec and never reach either service process.
+func observeStartup(result string) {
+	if result == "@deny" {
+		return
+	}
+	role := "b"
+	if result == "@a" || result == "@swap" || result == "@cross" {
+		role = "a"
+	}
+	if startupObservation[role] != nil {
+		return
+	}
+	f, e := os.Open("/apps/root-" + role)
+	must(e)
+	must(unix.Flock(int(f.Fd()), unix.LOCK_SH))
+	startupObservation[role] = f
+}
+
+// An observable read-only lock on a synthetic Apps file allows the runner
+// to inspect both processes and kernel directory locks at a known instruction.
+func waitAtRead(label string) {
+	if stood[label] {
+		return
+	}
+	stood[label] = true
+	f, e := os.Open("/apps/barrier-" + label)
+	must(e)
+	defer f.Close()
+	must(unix.Flock(int(f.Fd()), unix.LOCK_SH))
+	stop := time.Now().Add(35 * time.Second)
+	for {
+		if _, err := os.Stat("/apps/release-" + label); err == nil {
+			return
+		} else {
+			require(os.IsNotExist(err))
+		}
+		require(time.Now().Before(stop))
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func phaseFixtureRead(fd int, k string, b []byte) (int, error) {
+	// Simulate only vendor-namespace responses, including visibility
+	// differences after the true kernel credential drop. Ordinary user
+	// values are never interpreted by the server.
+	if k == ugSelf || k == ugMerged || k == ugPseudo {
+		var flags [4]byte
+		n, err := unix.Fgetxattr(fd, ugBit, flags[:])
+		if err == nil && n == 4 && binary.LittleEndian.Uint32(flags[:]) == 0x13 {
+			if k != ugPseudo {
+				return -1, unix.EOPNOTSUPP
+			}
+			if os.Geteuid() == 0 {
+				// A possible projection about an inactive Linux-mode
+				// object is not an actual grant. Model the two callers
+				// observing different data without changing the bind.
+				clear(b[:24])
+				b[0], b[4], b[8], b[12] = 1, 18, 4, 2
+				binary.LittleEndian.PutUint32(b[16:], ^uint32(0))
+				return 24, nil
+			}
+			status, err := os.ReadFile("/proc/thread-self/status")
+			must(err)
+			require(serviceIdentity(string(status)))
+			return -1, unix.EACCES
+		}
+	}
+	n, e := unix.Fgetxattr(fd, k, b)
+	if k == ugPseudo && e == nil && n > 0 && b[0] == '@' {
+		return 0, nil
+	}
+	if k != ugSelf || e != unix.ENODATA {
+		return n, e
+	}
+	// A separate fault matrix targets the *direct* view. Its marker
+	// lives in a synthetic projection, which is not a listed direct ACL.
+	n, e = unix.Fgetxattr(fd, ugPseudo, b)
+	if e != nil || n == 0 || b[0] != '@' {
+		return -1, unix.ENODATA
+	}
+	result := string(b[:n])
+	if result == "@both" {
+		return -1, unix.EPERM
+	}
+	if os.Geteuid() == 0 {
+		observeStartup(result)
+		return 0, nil
+	}
+	saved := storageCode
+	storageCode = "LAB_BARRIER"
+	status, err := os.ReadFile("/proc/thread-self/status")
+	must(err)
+	require(serviceIdentity(string(status)))
+	preview := os.Args[1] == "unprivileged-managed-preview"
+	permanent := os.Args[1] == "unprivileged-managed-new"
+	if preview {
+		if result == "@a" || result == "@swap" || result == "@cross" {
+			waitAtRead("a")
+		} else if result != "@deny" {
+			waitAtRead("b")
+		}
+	}
+	if permanent && (result == "@swap" || result == "@cross") {
+		waitAtRead("post")
+	}
+	storageCode = saved
+	switch result {
+	case "@deny", "@hold-deny":
+		return -1, unix.EACCES
+	case "@kernel":
+		// The runner changed the mode after open. Pass through the genuine
+		// kernel errno from this same descriptor; no injected denial here.
+		n, e = unix.Fgetxattr(fd, ugPseudo, b)
+		if e != unix.EACCES {
+			storageCode = "LAB_KERNEL_MISMATCH"
+			panic("expected kernel denial")
+		}
+		return n, e
+	case "@cross":
+		if permanent {
+			clear(b[:24])
+			b[0], b[4], b[8] = 1, 6, 4
+			binary.LittleEndian.PutUint32(b[16:], 1000)
+			return 24, nil
+		}
+	case "@a", "@b", "@swap":
+	default:
+		panic("bad fixture mode")
+	}
+	return 0, nil
+}

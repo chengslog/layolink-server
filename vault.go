@@ -17,8 +17,13 @@ func atomicFile(path string, b []byte) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err == nil {
-		err = f.Sync()
+	if err = checkManagedOutput(f); err == nil {
+		if _, err = f.Write(b); err == nil {
+			err = f.Sync()
+		}
+	}
+	if err == nil {
+		err = checkManagedOutput(f)
 	}
 	closeErr := f.Close()
 	if err != nil {
@@ -68,14 +73,19 @@ type volumeBinding struct {
 }
 
 func (v vault) bind(data string, migrate bool) volumeBinding {
+	return v.bindChecked(data, migrate, false)
+}
+
+func (v vault) bindChecked(data string, migrate, requireReady bool) volumeBinding {
 	path := filepath.Join(data, ".layolink-volume")
-	id, err := os.ReadFile(path)
+	id, err := bootstrapRead(path)
 	info, statErr := os.Lstat(filepath.Join(data, "sync.db"))
 	missing := errors.Is(statErr, os.ErrNotExist)
 	require(missing || statErr == nil && info.Mode().IsRegular() && info.Size() > 0)
 	var link volumeBinding
 	if v.exists("volumes") {
 		must(v.load("volumes", &link))
+		require(!requireReady || link.Ready && !missing)
 		require(len(link.ID) == 32 && (!link.Ready || !missing) && (!migrate || link.Migrated))
 		if !link.Ready && missing && errors.Is(err, os.ErrNotExist) {
 			must(atomicFile(path, []byte(link.ID)))
@@ -85,7 +95,7 @@ func (v vault) bind(data string, migrate bool) volumeBinding {
 		}
 		return link
 	}
-	require(missing && errors.Is(err, os.ErrNotExist) && !v.exists("admin"))
+	require(!requireReady && missing && errors.Is(err, os.ErrNotExist) && !v.exists("admin"))
 	link = volumeBinding{ID: secret(16), Migrated: migrate}
 	must(v.save("volumes", link))
 	must(atomicFile(path, []byte(link.ID)))
@@ -105,11 +115,26 @@ func privateDir(dir string) error {
 	}
 	return nil
 }
-func newVault(dir string) vault {
-	must(privateDir(dir))
+func newVault(dir string) vault { return openVault(dir, storeDefault) }
+
+func openVault(dir string, mode storeOpenMode) vault {
+	require(mode == storeDefault || mode == storeEnrolling || mode == storeReopening)
+	if mode == storeDefault {
+		must(privateDir(dir))
+	} else {
+		info, err := os.Lstat(dir)
+		must(err)
+		require(info.IsDir() && (!strictMode || info.Mode().Perm() == 0700))
+	}
 	path := filepath.Join(dir, "master")
 	info, err := os.Lstat(path)
+	if mode == storeEnrolling {
+		// The managed enrollment has just made this directory exclusively.
+		// A pre-existing key would contradict the verified blank layout.
+		require(errors.Is(err, os.ErrNotExist))
+	}
 	if errors.Is(err, os.ErrNotExist) {
+		require(mode != storeReopening)
 		entries, e := os.ReadDir(dir)
 		must(e)
 		if len(entries) != 0 {
@@ -123,7 +148,7 @@ func newVault(dir string) vault {
 	}
 	must(err)
 	require(info.Mode().IsRegular() && info.Size() == 32 && (!strictMode || info.Mode().Perm()&0077 == 0))
-	key, err := os.ReadFile(path)
+	key, err := bootstrapRead(path)
 	must(err)
 	return vault{dir, aead(key)}
 }
@@ -135,7 +160,7 @@ func (v vault) save(name string, value any) error {
 	return atomicFile(filepath.Join(v.dir, name), v.box.Seal(nil, nil, raw, []byte(name)))
 }
 func (v vault) load(name string, value any) error {
-	data, err := os.ReadFile(filepath.Join(v.dir, name))
+	data, err := bootstrapRead(filepath.Join(v.dir, name))
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,21 @@
+services:
+  layolink:
+    restart: "no"
+    healthcheck:
+      interval: 3s
+      retries: 3
+      start_period: 2s
+    ports: !reset []
+    environment:
+      ADMIN_IP: ${FIXTURE_IP:?}
+      WEBDAV_PORT: "18445"
+      WEBDAV_NAS_PORT: "5006"
+      SSL_CERT_FILE: /apps/fixture.crt
+      SSL_CERT_DIR: /isolated-roots-only
+    extra_hosts:
+      - "acme-v02.api.letsencrypt.org:${FIXTURE_IP:?}"
+      - "alidns.aliyuncs.com:${FIXTURE_IP:?}"
+networks:
+  default:
+    external: true
+    name: ${FIXTURE_NETWORK:?}
