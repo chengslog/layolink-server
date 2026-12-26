@@ -85,6 +85,9 @@ func loadApps(dir string, v vault) *appCatalog {
 	a := &appCatalog{dir: dir, issue: "apps_folder"}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
+		if os.IsPermission(err) {
+			a.issue = "apps_denied"
+		}
 		return a
 	}
 	a.issue = "apps_invalid"
@@ -97,6 +100,9 @@ func loadApps(dir string, v vault) *appCatalog {
 		return a
 	}
 	if err != nil {
+		if os.IsPermission(err) {
+			a.issue = "apps_denied"
+		}
 		return a
 	}
 	defer f.Close()
@@ -164,6 +170,14 @@ func (a *appCatalog) publisherOK(token string) bool {
 	return bearer.MatchString(token) && same(a.keys.PublishHash, hash(token[7:]))
 }
 
+// Only a fixed operation and reason cross the authenticated API.
+// Never send errno text, paths, form data, tokens or account details.
+func appWrite(step string, err error) {
+	if err != nil {
+		check(false, http.StatusServiceUnavailable, "apps_write", M{"failure": backupCause(step, err)})
+	}
+}
+
 func receiveIPA(w http.ResponseWriter, r *http.Request, dir string) (v appRelease) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxIPA+(128<<10))
 	reader, err := r.MultipartReader()
@@ -179,16 +193,18 @@ func receiveIPA(w http.ResponseWriter, r *http.Request, dir string) (v appReleas
 		case "ipa":
 			validIPA(v.Size == 0 && strings.HasSuffix(strings.ToLower(part.FileName()), ".ipa"))
 			f, e := os.OpenFile(filepath.Join(dir, "LayoLink.ipa"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			must(e)
+			appWrite("create", e)
 			digest := sha256.New()
 			n, e := io.Copy(io.MultiWriter(f, digest), io.LimitReader(part, maxIPA+1))
+			var syncErr error
 			if e == nil {
-				e = f.Sync()
+				syncErr = f.Sync()
 			}
 			closeErr := f.Close()
 			check(n <= maxIPA, 413, "too_large")
-			must(e)
-			must(closeErr)
+			appWrite("write", e)
+			appWrite("sync", syncErr)
+			appWrite("close", closeErr)
 			validIPA(n > 0)
 			v.Size = n
 			v.Digest = fmt.Sprintf("%x", digest.Sum(nil))
@@ -237,7 +253,7 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
 	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	stage, err := os.MkdirTemp(a.dir, ".upload-")
-	must(err)
+	appWrite("stage", err)
 	defer os.RemoveAll(stage)
 	meta := receiveIPA(w, r, stage)
 	id, v := inspectIPA(filepath.Join(stage, "LayoLink.ipa"))
@@ -245,7 +261,7 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	v.Size, v.Digest, v.Notes, v.Date = meta.Size, meta.Digest, meta.Notes, time.Now().UTC().Truncate(time.Second)
 	folder := v.Version + "-" + v.Build + "-" + secret(8)
 	v.Download = folder + "/LayoLink.ipa"
-	must(atomicFile(filepath.Join(stage, "notes.txt"), []byte(v.Notes+"\n")))
+	appWrite("notes", atomicFile(filepath.Join(stage, "notes.txt"), []byte(v.Notes+"\n")))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !admin {
@@ -278,12 +294,12 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	if a.keys.Read == "" {
 		keys := a.keys
 		keys.Read = secret(32)
-		must(c.v.save("app-keys", keys))
+		appWrite("keys", c.v.save("app-keys", keys))
 		a.keys = keys
 	}
 	// source.json is the commit point. Never serve unlisted or staging files.
-	must(durableRename(stage, filepath.Join(a.dir, folder)))
-	must(atomicFile(filepath.Join(a.dir, "source.json"), raw))
+	appWrite("publish", durableRename(stage, filepath.Join(a.dir, folder)))
+	appWrite("index", atomicFile(filepath.Join(a.dir, "source.json"), raw))
 	a.app = app
 	send(w, 201, v)
 }

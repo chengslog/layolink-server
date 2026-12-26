@@ -70,6 +70,9 @@ func auditRead(k string, writing bool) {
 		"unprivileged-managed-new":"NEW",
 		"unprivileged-managed":"REOPEN",
 		"unprivileged-managed-probe":"CHECK",
+		"unprivileged-managed-output":"OUTPUT",
+		"unprivileged-managed-check-new":"PAIR",
+		"unprivileged-managed-check-existing":"PAIR",
 		"serve-storage":"SERVICE",
 	}[os.Args[1]]
 	require(stage != "")

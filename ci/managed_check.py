@@ -12,6 +12,7 @@ import sys
 from container import Stack, SOURCE, PROJECT, IMAGE, bridge, docker, sudo, eventually
 from managed_fixture import invoke as acl_fixture
 from managed_health import live_probe
+from managed_legacy import PREVIOUS, verify_previous, original_failure, admin_upload
 
 SIM = os.environ.get("SIMULATED_UG_IMAGE")
 
@@ -30,6 +31,9 @@ def bind_cases(tmp, gateway, ca, mode):
     (tmp/"mode").write_text("normal")
     instrumented=mode in ("projected","delegated")
     image = SIM if instrumented else IMAGE
+    if mode=="upgrade":
+        verify_previous()
+        image=PREVIOUS
     enroll=True
     def configure():
         text=(SOURCE/("compose.managed-new.yaml" if enroll else "compose.managed.yaml")).read_text()
@@ -81,11 +85,10 @@ def bind_cases(tmp, gateway, ca, mode):
         s.dc("down")
         s.file.write_text(text)
     print("PASS Docker Compose created four missing short binds as empty root-owned 0755 directories",mode,flush=True)
-    existing=base/"existing"
-    existing.write_text("kept")
-    for folder in (apps,backups):
-        sudo("install","-m","0644",existing,folder/"existing")
-    sudo("install","-m","0644",ca,apps/"fixture.crt")
+    # No fixture files or manual ownership changes before service start.
+    # Capture optional metadata outside the container for preservation checks.
+    acl_fixture(base,"outputs-"+mode)
+    outputs_before=acl_fixture(base,"output-snapshot")
 
     def read_counts(output, labels):
         if instrumented:
@@ -146,7 +149,7 @@ def bind_cases(tmp, gateway, ca, mode):
         read_counts(probe,["PROBE","CHECK"])
         read_counts(s.logs(),["START","PREVIEW","NEW","SERVICE"] if fresh else ["START","REOPEN","SERVICE"])
         session=s.admin("session",method="GET")
-        assert session["release"]==os.environ["RELEASE_VERSION"]
+        assert session["release"]==("v1.3.23" if image==PREVIOUS else os.environ["RELEASE_VERSION"])
         assert session["claimed"] == (not fresh)
         s.admin("status", expected=401)
         if not fresh:
@@ -175,8 +178,10 @@ def bind_cases(tmp, gateway, ca, mode):
         assert res.returncode == 1 and codes == [reason], (reason,codes)
 
     try:
-        acl_fixture(base,mode)
-        if mode=="delegated":
+        acl_fixture(base,"plain" if mode=="upgrade" else mode)
+        if mode=="upgrade":
+            print("UPGRADE existing claimed v1.3.23 to new managed long-bind template",flush=True)
+        elif mode=="delegated":
             print("SIMULATED boundary counters on real Linux POSIX default and direct ACLs, masked child grants",flush=True)
         elif mode=="projected":
             print("SIMULATED fresh UG transport: archive widths 4 and 8, opaque user keys, direct view unsupported, hostile propagation payloads, no POSIX ACL, forbidden-call tripwire",flush=True)
@@ -221,6 +226,45 @@ def bind_cases(tmp, gateway, ca, mode):
         s.csrf = claim["csrf"]
         phone=s.admin("register", {"id": "persistent-device", "role": "editor"})["token"]
         token=s.admin("register", {"id": "fixture-writer", "role": "writer"})["token"]
+        if mode=="upgrade":
+            original_failure(s,apps,backups)
+            graceful()
+            s.dc("down")
+            stable=[vault/n for n in ("admin","master","console","console.crt","volumes")]+[data/".layolink-volume"]
+            initial=sudo("sha256sum",*stable)
+            enroll=False
+            image=IMAGE
+            configure()
+            def still_original():
+                assert all(sudo("stat","-c","%u:%g:%a",p)=="0:0:755" and not list(p.iterdir()) for p in (apps,backups))
+                assert initial==sudo("sha256sum",*stable)
+            # Valid pair, no running endpoint: the candidate health command
+            # must not prepare any optional directory.
+            check=subprocess.run(["docker","compose","-p",PROJECT,"-f",s.file,"-f",SOURCE/"ci/managed-single.yaml",
+                                  "run","--rm","--no-deps","layolink","probe-nas-managed"],
+                                  timeout=25,capture_output=True)
+            assert check.returncode==1 and b"AUX " not in check.stdout+check.stderr
+            still_original()
+            mark=sudo("find",private,"-maxdepth","1","-name",".layolink-new-*")
+            wrong=private/(".layolink-new-"+secrets.token_hex(16))
+            sudo("mv",mark,wrong)
+            try:
+                guard("PAIR_MISMATCH")
+                still_original()
+            finally:
+                sudo("mv",wrong,mark)
+            print("PASS valid-pair health and mismatched-pair reopen never changed the two optional roots",flush=True)
+            start()
+            login(s.password)
+            assert initial==sudo("sha256sum",*stable)
+            print("PASS v1.3.23 claimed upgrade on same four paths; original login, admin, both bindings, console, cert and master identical",flush=True)
+        assert all(sudo("stat","-c","%u:%g:%a",p)=="1000:0:755" and not list(p.iterdir()) for p in (apps,backups))
+        assert all("AUX "+k+" OWNER_READY" in s.logs() for k in ("APPS","BACKUPS"))
+        assert outputs_before==acl_fixture(base,"output-snapshot")
+        read_counts(s.logs(),["PAIR","OUTPUT"])
+        print("PASS automatic empty-output ownership, retained group, mode, inode and xattrs, no manual chown",mode,flush=True)
+        # A test trust anchor is needed only after the permission check.
+        sudo("install","-m","0644",ca,apps/"fixture.crt")
         cfg={"domain":"sync.example.test","zone":"example.test","wait":30,"access":"fake-id-12345","secret":"dummy-password-3456","accepted":True}
         s.admin("configure",cfg)
         def signed():
@@ -241,14 +285,17 @@ def bind_cases(tmp, gateway, ca, mode):
         assert saved["snapshot"]["things"]["tasks"][0]["title"]=="synthetic"
         print("PASS initial claim, two devices, actual HTTPS snapshot push/read via mock DNS and CA")
         plan={"operation":"save","revision":0,"at":"03:00","keep":2,"pass":secrets.token_urlsafe(28)}
-        assert s.admin("schedule",plan,expected=422)["error"]=="schedule_write"
-        s.app_release(phone,denied=True)
-        assert docker("inspect","--format","{{.State.Health.Status}}",s.id)=="healthy"
-        assert all(sudo("stat","-c","%u:%g:%a",p)=="0:0:755" for p in (apps,backups))
-        print("PASS health remains green despite both unwritable functions")
-        # Alter only these two temporary runner fixtures, outside the service.
-        sudo("chown","1000:1000",apps,backups)
-        latest,ipa=s.app_release(phone)
+        if mode in ("upgrade","native"):
+            release,ipa=admin_upload(s,201)
+            latest=s.send("/api/apps/layolink/latest","GET",{},200,token=phone)
+            assert latest["build"]==1 and latest["notes"]=="17"
+            assert latest["downloadURL"].endswith(release["downloadURL"])
+            assert sudo("cat",apps/Path(release["downloadURL"]).parent/"notes.txt")=="17"
+            assert len(s.admin("status")["apps"]["versions"])==1
+            s.verify_app(phone,latest,ipa,rotate=False)
+            print("PASS authenticated console upload 201, numeric notes, exact HTTPS archive and feed",mode,flush=True)
+        else:
+            latest,ipa=s.app_release(phone)
         s.admin("schedule",plan)
         def completed():
             sc=s.admin("status")["schedule"]
@@ -334,8 +381,9 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         assert device == device_digest()
         assert keys == digest(protected)
         assert sudo("stat","-c","%u:%g:%a",vault/"master")=="1000:1000:600"
-        for folder in [base / "Apps", base / "backups"]:
-            assert (folder / "existing").read_text() == "kept"
+        assert outputs_before==acl_fixture(base,"output-snapshot")
+        assert all(sudo("stat","-c","%u:%g:%a",p)=="1000:0:755" for p in (apps,backups))
+        assert (apps/"fixture.crt").read_bytes()==ca.read_bytes()
         admin = vault / "admin"
         db = data / "sync.db"
         prior = digest([admin, db])
@@ -474,7 +522,7 @@ if __name__=="__main__":
         sudo("chown","-R",f"{os.getuid()}:{os.getgid()}",control)
         print("PASS Linux DAC control: owner-added synthetic user and user-ACL-like names, absent and two payloads; service and outsider results unchanged; no UGOS/SMB claim")
         refusals(base)
-        for mode in (("projected","delegated","native") if SIM else ("native",)):
+        for mode in (("upgrade","projected","delegated","native") if SIM else ("native",)):
             isolated=base/mode
             isolated.mkdir()
             with bridge(isolated,managed=True) as (gw,ca):

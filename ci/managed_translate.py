@@ -53,3 +53,25 @@ text = text.replace(needle, needle + """ else {
 handoff.write_text(text)
 adapter = Path(__file__).with_name("phase_transport.go.in")
 (src/"phase_fixture_linux.go").write_bytes(adapter.read_bytes())
+
+# Surface only the test image's direct-call counter from both optional
+# subprocesses. Non-zero exit codes, including the tripwire, stay intact.
+outputs=src/"managed_outputs_linux.go"
+text=outputs.read_text(encoding="utf-8")
+needle="if e := cmd.Run(); e != nil {"
+assert text.count(needle)==1
+text=text.replace(needle,"cmd.Stdout = os.Stdout\n\t"+needle)
+# Synthetic errno injection in the disposable image only. After the first
+# real create denial and fchown we can also test safe rollback.
+needle='fd, e := unix.Openat(dir, ".", unix.O_TMPFILE'
+assert text.count(needle)==1
+outputs.write_text(text.replace(needle, """
+    if _, e := os.Stat("/backups/test-space"); e == nil {
+        return outputError(unix.ENOSPC)
+    }
+    if _, e := os.Stat("/backups/test-quota"); e == nil {
+        var before unix.Stat_t
+        must(unix.Fstat(dir,&before))
+        if before.Uid==1000 { return outputError(unix.EDQUOT) }
+    }
+    """+needle))

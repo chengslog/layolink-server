@@ -149,9 +149,9 @@ def managed_check():
                 time.sleep(1)
             else:
                 raise TimeoutError("managed health")
-            assert all(p.is_dir() and p.stat().st_uid == p.stat().st_gid == 0 and
-                       p.stat().st_mode & 0o7777 == 0o755 for p in sources)
-            print("PASS fresh managed single service, four Docker-created roots, claim, cert, health and footer", IMAGE, os.environ["RELEASE_VERSION"])
+            assert all(p.is_dir() and p.stat().st_uid == (0 if i<2 else 1000) and p.stat().st_gid==0 and
+                       p.stat().st_mode & 0o7777 == 0o755 for i,p in enumerate(sources))
+            print("PASS fresh managed single service, automatic optional owners, four Docker-created roots, claim, cert, health and footer", IMAGE, os.environ["RELEASE_VERSION"])
         finally:
             dc("down")
             subprocess.run(["sudo","-n","chown","-R","--no-dereference",f"{os.getuid()}:{os.getgid()}",root],check=True)

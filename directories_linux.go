@@ -118,6 +118,16 @@ func dedicatedMount(fd int, name string) bool {
 }
 
 func matchingMount(table, id, name string) bool {
+	return localBind(table, id, name, false)
+}
+
+// Only the managed service's optional destinations may be read-only.
+// The ownership path always calls matchingMount, which requires rw.
+func localBind(table, id, name string, allowReadOnly bool) bool {
+	modeOK := func(options string) bool {
+		mode, _, _ := strings.Cut(options, ",")
+		return mode == "rw" || allowReadOnly && mode == "ro"
+	}
 	for line := range strings.SplitSeq(table, "\n") {
 		before, after, ok := strings.Cut(line, " - ")
 		m, fs := strings.Fields(before), strings.Fields(after)
@@ -125,7 +135,7 @@ func matchingMount(table, id, name string) bool {
 			continue
 		}
 		return m[4] == "/"+strings.ToLower(name) && path.Base(m[3]) == name &&
-			strings.HasPrefix(m[5]+",", "rw,") && strings.HasPrefix(fs[2]+",", "rw,") &&
+			modeOK(m[5]) && modeOK(fs[2]) &&
 			(fs[0] == "ext4" || fs[0] == "btrfs" || fs[0] == "xfs")
 	}
 	return false
@@ -165,29 +175,66 @@ func prepareDirectory(name string) string {
 	})
 }
 
+type ownerOutcome uint8
+
+const (
+	keptOwner ownerOutcome = iota
+	writableOwner
+	unverifiedOwner
+	changedOwner
+	failedOwner
+	updatedOwner
+	restoredOwner
+	reviewOwner
+)
+
 func initializeOwner(inspect func(uint32) (unix.Stat_t, bool), probe func() int, owner func(int) error) string {
+	return [...]string{
+		keptOwner:       "保留原目录（非空、属性不匹配或无法确认），如不可写请核对 UID 1000 权限",
+		writableOwner:   "UID 1000 已可写",
+		unverifiedOwner: "无法确认 UID 1000 创建被拒，请检查文件系统、空间与初始化权限",
+		changedOwner:    "目录状态已变，已跳过",
+		failedOwner:     "无法调整属主，请核对 CHOWN 与 NAS 授权",
+		updatedOwner:    "已仅调整目录属主，UID 1000 可创建文件",
+		restoredOwner:   "复测失败，已恢复原属主，请检查 NAS 授权",
+		reviewOwner:     "复测失败，目录已变化或无法安全回滚，请检查属主与权限",
+	}[initializeOwnerChecked(inspect, probe, owner)]
+}
+
+// Shared decision for the explicit initializer and the opt-in single
+// service. Only an actual create denial can trigger an ownership change.
+// If another writer appears after chown, never try to take back its files.
+func initializeOwnerChecked(inspect func(uint32) (unix.Stat_t, bool), probe func() int, owner func(int) error) ownerOutcome {
 	before, ok := inspect(0)
 	if !ok {
-		return "保留原目录（非空、属性不匹配或无法确认），如不可写请核对 UID 1000 权限"
+		return keptOwner
 	}
 	switch probe() {
 	case 0:
-		return "UID 1000 已可写"
+		return writableOwner
 	case denied:
 	default:
-		return "无法确认 UID 1000 创建被拒，请检查文件系统、空间与初始化权限"
+		return unverifiedOwner
 	}
-	if now, ok := inspect(0); !ok || now.Ctim != before.Ctim {
-		return "目录状态已变，已跳过"
+	if now, ok := inspect(0); !ok || phaseStat(now) != phaseStat(before) {
+		return changedOwner
 	}
 	if owner(1000) != nil {
-		return "无法调整属主，请核对 CHOWN 与 NAS 授权"
+		return failedOwner
 	}
-	if _, ok := inspect(1000); ok && probe() == 0 {
-		return "已仅调整目录属主，UID 1000 可创建文件"
+	after, ok := inspect(1000)
+	if !ok || before.Dev != after.Dev || before.Ino != after.Ino {
+		return reviewOwner
 	}
-	if _, ok := inspect(1000); ok && owner(0) == nil {
-		return "复测失败，已恢复原属主，请检查 NAS 授权"
+	ok = probe() == 0
+	if now, valid := inspect(1000); !valid || phaseStat(now) != phaseStat(after) {
+		return reviewOwner
 	}
-	return "复测失败，目录已变化或无法安全回滚，请检查属主与权限"
+	if ok {
+		return updatedOwner
+	}
+	if owner(0) == nil {
+		return restoredOwner
+	}
+	return reviewOwner
 }

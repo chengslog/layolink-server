@@ -85,6 +85,20 @@ func serviceEntry() {
 		panic("exec returned")
 	}
 	require(os.Getuid() != 0)
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "unprivileged-managed-output":
+			verifyDroppedIdentity()
+			managedStorage = true
+			os.Exit(probeManagedOutput(3))
+		case "unprivileged-managed-check-new", "unprivileged-managed-check-existing":
+			verifyDroppedIdentity()
+			managedStorage = true
+			managedEnrollment = os.Args[1] == "unprivileged-managed-check-new"
+			verifyOutputPair(3)
+			os.Exit(0)
+		}
+	}
 	if len(os.Args) == 2 && os.Args[1] == "unprivileged-managed-residue" {
 		verifyDroppedIdentity()
 		if emptyResidue(3) {
