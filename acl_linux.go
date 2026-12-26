@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"io"
 	"os"
@@ -117,16 +116,16 @@ func (c aclInspection) readACL(fd int, dir, outer bool, role string) (bool, []by
 	*c.stage = role + "_ATTR_READ"
 	n, e := unix.Flistxattr(fd, names)
 	must(e)
-	var inherited, access []byte
+	var inherited []byte
 	var policy phaseReceipt
 	keys := strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00")
 	if managedStorage {
-		policy = c.managedMetadata(fd, keys, outer, role)
+		// Keep managed and strict processing separate, including in
+		// the probe and every subsequent private-file write.
+		policy = c.managedMetadata(fd, keys, dir, outer, role)
+		return false, nil, policy
 	}
 	for _, key := range keys {
-		if managedStorage && key != accessACL && key != defaultACL {
-			continue
-		}
 		if key == "" {
 			continue
 		}
@@ -134,7 +133,7 @@ func (c aclInspection) readACL(fd int, dir, outer bool, role string) (bool, []by
 		require(key == accessACL || (dir && key == defaultACL))
 		buf := make([]byte, 65536)
 		*c.stage = role + "_ACL_READ"
-		length, e := unix.Fgetxattr(fd, key, buf)
+		length, e := c.storageAttribute(fd, key, buf)
 		must(e)
 		buf = buf[:length]
 		owner, others := uint16(7), uint16(0)
@@ -151,20 +150,10 @@ func (c aclInspection) readACL(fd int, dir, outer bool, role string) (bool, []by
 			inherited = buf
 		}
 		require(safeACL(buf, owner, others))
-		if key == accessACL {
-			access = buf
-		}
 		if outer && key == accessACL {
 			*c.stage = role + "_TRAVERSE"
 			require(serviceTraversal(buf))
 		}
-	}
-	if managedStorage {
-		h := sha256.New()
-		proofField(h, policy[:])
-		proofField(h, access)
-		proofField(h, inherited)
-		policy = phaseReceipt(h.Sum(nil))
 	}
 	return n != 0, inherited, policy
 }
@@ -187,11 +176,21 @@ func (d *outerDir) verify() {
 	// Group-class mode bits mirror the POSIX ACL mask. No other principal
 	// may rename/replace the new child, including via a named ACL entry.
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0755)
-	attrs, inherited, policy := readACL(fd, true, true, d.role)
+	label := d.role
+	if managedStorage {
+		label += "_OUT"
+		if serviceMode == phaseNew || serviceMode == phaseReopen || serviceMode == phaseHealth {
+			label = d.role + "_RUN_OUT"
+		}
+	}
+	attrs, inherited, policy := readACL(fd, true, true, label)
 	storageCode = d.role + "_ROOT_CHANGED"
 	if d.state.Ino != 0 {
 		require(s.Dev == d.state.Dev && s.Ino == d.state.Ino && s.Ctim == d.state.Ctim &&
-			attrs == d.attrs && bytes.Equal(inherited, d.inherited) && policy == d.policy)
+			policy == d.policy)
+		if !managedStorage {
+			require(attrs == d.attrs && bytes.Equal(inherited, d.inherited))
+		}
 	}
 	d.state = s
 	d.policy = policy
@@ -220,9 +219,15 @@ func (d *outerDir) create() (phaseNode, phaseReceipt) {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited, policy := readACL(child, true, false, d.role)
-	storageCode = d.role + "_INHERIT"
-	require(bytes.Equal(inherited, d.inherited))
+	label := d.role
+	if managedStorage {
+		label += "_MAKE"
+	}
+	_, inherited, policy := readACL(child, true, false, label)
+	if !managedStorage {
+		storageCode = d.role + "_INHERIT"
+		require(bytes.Equal(inherited, d.inherited))
+	}
 	if managedStorage {
 		confirmAt(fd, isolatedDir, child, s)
 	}
@@ -293,7 +298,7 @@ func isolatedPair() (nested, fresh bool) {
 	return true, true
 }
 
-// Recheck traversal, absence of replacement rights, and inherited ACLs
+// Recheck traversal, absence of replacement rights and actual child grants
 // after the all-thread drop. A failed partial creation is never completed
 // by guessing whether an existing child was originally empty.
 func verifyOuter(i int) {
@@ -314,7 +319,11 @@ func verifyOuter(i int) {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 1000 && s.Gid == 1000 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited, policy := readACL(child, true, false, role)
+	label := role
+	if managedStorage {
+		label += "_IN"
+	}
+	_, inherited, policy := readACL(child, true, false, label)
 	if managedStorage {
 		storageCode = role + "_CHILD_CHANGED"
 		confirmAt(fd, isolatedDir, child, s)
@@ -322,7 +331,9 @@ func verifyOuter(i int) {
 		require(!innerChecked[i] || policy == innerPolicy[i])
 		innerPolicy[i], innerChecked[i] = policy, true
 	}
-	storageCode = role + "_INHERIT"
-	require(bytes.Equal(inherited, d.inherited))
+	if !managedStorage {
+		storageCode = role + "_INHERIT"
+		require(bytes.Equal(inherited, d.inherited))
+	}
 	d.verify()
 }

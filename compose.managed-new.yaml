@@ -30,26 +30,10 @@ services:
       - "[::]:18443:8443/tcp"
       - "[::]:18445:8445/tcp"
     volumes:
-      - type: bind
-        source: ./data
-        target: /data
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./private
-        target: /private
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./backups
-        target: /backups
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./Apps
-        target: /apps
-        bind:
-          create_host_path: false
+      - ./data:/data
+      - ./private:/private
+      - ./backups:/backups
+      - ./Apps:/apps
     logging:
       options:
         max-size: "2m"

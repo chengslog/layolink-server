@@ -10,10 +10,62 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (c aclInspection) managedMetadata(fd int, keys []string, outer bool, role string) phaseReceipt {
-	return c.readManagedMetadata(keys, outer, role, func(key string, buf []byte) (int, error) {
-		return unix.Fgetxattr(fd, key, buf)
-	})
+// Centralize every xattr value read. Never query even the length of an
+// inheritance, archive or arbitrary user attribute in delegated mode.
+func (c aclInspection) storageAttribute(fd int, key string, buf []byte) (int, error) {
+	if managedStorage {
+		require(key == ugSelf || key == accessACL)
+	}
+	return unix.Fgetxattr(fd, key, buf)
+}
+
+func (c aclInspection) managedMetadata(fd int, keys []string, dir, outer bool, role string) phaseReceipt {
+	read := func(key string, buf []byte) (int, error) {
+		return c.storageAttribute(fd, key, buf)
+	}
+	policy := c.readManagedMetadata(keys, outer, role, read)
+	return c.directPOSIX(keys, dir, outer, role, policy, read)
+}
+
+func (c aclInspection) directPOSIX(keys []string, dir, outer bool, role string, policy phaseReceipt, read func(string, []byte) (int, error)) phaseReceipt {
+	listed := false
+	for _, k := range keys {
+		if k == accessACL {
+			*c.stage = role + "_ACL_ACCESS"
+			require(!listed)
+			listed = true
+		}
+	}
+	if !listed {
+		return policy
+	}
+	buf := make([]byte, 65536)
+	defer clear(buf)
+	where := role + "_ACL_ACCESS"
+	*c.stage = where
+	n, err := read(accessACL, buf)
+	if err != nil {
+		c.stop(where, ugReadFailure(err))
+	}
+	if n <= 0 || n > len(buf) {
+		c.stop(where, "SIZE")
+	}
+	owner, others := uint16(7), uint16(0)
+	if !dir {
+		owner = 6
+	}
+	if outer {
+		others = 5
+	}
+	require(safeACL(buf[:n], owner, others))
+	if outer {
+		*c.stage = role + "_TRAVERSE"
+		require(serviceTraversal(buf[:n]))
+	}
+	h := sha256.New()
+	proofField(h, policy[:])
+	proofField(h, buf[:n])
+	return phaseReceipt(h.Sum(nil))
 }
 
 // All four inputs must be separate writable local bind roots from one project.
@@ -148,7 +200,7 @@ func managedTree(p, tag, role string, private bool) {
 	}
 }
 
-// Validate inherited access on newly created private files before putting
+// Validate actual access on newly created private files before putting
 // a key, binding, certificate or settings into them. Recheck the same file
 // before committing a staged write. This entry can be used concurrently.
 func checkManagedOutput(f *os.File) (err error) {

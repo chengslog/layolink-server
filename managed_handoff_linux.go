@@ -132,6 +132,7 @@ func prepareManaged(mode phaseMode) *os.File {
 			roots[i] = &outerDir{dir: dir, role: role}
 			roots[i].inspect()
 		}
+		rejectInterruptedEnrollment(roots)
 	}
 	seal := phasePrepare(mode, inspectManaged, previewManaged, func(i int) (phaseNode, phaseReceipt) {
 		// Both handles were locked before the fresh path-based inspection.

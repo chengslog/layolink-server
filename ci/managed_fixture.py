@@ -30,7 +30,8 @@ def parents(roots, children=False):
             c = child.stat()
             result.append((c.st_ino, c.st_uid, c.st_gid, c.st_mode, c.st_ctime_ns,
                            sorted((k, os.getxattr(child, k)) for k in os.listxattr(child)),
-                           sorted(os.listdir(child))))
+                           sorted(os.listdir(child)),
+                           (child/"sentinel").read_bytes() if (child/"sentinel").is_file() else b""))
     return hashlib.sha256(repr(result).encode()).hexdigest()
 
 
@@ -68,60 +69,71 @@ def mock_ug(p, scenario):
         return struct.pack("<HHHHIHHII",1,0,tag,0,rights,flags,0,uid,0)
     def put(key, raw):
         os.setxattr(p, "user.lab."+key, raw)
-    bits=0x340
-    if scenario=="flag-denied": bits|=0x20
-    if scenario=="inactive": bits=3
-    if scenario=="projected": bits=0x13
-    put("bit",struct.pack("<I",bits))
+    # Different widths and opaque, even malformed, propagation views.
+    # Only the test fixture can see these synthetic bytes.
+    put("bit",struct.pack("<I" if p.name=="data" else "<Q",0x240))
     put("ver",struct.pack("<Q",13))
+    put("pseudo",ace(18,4,2,0xffffffff) if p.name=="data" else b"malformed")
+    put("merged",ace(18,0x2000,0,0xffffffff))
     if scenario=="projected":
         os.setxattr(p,"user.lab_acl_marker",b"not-exported")
         os.setxattr(p,"user.lab_marker",b"not-exported")
         return
     private=ace(6,0x7fcf,6,1000)
-    other=ace(18,0x1c5,0,0xffffffff)
-    inherited=ace(6,0x7fcf,6,1000)
-    if scenario=="ug-default": inherited=ace(18,4,2,0xffffffff)
-    if scenario=="ug-parent": other=ace(10,0x2000,0,ROLE)
-    if scenario=="ug-delete": other=ace(6,0x1000,0,ROLE)
-    if scenario=="ug-acl": other=ace(6,0x800,0,ROLE)
+    if scenario=="ug-parent": private+=ace(10,0x2000,0,ROLE)[4:]
+    if scenario=="ug-delete": private+=ace(6,0x1000,0,ROLE)[4:]
+    if scenario=="ug-acl": private+=ace(6,0x800,0,ROLE)[4:]
     if scenario=="ug-version": private=b"malformed"
     if scenario=="ug-hidden": private=ace(18,4,0,0xffffffff)
     if scenario=="ug-direct": private=ace(18,0x2000,0,0xffffffff)
-    put("pseudo",inherited if scenario!="inactive" else b"")
-    if scenario!="inactive":
-        put("self",private)
-        put("merged",private+other[4:])
+    put("self",private)
 
 
 def prepare(roots,scenario):
     for i,p in enumerate(roots):
-        if scenario in ("projected","strict-projected","projected-bad-default"):
+        if scenario.startswith("residue-"):
+            side=scenario.removeprefix("residue-")
+            if side=="a" and i or side=="b" and not i:
+                continue
+            child=p/".layolink-store"
+            child.mkdir(mode=0o700)
+            if side=="content" and i:
+                (child/"sentinel").write_bytes(b"must stay intact")
+            if i:
+                os.chown(child,1000,1000)
+            continue
+        if scenario in ("projected","strict-projected"):
             mock_ug(p,"projected")
-            if scenario=="projected-bad-default" and i:
-                os.setxattr(p,DEFAULT,acl(mask=7))
-            else:
-                assert len(os.listxattr(p))==4 and not list(p.iterdir())
+            assert len(os.listxattr(p))==6 and not list(p.iterdir())
             continue
         if scenario in ("native","strict-opaque"):
             os.setxattr(p,"user.synthetic_acl",b"not-exported")
             os.setxattr(p,"user.synthetic",b"not-exported")
             assert len(os.listxattr(p))==2 and not list(p.iterdir())
+            if scenario=="native":
+                os.setxattr(p,DEFAULT,acl(mask=7))
             continue
-        if scenario in ("flag-denied","ug-parent","ug-default","ug-delete","ug-acl","ug-version","ug-direct") and i==1:
+        if scenario=="delegated":
+            os.setxattr(p,DEFAULT,acl(mask=7))
+            os.setxattr(p,ACCESS,acl())
+            os.setxattr(p,"user.rsync.%dacl",b"not-exported")
+            continue
+        if scenario=="strict-default":
+            os.setxattr(p,DEFAULT,acl(mask=7))
+            continue
+        if scenario=="ug-io" and i:
+            os.setxattr(p,"user.lab.control",b"@io")
+            continue
+        if scenario in ("ug-parent","ug-delete","ug-acl","ug-version","ug-direct") and i==1:
             mock_ug(p,scenario)
             continue
         if scenario=="foreign-acl" and i:
             os.setxattr(p,"user.NTACL",b"not-exported")
-        if scenario=="inactive":
-            mock_ug(p,scenario)
-        if scenario=="unsafe" and i==1:
-            os.setxattr(p,DEFAULT,acl(mask=7))
-        elif scenario=="blocked" and i==1:
+        if scenario=="blocked" and i==1:
             os.setxattr(p,ACCESS,acl(uid=1000,perm=4))
         elif scenario=="writable" and i==0:
             os.setxattr(p,ACCESS,acl(mask=7))
-        elif scenario!="plain":
+        elif scenario not in ("plain","ug-child-before","ug-child-after"):
             os.setxattr(p,DEFAULT,acl())
             os.setxattr(p,ACCESS,acl())
         if scenario in ("partial","child-foreign","unmarked","ug-hidden","unexpected-inner"):

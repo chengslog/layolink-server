@@ -107,7 +107,7 @@ def make(base, scenario):
     for p, v in zip(roots, values):
         if v:
             sudo("python3", "-I", "-c",
-                 "import os,sys;os.setxattr(sys.argv[1],'user.lab.pseudo',sys.argv[2].encode())", p, v)
+                 "import os,sys;os.setxattr(sys.argv[1],'user.lab.control',sys.argv[2].encode())", p, v)
     return roots
 
 
@@ -189,7 +189,7 @@ def inspect_barriers(cid, base, roots, watcher, scenario):
             if scenario == "metadata":
                 # The first side has already been examined in this preview.
                 sudo("python3", "-I", "-c",
-                     "import os,sys;os.setxattr(sys.argv[1],'user.lab.ver',(14).to_bytes(8,'little'))", roots[0])
+                     "import os,sys;os.setxattr(sys.argv[1],'user.lab.marker',(14).to_bytes(8,'little'))", roots[0])
             elif scenario == "kernel":
                 # A real kernel denial after the descriptor was opened.
                 sudo("chmod", "0700", roots[1])
@@ -268,9 +268,9 @@ if __name__ == "__main__":
         tmp = Path(d)
         for condition, stage_code, created in (
             ("locked", "B_BUSY", 0),
-            ("deny-a", "A_PRE_UG_SELF", 0), ("deny-b", "B_PRE_UG_SELF", 0),
-            ("deny-both", "B_UG_SELF", 0), ("preview", "B_PRE_UG_SELF", 0),
-            ("kernel", "B_PRE_UG_SELF", 0), ("metadata", "NAS_PRE_CHANGED", 0),
+            ("deny-a", "A_PRE_OUT_UG_SELF_DENIED", 0), ("deny-b", "B_PRE_OUT_UG_SELF_DENIED", 0),
+            ("deny-both", "B_OUT_UG_SELF_DENIED", 0), ("preview", "B_PRE_OUT_UG_SELF_DENIED", 0),
+            ("kernel", "B_PRE_OUT_UG_SELF_DENIED", 0), ("metadata", "NAS_PRE_CHANGED", 0),
             ("cross", "NAS_HANDOFF_CHANGED", 2), ("swap", "NAS_HANDOFF_CHANGED", 3),
         ):
             exercise(tmp, condition, stage_code, created)

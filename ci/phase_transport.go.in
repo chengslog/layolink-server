@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
 	"time"
@@ -53,46 +54,64 @@ func waitAtRead(label string) {
 	}
 }
 
+// This hook is inserted BEFORE the production gate. Attempts to get even
+// the length of any other xattr are fatal, including in later save handlers.
+func auditRead(k string, writing bool) {
+	if !managedStorage {
+		return
+	}
+	if k != ugSelf && k != accessACL {
+		fmt.Println("LAB_FORBIDDEN")
+		os.Exit(90)
+	}
+	stage := map[string]string{
+		"start-storage":"START", "probe":"PROBE",
+		"unprivileged-managed-preview":"PREVIEW",
+		"unprivileged-managed-new":"NEW",
+		"unprivileged-managed":"REOPEN",
+		"unprivileged-managed-probe":"CHECK",
+		"serve-storage":"SERVICE",
+	}[os.Args[1]]
+	require(stage != "")
+	if writing {
+		stage = "SAVE"
+	}
+	kind := "SELF"
+	if k == accessACL {
+		kind = "ACCESS"
+	}
+	fmt.Println("LAB_CALL", stage, kind)
+}
+
 func phaseFixtureRead(fd int, k string, b []byte) (int, error) {
-	// Simulate only vendor-namespace responses, including visibility
-	// differences after the true kernel credential drop. Ordinary user
-	// values are never interpreted by the server.
-	if k == ugSelf || k == ugMerged || k == ugPseudo {
-		var flags [4]byte
-		n, err := unix.Fgetxattr(fd, ugBit, flags[:])
-		if err == nil && n == 4 && binary.LittleEndian.Uint32(flags[:]) == 0x13 {
-			if k != ugPseudo {
-				return -1, unix.EOPNOTSUPP
-			}
-			if os.Geteuid() == 0 {
-				// A possible projection about an inactive Linux-mode
-				// object is not an actual grant. Model the two callers
-				// observing different data without changing the bind.
-				clear(b[:24])
-				b[0], b[4], b[8], b[12] = 1, 18, 4, 2
-				binary.LittleEndian.PutUint32(b[16:], ^uint32(0))
-				return 24, nil
-			}
-			status, err := os.ReadFile("/proc/thread-self/status")
-			must(err)
-			require(serviceIdentity(string(status)))
-			return -1, unix.EACCES
-		}
-	}
 	n, e := unix.Fgetxattr(fd, k, b)
-	if k == ugPseudo && e == nil && n > 0 && b[0] == '@' {
-		return 0, nil
-	}
-	if k != ugSelf || e != unix.ENODATA {
+	if !managedStorage || k != ugSelf || e != unix.ENODATA {
 		return n, e
 	}
-	// A separate fault matrix targets the *direct* view. Its marker
-	// lives in a synthetic projection, which is not a listed direct ACL.
-	n, e = unix.Fgetxattr(fd, ugPseudo, b)
+	var st unix.Stat_t
+	must(unix.Fstat(fd,&st))
+	if st.Mode==unix.S_IFDIR|0700 {
+		// Direct grants on the new node, unrelated to parent metadata.
+		name := "/apps/lab-child-before"
+		if os.Geteuid() != 0 {
+			name = "/apps/lab-child-after"
+		}
+		if _, err := os.Stat(name); err == nil {
+			clear(b[:24])
+			b[0],b[4],b[8] = 1,18,4
+			binary.LittleEndian.PutUint32(b[16:],^uint32(0))
+			return 24,nil
+		}
+	}
+	// A separate synthetic control, never an inheritance channel.
+	n, e = unix.Fgetxattr(fd, "user.lab.control", b)
 	if e != nil || n == 0 || b[0] != '@' {
-		return -1, unix.ENODATA
+		return -1, unix.EOPNOTSUPP
 	}
 	result := string(b[:n])
+	if result == "@io" {
+		return -1, unix.EIO
+	}
 	if result == "@both" {
 		return -1, unix.EPERM
 	}
@@ -124,7 +143,7 @@ func phaseFixtureRead(fd int, k string, b []byte) (int, error) {
 	case "@kernel":
 		// The runner changed the mode after open. Pass through the genuine
 		// kernel errno from this same descriptor; no injected denial here.
-		n, e = unix.Fgetxattr(fd, ugPseudo, b)
+		n, e = unix.Fgetxattr(fd, "user.lab.control", b)
 		if e != unix.EACCES {
 			storageCode = "LAB_KERNEL_MISMATCH"
 			panic("expected kernel denial")

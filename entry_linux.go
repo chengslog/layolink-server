@@ -85,6 +85,13 @@ func serviceEntry() {
 		panic("exec returned")
 	}
 	require(os.Getuid() != 0)
+	if len(os.Args) == 2 && os.Args[1] == "unprivileged-managed-residue" {
+		verifyDroppedIdentity()
+		if emptyResidue(3) {
+			os.Exit(0)
+		}
+		os.Exit(residueHasContent)
+	}
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "unprivileged-managed") {
 		storageCode = "NAS_HANDOFF"
 		require(len(os.Args) == 3)

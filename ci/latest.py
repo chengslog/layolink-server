@@ -121,14 +121,12 @@ def console_check(container, *, mapped_dav=False, managed=False):
 
 
 def managed_check():
-    # Use the same authenticated digest with four actual directories and
-    # kernel-backed arbitrary user attributes on both outer storage roots.
-    from managed_fixture import invoke
+    # Empty project: let Docker create exactly the four short-bind roots.
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp) / "ll-acl-managed-latest"
         root.mkdir()
         sources = [root / n for n in ("data", "private", "Apps", "backups")]
-        subprocess.run(["sudo", "-n", "install", "-d", "-m", "0755", *sources], check=True)
+        assert not any(p.exists() for p in sources)
         override = root / "override.yaml"
         override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1]
                             .replace("ghcr.io/chengslog/layolink-server:latest", IMAGE))
@@ -136,8 +134,6 @@ def managed_check():
             return docker("compose", "--project-directory", root, "-p", PROJECT, "-f",
                           Path("compose.managed-new.yaml").resolve(), "-f", override, *args)
         try:
-            invoke(root, "native")
-            before = invoke(root, "snapshot")
             dc("up", "-d", "--no-build", "--pull", "never")
             cid, = dc("ps", "-aq").splitlines()
             obj = json.loads(docker("inspect", cid))[0]
@@ -153,8 +149,9 @@ def managed_check():
                 time.sleep(1)
             else:
                 raise TimeoutError("managed health")
-            assert before == invoke(root, "snapshot")
-            print("PASS fresh managed single service, claim, cert, health, unchanged roots and footer", IMAGE, os.environ["RELEASE_VERSION"])
+            assert all(p.is_dir() and p.stat().st_uid == p.stat().st_gid == 0 and
+                       p.stat().st_mode & 0o7777 == 0o755 for p in sources)
+            print("PASS fresh managed single service, four Docker-created roots, claim, cert, health and footer", IMAGE, os.environ["RELEASE_VERSION"])
         finally:
             dc("down")
             subprocess.run(["sudo","-n","chown","-R","--no-dereference",f"{os.getuid()}:{os.getgid()}",root],check=True)

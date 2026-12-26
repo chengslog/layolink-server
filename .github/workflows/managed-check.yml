@@ -1,0 +1,68 @@
+name: NAS-managed bind storage checks only
+on:
+  push:
+    branches: [chengslog/managed-projection-b1c9d8c]
+permissions:
+  contents: read
+jobs:
+  docker:
+    if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/chengslog/managed-projection-b1c9d8c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test policy and compile isolated fixture adapter
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v .
+          CGO_ENABLED=0 go test -c -ldflags="-X main.revision=$GITHUB_SHA -X main.releaseVersion=isolated-nas-lab" -o "$RUNNER_TEMP/adapter" .
+          sudo setcap cap_net_bind_service=+ep "$RUNNER_TEMP/adapter"
+      - name: Exercise runner-local images one non-privileged container at a time
+        run: |
+          set -euo pipefail
+          export GO_SERVER=$RUNNER_TEMP/adapter
+          export RELEASE_VERSION=isolated-nas-lab
+          export LAYOLINK_IMAGE=local/layolink-checked:$GITHUB_SHA
+          export SIMULATED_UG_IMAGE=local/layolink-namespace-fixture:$GITHUB_SHA
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$LAYOLINK_IMAGE")" = linux/amd64
+          bash ci/test-managed.sh
+      - name: Claim the local candidate and render the managed console in Chromium
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/check-venv"
+          "$RUNNER_TEMP/check-venv/bin/pip" install "playwright==1.66.0"
+          export IMAGE_REVISION=$GITHUB_SHA
+          export RELEASE_VERSION=isolated-nas-lab
+          export LAYOLINK_IMAGE=local/layolink-checked:$GITHUB_SHA
+          "$RUNNER_TEMP/check-venv/bin/python" - <<'PY'
+          import os, sys, traceback
+          sys.path.insert(0, "ci")
+          import latest as lab
+          assert "GH_TOKEN" not in os.environ and "DOCKER_CONFIG" not in os.environ
+          lab.IMAGE = os.environ["LAYOLINK_IMAGE"]
+          assert lab.IMAGE == "local/layolink-checked:" + os.environ["GITHUB_SHA"]
+          os.environ.update(CHECK_NET=lab.NETWORK, CHECK_IP=lab.ADDRESS)
+          lab.docker("network", "create", "--internal", "--subnet", "192.168.211.0/24", lab.NETWORK)
+          try:
+              lab.managed_check()
+          except Exception as exc:
+              print("Isolated browser check failed", type(exc).__name__,
+                    [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == lab.__file__])
+              sys.exit(1)
+          finally:
+              lab.docker("network", "rm", lab.NETWORK)
+          PY
