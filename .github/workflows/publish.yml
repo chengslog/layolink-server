@@ -120,20 +120,11 @@ jobs:
         if: steps.restore.outputs.digest == ''
         run: |
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
-      - name: Pull the immutable v1.3.19 upgrade fixture
+      - name: Pull the immutable v1.3.19 and v1.3.20 upgrade fixtures
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          export RUNNER_TEMP="$(mktemp -d)"
-          source ci/registry-auth.sh
-          source ci/channel.sh
-          digest=sha256:fd5cff89daef21cfbc9a25edb869d0291a6076f45bae558ad69e8b855fc62e1c
-          test "$(lookup_tag v1.3.19)" = "$digest"
-          ref="ghcr.io/chengslog/layolink-server@$digest"
-          docker pull --platform linux/amd64 "$ref"
-          IMAGE_REVISION=9cea7371d7eb317e5874936d7d3491d308a3b902 RELEASE_VERSION=v1.3.19 inspect_go "$ref" "$ref"
-          echo "UPGRADE_IMAGE=$ref" >> "$GITHUB_ENV"
+          bash ci/storage-fixtures.sh
       - name: Exercise isolated Compose
         run: |
           sudo setcap cap_net_bind_service=+ep "$GO_SERVER"

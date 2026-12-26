@@ -18,6 +18,10 @@ const pairedPrefix = ".layolink-new-"
 var pairName = regexp.MustCompile("^" + regexp.QuoteMeta(pairedPrefix) + "[0-9a-f]{32}$")
 var storagePaths = []string{"/data", "/private"}
 
+func workRoots() []string {
+	return []string{path.Join("/data", storageSub), path.Join("/private", storageSub)}
+}
+
 // The parent can adjust only pristine root-owned mounts. Existing 0700
 // directories are opened by the unprivileged child, never with DAC override.
 func storageInit() {
@@ -82,6 +86,7 @@ func prepareStorage() bool {
 func storageChild(create bool) {
 	defer func() {
 		if recover() != nil {
+			fmt.Fprintln(os.Stderr, "STORAGE", storageCode)
 			os.Exit(1)
 		}
 	}()
@@ -91,13 +96,15 @@ func storageChild(create bool) {
 	unix.Umask(0077)
 	if create {
 		checkRoots()
-		for _, p := range storagePaths {
+		storageCode = "PAIR_NOT_EMPTY"
+		for _, p := range workRoots() {
 			entries, e := os.ReadDir(p)
 			must(e)
 			require(len(entries) == 0)
 		}
 		tag := blankPrefix + secret(16)
-		for _, p := range storagePaths {
+		storageCode = "PAIR_MARK"
+		for _, p := range workRoots() {
 			must(os.Mkdir(path.Join(p, tag), 0700))
 		}
 	}
@@ -132,15 +139,24 @@ func verifySiblings(table string) {
 }
 
 func checkRoots() {
+	storageCode = "PAIR_ROOT"
 	require(os.Geteuid() == 1000 && os.Getegid() == 1000)
 	checkSiblings()
-	for _, p := range storagePaths {
+	for i, p := range workRoots() {
+		if storageSub != "" {
+			verifyOuter(i)
+		}
+		role := []string{"A", "B"}[i]
+		storageCode = role + "_NODE"
 		secureNode(p, true)
 		dir, e := os.Open(p)
 		must(e)
 		defer dir.Close()
 		fd := int(dir.Fd())
-		require(dedicatedMount(fd, path.Base(p)))
+		if storageSub == "" {
+			require(dedicatedMount(fd, path.Base(p)))
+		}
+		storageCode = role + "_WRITE_PROBE"
 		probe, e := unix.Openat(fd, ".", unix.O_TMPFILE|unix.O_EXCL|unix.O_WRONLY|unix.O_CLOEXEC, 0600)
 		must(e)
 		must(unix.Close(probe))
@@ -155,6 +171,15 @@ func secureNode(p string, dir bool) {
 		require(st.Mode == unix.S_IFDIR|0700)
 	} else {
 		require(st.Mode == unix.S_IFREG|0600 && st.Nlink == 1 && st.Size > 0)
+	}
+	if storageSub != "" {
+		fd, e := unix.Open(p, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		must(e)
+		defer unix.Close(fd)
+		prev := storageCode
+		checkACL(fd, dir, false, "NODE")
+		storageCode = prev
+		return
 	}
 	n, e := unix.Llistxattr(p, nil)
 	must(e)
@@ -179,17 +204,22 @@ func storageTag(entries []os.DirEntry) string {
 func checkStorage(consume bool) bool {
 	checkRoots()
 	tag := ""
-	for _, p := range storagePaths {
+	roots := workRoots()
+	for i, p := range roots {
+		storageCode = []string{"A_TAG", "B_TAG"}[i]
 		entries, e := os.ReadDir(p)
 		must(e)
 		found := storageTag(entries)
+		storageCode = "PAIR_MISMATCH"
 		require(tag == "" || tag == found)
 		tag = found
 		secureNode(path.Join(p, tag), true)
 	}
 	if strings.HasPrefix(tag, blankPrefix) {
+		storageCode = "PAIR_INCOMPLETE"
+		require(storageSub == "" || newIsolated)
 		if consume {
-			for _, p := range storagePaths {
+			for _, p := range roots {
 				d, e := os.Open(p)
 				must(e)
 				fd := int(d.Fd())
@@ -200,14 +230,17 @@ func checkStorage(consume bool) bool {
 		}
 		return true
 	}
-	secureNode("/private/layolink", true)
-	for _, p := range []string{"/data/sync.db", "/data/.layolink-volume", "/private/layolink/master", "/private/layolink/volumes", "/private/layolink/console"} {
+	storageCode = "PAIR_CORE"
+	vaultDir := path.Join(roots[1], "layolink")
+	secureNode(vaultDir, true)
+	for _, p := range []string{path.Join(roots[0], "sync.db"), path.Join(roots[0], ".layolink-volume"), path.Join(vaultDir, "master"), path.Join(vaultDir, "volumes"), path.Join(vaultDir, "console")} {
 		secureNode(p, false)
 	}
-	if _, e := os.Lstat("/private/layolink/admin"); os.IsNotExist(e) {
-		secureNode("/private/layolink/claim-pending", false)
+	storageCode = "PAIR_ADMIN"
+	if _, e := os.Lstat(path.Join(vaultDir, "admin")); os.IsNotExist(e) {
+		secureNode(path.Join(vaultDir, "claim-pending"), false)
 	} else {
-		secureNode("/private/layolink/admin", false)
+		secureNode(path.Join(vaultDir, "admin"), false)
 	}
 	return false
 }

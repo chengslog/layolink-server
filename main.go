@@ -119,6 +119,12 @@ func probe(dir, ip, port string) bool {
 func tlsService(handler http.Handler, cfg *tls.Config, timeout time.Duration) *http.Server {
 	return &http.Server{Handler: handler, TLSConfig: cfg, ReadHeaderTimeout: 8 * time.Second, ReadTimeout: timeout, WriteTimeout: timeout, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0)}
 }
+
+// Set only during synchronous startup. Codes are constants, never OS errors
+// or paths. The default, named-volume layout has no subdirectory.
+var storageCode, storageSub string
+var newIsolated bool
+
 func main() {
 	if len(os.Args) > 1 && directoryCommand(os.Args[1:]) {
 		return
@@ -126,11 +132,15 @@ func main() {
 	stage := "启动身份或目录初始化失败，请核对启动权限及原配对目录 data、private，勿删除数据"
 	defer func() {
 		if recover() != nil {
+			if storageCode != "" {
+				fmt.Fprintln(os.Stderr, "STORAGE", storageCode)
+			}
 			fmt.Fprintln(os.Stderr, "启动失败 · "+stage+"。未降级为明文服务。")
 			os.Exit(1)
 		}
 	}()
 	serviceEntry()
+	storageCode = ""
 	stage = "环境配置，请检查 ADMIN_IP 是否为局域网 IPv4，端口是否正确"
 	ip := os.Getenv("ADMIN_IP")
 	port := env("ADMIN_PORT", "18444")
@@ -144,7 +154,14 @@ func main() {
 		stage = "实际目录未初始化、缺少配对文件或权限不安全，请核对原 data 与 private，勿重新认领"
 		require(data == "/data" && private == "/private/layolink" && os.Getenv("IMPORT_LEGACY") == "")
 		blank = checkStorage(true)
+		if storageSub != "" {
+			data = filepath.Join(data, storageSub)
+			private = filepath.Join("/private", storageSub, "layolink")
+		}
 	} else if len(os.Args) > 1 {
+		if storageSub != "" {
+			private = filepath.Join("/private", storageSub, "layolink")
+		}
 		if os.Args[1] == "probe" && probe(private, ip, port) {
 			return
 		}
@@ -153,12 +170,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	stage = "数据卷不可写或已由另一个实例占用，请使用独立命名卷并停止重复实例"
+	if bound {
+		storageCode = "PAIR_LOCK"
+	}
 	must(os.MkdirAll(data, 0700))
 	lock := lockDir(data)
 	defer lock.Close()
 	stage = "配置卷不可写或安全配置损坏，请检查私有命名卷，勿删除已有卷"
+	if bound {
+		storageCode = "PAIR_VAULT"
+	}
 	v := newVault(private)
 	stage = "数据卷与配置卷不配对，或此项目已有数据。请核对 go_data、go_private，迁移请使用全新项目"
+	if bound {
+		storageCode = "PAIR_BIND"
+	}
 	link := v.bind(data, os.Getenv("IMPORT_LEGACY") == "yes")
 	if bound {
 		if blank {
@@ -175,6 +201,16 @@ func main() {
 		imported = migrate("/legacy", data)
 	}
 	stage = "数据库异常，请检查卷权限、空间及备份"
+	if bound {
+		storageCode = "PAIR_DB"
+	}
+	if storageSub != "" && blank {
+		// A default POSIX ACL takes precedence over umask. Set the creation
+		// mode explicitly before SQLite opens the new database.
+		db, err := os.OpenFile(filepath.Join(data, "sync.db"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		must(err)
+		must(db.Close())
+	}
 	s := openStore(filepath.Join(data, "sync.db"))
 	defer s.Close()
 	if !link.Ready {
@@ -182,6 +218,7 @@ func main() {
 		must(v.save("volumes", link))
 	}
 	migrated := link.Migrated
+	storageCode = ""
 	activity := &activity{}
 	if imported {
 		activity.note("旧卷迁移", "已核验并复制旧数据库，原卷保持只读。")

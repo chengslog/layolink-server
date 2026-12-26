@@ -19,6 +19,7 @@ import tempfile
 import time
 
 from package import render, SOURCE
+from acl import invoke as acl_fixture
 
 PROJECT = "ll-" + secrets.token_hex(6)
 IMAGE = os.environ["LAYOLINK_IMAGE"]
@@ -665,12 +666,34 @@ class Stack:
         self.dc("down", "-v", "--remove-orphans", check=False)
 
 
+def acl_refusals(tmp):
+    for scenario, reason in [("unsafe", "B_ACL_DEFAULT"), ("opaque", "A_ATTR_UNKNOWN"),
+                             ("blocked", "B_TRAVERSE"), ("writable", "A_ROOT_MODE")]:
+        base = tmp / ("ll-acl-" + scenario)
+        base.mkdir()
+        data, private = base / "data", base / "private"
+        sudo("install", "-d", "-m", "0755", data, private)
+        acl_fixture(base, scenario)
+        before = acl_fixture(base, "snapshot")
+        result = subprocess.run([
+            "docker", "run", "--rm", "--network=none", "--pull=never", "--read-only", "--no-healthcheck",
+            "--user=0:0", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+            "--cap-add=CHOWN", "--cap-add=SETGID", "--cap-add=SETUID", "--cap-add=SETPCAP",
+            "-v", f"{data}:/data", "-v", f"{private}:/private", "-e", "ADMIN_IP=192.168.1.20",
+            IMAGE, "start-storage"], capture_output=True, text=True, timeout=20)
+        assert result.returncode == 1 and "STORAGE " + reason in result.stderr, reason
+        assert before == acl_fixture(base, "snapshot") and not list(data.iterdir()) and not list(private.iterdir())
+        assert str(base) not in result.stderr and "认领码" not in result.stdout + result.stderr
+        print("PASS ACL refused before mutation", scenario, reason, flush=True)
+
+
 def bind_cases(tmp, gateway, ca, mode):
-    base = tmp / mode
+    base = tmp / ("ll-acl-" + mode)
     base.mkdir()
     s = Stack(base, gateway, ca, False)
-    single = mode == "single"
-    image = os.environ["UPGRADE_IMAGE"] if mode == "upgrade" else IMAGE
+    nested = mode in ("acl", "simple")
+    single = mode not in ("upgrade", "compat")
+    image = {"upgrade": os.environ["UPGRADE_IMAGE"], "previous": os.environ["PRE_ACL_IMAGE"]}.get(mode, IMAGE)
 
     def configure():
         text = (SOURCE / ("compose.single.yaml" if single else "compose.bind.yaml")).read_text()
@@ -732,7 +755,13 @@ def bind_cases(tmp, gateway, ca, mode):
         for name in ("data", "private", "Apps", "backups"):
             assert binds["/" + name.lower()] == str(base / name)
         s.ip = next(iter(detail["NetworkSettings"]["Networks"].values()))["IPAddress"]
-        fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", s.logs()), 20).group(1)
+        def ready():
+            logs = s.logs()
+            reason = re.search(r"^STORAGE ([A-Z0-9_]+)$", logs, re.M)
+            if reason:
+                raise AssertionError((mode, reason.group(1)))
+            return re.search(r"SHA-256 ([0-9A-F]{64})", logs)
+        fp = eventually(ready, 20).group(1)
         assert not s.fp or fp == s.fp
         s.fp = fp
         if single:
@@ -741,7 +770,8 @@ def bind_cases(tmp, gateway, ca, mode):
             runtime_identity(detail["State"]["Pid"])
         docker("exec", s.id, "/layolink", "probe")
         session = s.admin("session", method="GET")
-        assert session["release"] == ("v1.3.19" if image != IMAGE else os.environ["RELEASE_VERSION"])
+        expected = {"upgrade": "v1.3.19", "previous": "v1.3.20"}.get(mode)
+        assert session["release"] == (expected if image != IMAGE else os.environ["RELEASE_VERSION"])
         assert session["claimed"] == (not fresh)
         s.admin("status", expected=401)
         if not fresh:
@@ -752,13 +782,15 @@ def bind_cases(tmp, gateway, ca, mode):
         s.csrf = s.admin("login", {"password": password})["csrf"]
         assert s.admin("status")["devices"][0]["id"] == "persistent-device"
 
-    def guard():
+    def guard(reason=None):
         result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", s.file, "run",
                                  "--rm", "--no-deps", "layolink" if single else "storage-init"],
                                 capture_output=True, timeout=40)
         out = result.stdout + result.stderr
         assert result.returncode != 0 and any(x.encode() in out for x in ("初始化失败", "实际目录未初始化"))
         assert "认领码".encode() not in out and b"SHA-256" not in out
+        if reason:
+            assert ("STORAGE " + reason).encode() in out, reason
 
     try:
         sudo("install", "-d", "-m", "0755", data, private)
@@ -776,7 +808,24 @@ def bind_cases(tmp, gateway, ca, mode):
         guard()
         assert sudo("stat", "-c", "%u:%g:%a", data) == "0:0:755"
         sudo("unlink", private / ".existing")
+        if nested:
+            acl_fixture(base, mode)
+            parent_state = acl_fixture(base, "snapshot")
+            image = os.environ["PRE_ACL_IMAGE"]
+            configure()
+            guard()
+            assert not list(data.iterdir()) and not list(private.iterdir())
+            assert parent_state == acl_fixture(base, "snapshot")
+            print("PASS pinned v1.3.20 rejected empty ACL pair unchanged", mode, flush=True)
+            image = IMAGE
+            configure()
+            data, private = data / ".layolink-store", private / ".layolink-store"
+            vault = private / "layolink"
         start(True)
+        if nested:
+            acl_fixture(base, "outsider")
+            assert parent_state == acl_fixture(base, "snapshot")
+            print("PASS isolated child denies ACL principal, parent ACL and mode unchanged", mode, flush=True)
         for folder in (data, private, vault):
             assert sudo("stat", "-c", "%u:%g:%a", folder) == "1000:1000:700"
         # An expired first claim must be renewable via restart.
@@ -803,7 +852,7 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         graceful()
         s.dc("down")
         device = device_digest()
-        if mode == "upgrade":
+        if mode in ("upgrade", "previous"):
             single, image = True, IMAGE
             configure()
         start()
@@ -841,6 +890,12 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         guard()
         sudo("chmod", "0700", private)
         assert keys == digest(protected) and prior == digest([admin, db])
+        if nested:
+            sudo("mv", private, base / "held")
+            guard("PAIR_PARTIAL")
+            sudo("mv", base / "held", private)
+            assert parent_state == acl_fixture(base, "snapshot")
+            assert keys == digest(protected) and prior == digest([admin, db])
         print("PASS", mode, "bind Compose fresh, re-claim window, independent login after rebuild, recovery reset, "
               "new login after rebuild, device and keys retained, missing/mixed/unsafe pair rejected", flush=True)
     finally:
@@ -855,7 +910,8 @@ if __name__ == "__main__":
         directory_cases(directory)
         sudo("install", "-d", "-m", "0755", directory / "Apps")
         with bridge(directory) as (gateway, ca):
-            for mode in ("single", "upgrade", "compat"):
+            acl_refusals(directory)
+            for mode in ("acl", "simple", "previous", "single", "upgrade", "compat"):
                 bind_cases(directory, gateway, ca, mode)
             fresh = Stack(directory, gateway, ca, False)
             try:

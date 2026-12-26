@@ -149,6 +149,12 @@ def verify():
         if os.environ["IMAGE_REVISION"] == os.environ["GITHUB_SHA"]:
             compose("down", "-v")
             with tempfile.TemporaryDirectory() as folder:
+                from acl import invoke as acl_fixture
+                folder = str(Path(folder) / "ll-acl-latest")
+                Path(folder).mkdir()
+                subprocess.run(["sudo", "-n", "install", "-d", "-m", "0755",
+                                folder + "/data", folder + "/private"], check=True)
+                acl_fixture(Path(folder), "acl")
                 override = Path(folder) / "isolated.yaml"
                 override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1])
                 def bound(*args):
@@ -164,7 +170,7 @@ def verify():
                     assert {m["Source"] for m in detail["Mounts"]} == {
                         str(Path(folder) / key) for key in ("Apps", "backups", "data", "private")}
                     console_check(cid, mapped_dav=True)
-                    print("PASS fresh single-service bind template :latest with embedded overview version")
+                    print("PASS fresh single-service ACL bind template :latest with embedded overview version")
                 finally:
                     bound("down")
                     subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", folder], check=True)
