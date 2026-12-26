@@ -68,7 +68,8 @@ func (c aclInspection) directPOSIX(keys []string, dir, outer bool, role string, 
 	return phaseReceipt(h.Sum(nil))
 }
 
-// All four inputs must be separate writable local bind roots from one project.
+// All four inputs must be separate local bind roots from one project.
+// Only Apps and backups may be read-only, independently of core storage.
 // The host still owns ancestor and share configuration outside these mounts.
 func managedMounts() phaseReceipt {
 	h := sha256.New()
@@ -83,8 +84,11 @@ func managedMounts() phaseReceipt {
 		must(e)
 		defer unix.Close(fd)
 		id := mountID(fd)
-		require(id != "" && matchingMount(string(table), id, name))
+		require(id != "" && localBind(string(table), id, name, name == "Apps" || name == "backups"))
 		proofField(h, []byte(id))
+		var fs unix.Statfs_t
+		must(unix.Fstatfs(fd, &fs))
+		must(binary.Write(h, binary.LittleEndian, uint64(fs.Flags)&unix.ST_RDONLY))
 		var s unix.Stat_t
 		must(unix.Fstat(fd, &s))
 		key := [2]uint64{uint64(s.Dev), s.Ino}

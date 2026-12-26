@@ -117,7 +117,8 @@ func previewManaged(seal phaseReceipt) {
 }
 
 // Only opt-in enrollment takes the two existing locks and has any mkdir
-// action. Reopen and health cannot create, chown or repair anything here.
+// action on the protected pair. Only a service start can prepare the
+// independent optional mounts. A probe never invokes that code.
 func prepareManaged(mode phaseMode) *os.File {
 	var roots [2]*outerDir
 	if mode == phaseNew {
@@ -145,6 +146,9 @@ func prepareManaged(mode phaseMode) *os.File {
 		}
 		return roots[i].create()
 	})
+	if mode == phaseNew || mode == phaseReopen {
+		prepareManagedOutputs(mode, seal)
+	}
 	return phasePipe(seal)
 }
 

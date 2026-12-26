@@ -206,6 +206,26 @@ if __name__ == "__main__":
     operation = sys.argv[2]
     if operation in ("snapshot", "tree"):
         print(parents(roots, operation == "tree"))
+    elif operation=="output-snapshot":
+        captured=[]
+        for p in (base/"Apps",base/"backups"):
+            st=p.stat()
+            captured.append((st.st_ino,st.st_gid,st.st_mode,sorted((k,os.getxattr(p,k)) for k in os.listxattr(p))))
+        print(hashlib.sha256(repr(captured).encode()).hexdigest())
+    elif operation=="aux-acl":
+        os.setxattr(base/"Apps",ACCESS,acl(uid=1000,perm=5))
+        os.setxattr(base/"backups",ACCESS,acl(uid=1000,perm=7,mask=7))
+    elif operation=="aux-ug":
+        mock_ug(base/"Apps","ug-direct")
+        os.setxattr(base/"backups","user.NTACL",b"not-exported")
+    elif operation=="aux-service":
+        os.setxattr(base/"Apps","user.lab.control",b"@deny")
+    elif operation.startswith("outputs-"):
+        for p in (base/"Apps",base/"backups"):
+            assert not list(p.iterdir()) and p.stat().st_uid==0
+            if operation=="outputs-projected": mock_ug(p,"projected")
+            if operation=="outputs-delegated": os.setxattr(p,DEFAULT,acl(mask=7))
+            if operation=="outputs-native": os.setxattr(p,"user.synthetic_acl",b"opaque")
     elif operation == "dac-control":
         dac_control(roots)
     elif operation == "outsider":

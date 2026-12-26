@@ -45,6 +45,88 @@ def wait_for_claim(container):
     raise TimeoutError("first claim")
 
 
+def session_page(page, url, reload=False):
+    # Check the actual API result used by this document without logging an
+    # authenticated response or looking at a password, cookie or claim code.
+    with page.expect_response(url + "/api/session") as result:
+        page.reload() if reload else page.goto(url)
+    assert result.value.status == 200
+    payload = result.value.json()
+    assert payload["release"] == os.environ["RELEASE_VERSION"]
+    assert payload["version"] == os.environ["IMAGE_REVISION"]
+
+
+def version_position(page, area):
+    selectors = {
+        "auth": ".authbox>.release-label",
+        "sidebar": "aside .foot .release-label",
+        "system": '#view [data-do="about"] .grow small',
+    }
+    label = page.locator(selectors[area])
+    text = "叠应同步 " + os.environ["RELEASE_VERSION"]
+    expect(label).to_have_text(text)
+    expect(label).to_be_visible()
+    expect(page.get_by_text(text, exact=True).filter(visible=True)).to_have_count(1)
+    if area != "sidebar":
+        label.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    assert label.evaluate("""(el, area) => {
+        const r = el.getBoundingClientRect()
+        const css = getComputedStyle(el)
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        if (!top || !el.contains(top) || r.top < 0 || r.left < 0 || r.right > innerWidth ||
+            r.bottom > innerHeight || document.documentElement.scrollWidth > innerWidth ||
+            el.scrollWidth > el.clientWidth + 1 || parseFloat(css.fontSize) < 12 ||
+            css.color !== 'rgb(100, 116, 139)') return false
+        if (area === 'auth' || area === 'sidebar') {
+            const previous = el.previousElementSibling
+            const p = previous.getBoundingClientRect()
+            if (previous.textContent.trim() !== (area === 'auth' ? '仅限局域网管理' : '局域网管理') ||
+                r.top < p.bottom - 1 || r.top > p.bottom + 9) return false
+        }
+        if (area === 'auth') return true
+        const exit = document.querySelector((area === 'system' ? '#view' : 'aside')+' [data-do=logout]')
+        const btn = exit.getBoundingClientRect()
+        if (area === 'system') {
+            return btn.top >= r.bottom && r.bottom <= document.querySelector('.tabbar').getBoundingClientRect().top
+        }
+        return r.right <= btn.left && btn.right <= innerWidth && btn.bottom <= innerHeight &&
+            btn.top >= 0 && exit.contains(document.elementFromPoint(btn.left + btn.width / 2, btn.top + btn.height / 2))
+    }""", area)
+
+
+def version_navigation(page, url):
+    for width, height in ((1280, 760), (820, 550)):
+        page.set_viewport_size({"width": width, "height": height})
+        nav = page.locator("aside nav [data-nav]")
+        assert nav.count() >= 11
+        for item in nav.all():
+            item.click()
+            expect(item).to_have_attribute("aria-current", "page")
+            expect(page.locator("body[aria-busy]")).to_have_count(0)
+            version_position(page, "sidebar")
+        session_page(page, url, True)
+        expect(page.locator("#title")).to_have_text("概览")
+        version_position(page, "sidebar")
+        print("PASS sidebar release and logout across every nav item and reload", width, os.environ["RELEASE_VERSION"])
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 680})
+        for fresh in (False, True):
+            if fresh:
+                session_page(page, url, True)
+            page.locator('.tabbar [data-nav="system"]').click()
+            expect(page.locator("#title")).to_have_text("系统设置")
+            version_position(page, "system")
+            page.locator('#view [data-do="about"]').click()
+            expect(page.locator("#title")).to_have_text("服务信息")
+            expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
+            page.locator('#crumb [data-do="back"]').click()
+            expect(page.locator("#title")).to_have_text("系统设置")
+            version_position(page, "system")
+        print("PASS mobile system release, about, return and reload", width, os.environ["RELEASE_VERSION"])
+    page.locator('.tabbar [data-nav="overview"]').click()
+    expect(page.locator("#title")).to_have_text("概览")
+
+
 def console_check(container, *, mapped_dav=False, managed=False):
     fp, code = wait_for_claim(container)
     docker("exec", container, "/layolink", "probe-nas-managed" if managed else "probe")
@@ -61,7 +143,13 @@ def console_check(container, *, mapped_dav=False, managed=False):
         page = browser.new_page(ignore_https_errors=True, locale="zh-CN")
         page.set_default_timeout(12000)
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
-        page.goto(url)
+        if managed:
+            session_page(page, url)
+            for width in (320, 1280):
+                page.set_viewport_size({"width": width, "height": 800})
+                version_position(page, "auth")
+        else:
+            page.goto(url)
         expect(page.get_by_text("认领管理后台", exact=True)).to_be_visible()
         password = secrets.token_urlsafe(28)
         page.locator('input[name="code"]').fill(code)
@@ -80,6 +168,8 @@ def console_check(container, *, mapped_dav=False, managed=False):
         page.get_by_role("button", name="已保存", exact=True).click()
         expect(recovery).to_have_count(0)
         expect(page.locator("#title")).to_have_text("概览")
+        if managed:
+            version_navigation(page, url)
         # The historical verification-only image predates the overview footer.
         if os.environ["IMAGE_REVISION"] == os.environ["GITHUB_SHA"]:
             footer = page.locator("#view footer.server-version")
@@ -117,6 +207,24 @@ def console_check(container, *, mapped_dav=False, managed=False):
         assert not page.locator('input[type="password"]').count()
         page.locator('button[data-do="logout"]:visible').first.click()
         expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
+        if managed:
+            for width in (1280, 320):
+                page.set_viewport_size({"width": width, "height": 720})
+                session_page(page, url, True)
+                expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
+                version_position(page, "auth")
+                page.locator('[data-do="reset"]').click()
+                version_position(page, "auth")
+                page.locator('[data-do="login"]').click()
+                version_position(page, "auth")
+            page.locator('input[name="password"]').fill(password)
+            page.get_by_role("button", name="登录", exact=True).click()
+            expect(page.locator("#title")).to_have_text("概览")
+            page.locator('.tabbar [data-nav="system"]').click()
+            version_position(page, "system")
+            page.locator('#view [data-do="logout"]').click()
+            expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
+            print("PASS API release on claim, login, reset and mobile login/logout", os.environ["RELEASE_VERSION"], os.environ["IMAGE_REVISION"])
     print("PASS clean Compose startup, TLS fingerprint, Chromium administrator claim, version, session reuse, WebDAV off by default and logout")
 
 
@@ -149,9 +257,9 @@ def managed_check():
                 time.sleep(1)
             else:
                 raise TimeoutError("managed health")
-            assert all(p.is_dir() and p.stat().st_uid == p.stat().st_gid == 0 and
-                       p.stat().st_mode & 0o7777 == 0o755 for p in sources)
-            print("PASS fresh managed single service, four Docker-created roots, claim, cert, health and footer", IMAGE, os.environ["RELEASE_VERSION"])
+            assert all(p.is_dir() and p.stat().st_uid == (0 if i<2 else 1000) and p.stat().st_gid==0 and
+                       p.stat().st_mode & 0o7777 == 0o755 for i,p in enumerate(sources))
+            print("PASS fresh managed single service, automatic optional owners, four Docker-created roots, claim, cert, health and footer", IMAGE, os.environ["RELEASE_VERSION"])
         finally:
             dc("down")
             subprocess.run(["sudo","-n","chown","-R","--no-dereference",f"{os.getuid()}:{os.getgid()}",root],check=True)

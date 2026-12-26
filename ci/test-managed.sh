@@ -12,4 +12,5 @@ git archive HEAD | tar -xf - -C "$tmp"
 python3 ci/managed_translate.py "$tmp"
 docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$SIMULATED_UG_IMAGE" "$tmp"
 python3 -u ci/phase_check.py
+python3 -u ci/managed_outputs_check.py
 python3 -u ci/managed_check.py
