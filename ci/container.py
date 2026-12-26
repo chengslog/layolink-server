@@ -57,7 +57,7 @@ def eventually(condition, seconds=45):
 
 
 @contextmanager
-def bridge(tmp):
+def bridge(tmp, *, managed=False):
     name = PROJECT + "-isolated"
     docker("network", "create", "--internal", "--ipv6", name)
     try:
@@ -68,7 +68,8 @@ def bridge(tmp):
         root = tmp / "root.crt"
         os.environ.update(FIXTURE_IP=ip, FIXTURE_CA=str(root), FIXTURE_NETWORK=name)
         (tmp / "mode").write_text("short")
-        proc = subprocess.Popen([os.environ["GO_SERVER"], "-test.run=^TestIsolatedEdge$", "-test.timeout=9m"],
+        test = "TestManagedEdge" if managed else "TestIsolatedEdge"
+        proc = subprocess.Popen([os.environ["GO_SERVER"], f"-test.run=^{test}$", "-test.timeout=9m"],
                                 env=dict(os.environ, LAYOLINK_EDGE_IP=ip, LAYOLINK_EDGE_DIR=str(tmp)))
         try:
             eventually(lambda: root.is_file() and proc.poll() is None, 15)
@@ -466,7 +467,7 @@ class Stack:
             assert before[key] == after[key]
         print("PASS data-only read-only import, detached legacy mount and reused both Go volumes with existing admin and devices")
 
-    def app_release(self, token):
+    def app_release(self, token, denied=False):
         import io
         import plistlib
         import struct
@@ -493,6 +494,10 @@ class Stack:
                 "Host": "sync.example.test:18443", "Authorization": "Bearer " + publisher,
                 "Content-Type": "multipart/form-data; boundary=" + boundary})
             res = conn.getresponse()
+            if denied:
+                assert res.status >= 500, res.status
+                print("PASS unwritable Apps upload refused", res.status)
+                return
             assert res.status == 201
             release = json.loads(res.read())
         finally:
@@ -510,7 +515,7 @@ class Stack:
         print("PASS publisher, pairing and read tokens isolated, no credentials in disk manifest or logs")
         return latest, package.getvalue()
 
-    def verify_app(self, token, latest, package):
+    def verify_app(self, token, latest, package, *, rotate=True):
         from urllib.parse import urlsplit
         assert self.send("/api/apps/layolink/latest", "GET", {}, 200, token=token) == latest
         for key in ("sourceURL", "downloadURL"):
@@ -532,6 +537,9 @@ class Stack:
                     assert version["size"] == len(package) and version["buildVersion"] == "1"
             finally:
                 conn.close()
+        if not rotate:
+            print("PASS exact HTTPS App archive and feed after recreation, retaining the link for the next recreation")
+            return
         self.admin("apps", {"operation": "rotate"})
         for key in ("sourceURL", "downloadURL"):
             self.send(urlsplit(latest[key]).path, "GET", {}, 404)

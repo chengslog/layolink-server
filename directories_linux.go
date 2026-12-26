@@ -97,10 +97,10 @@ func serviceProbe(dir *os.File) int {
 
 // Cross-check the open file's mount ID, mount root basename and exact
 // destination. Never accept an image directory, a subtree or a remote FS.
-func dedicatedMount(fd int, name string) bool {
+func mountID(fd int) string {
 	info, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(fd))
 	if err != nil {
-		return false
+		return ""
 	}
 	var id string
 	for line := range strings.SplitSeq(string(info), "\n") {
@@ -108,6 +108,11 @@ func dedicatedMount(fd int, name string) bool {
 			id = strings.TrimSpace(v)
 		}
 	}
+	return id
+}
+
+func dedicatedMount(fd int, name string) bool {
+	id := mountID(fd)
 	table, err := os.ReadFile("/proc/self/mountinfo")
 	return err == nil && matchingMount(string(table), id, name)
 }

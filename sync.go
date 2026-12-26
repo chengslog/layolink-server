@@ -137,8 +137,7 @@ func (s store) syncHandler(a *activity) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer handle(w, a)
 		if r.URL.Path == "/health" && r.Method == "GET" {
-			must(s.Ping())
-			send(w, 200, M{"ok": true})
+			s.serveHealth(w)
 			return
 		}
 		check(strings.HasPrefix(r.URL.Path, "/v1/"), 404, "not_found")
@@ -201,4 +200,13 @@ func (s store) syncHandler(a *activity) http.Handler {
 		}
 		send(w, 200, res)
 	})
+}
+
+func (s store) serveHealth(w http.ResponseWriter) {
+	if s.pairValid != nil && !s.pairValid() {
+		send(w, http.StatusServiceUnavailable, M{"ok": false})
+		return
+	}
+	must(s.Ping())
+	send(w, http.StatusOK, M{"ok": true})
 }

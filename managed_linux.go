@@ -1,0 +1,149 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"os"
+	"path"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+func managedMetadata(fd int, keys []string, outer bool, role string) phaseReceipt {
+	return readManagedMetadata(keys, outer, role, func(key string, buf []byte) (int, error) {
+		return unix.Fgetxattr(fd, key, buf)
+	})
+}
+
+// All four inputs must be separate writable local bind roots from one project.
+// The host still owns ancestor and share configuration outside these mounts.
+func managedMounts() phaseReceipt {
+	h := sha256.New()
+	storageCode = "NAS_MOUNTS"
+	table, e := os.ReadFile("/proc/self/mountinfo")
+	must(e)
+	parent := ""
+	seen := map[[2]uint64]bool{}
+	for _, name := range []string{"data", "private", "Apps", "backups"} {
+		target := "/" + strings.ToLower(name)
+		fd, e := unix.Open(target, unix.O_DIRECTORY|unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		must(e)
+		defer unix.Close(fd)
+		id := mountID(fd)
+		require(id != "" && matchingMount(string(table), id, name))
+		proofField(h, []byte(id))
+		var s unix.Stat_t
+		must(unix.Fstat(fd, &s))
+		key := [2]uint64{uint64(s.Dev), s.Ino}
+		require(!seen[key])
+		seen[key] = true
+		must(binary.Write(h, binary.LittleEndian, key))
+		count := 0
+		for line := range strings.SplitSeq(string(table), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 6 {
+				continue
+			}
+			require(!strings.HasPrefix(f[4], target+"/"))
+			if f[4] == target {
+				p := f[2] + ":" + path.Dir(f[3])
+				require(parent == "" || p == parent)
+				parent = p
+				count++
+			}
+		}
+		require(count == 1)
+	}
+	return phaseReceipt(h.Sum(nil))
+}
+
+// Verify real creation, private metadata, read-back, exclusive rename, unlink
+// and directory durability at service identity. Only on empty, fresh children.
+// The test carries no credentials and never targets an existing object.
+func managedWriteProbe(dir *os.File, role string) {
+	storageCode = role + "_FILE_OP"
+	require(os.Geteuid() == 1000 && os.Getegid() == 1000 && managedEnrollment && newIsolated)
+	parent := int(dir.Fd())
+	name := ".check-" + secret(16)
+	must(unix.Mkdirat(parent, name, 0700))
+	child, e := unix.Openat(parent, name, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	must(e)
+	defer unix.Close(child)
+	var d unix.Stat_t
+	must(unix.Fstat(child, &d))
+	require(d.Uid == 1000 && d.Gid == 1000 && d.Mode == unix.S_IFDIR|0700)
+	defer func() {
+		var current unix.Stat_t
+		must(unix.Fstat(child, &current))
+		require(current.Dev == d.Dev && current.Ino == d.Ino)
+		confirmAt(parent, name, child, current)
+		must(unix.Unlinkat(parent, name, unix.AT_REMOVEDIR))
+		must(dir.Sync())
+	}()
+	checkACL(child, true, false, role+"_NEW_DIR")
+	storageCode = role + "_FILE_OP"
+	src, dst := "check", "renamed"
+	fd, e := unix.Openat(child, src, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	must(e)
+	defer unix.Close(fd)
+	var f unix.Stat_t
+	must(unix.Fstat(fd, &f))
+	require(f.Uid == 1000 && f.Gid == 1000 && f.Mode == unix.S_IFREG|0600 && f.Nlink == 1 && f.Dev == d.Dev)
+	defer func() {
+		var current unix.Stat_t
+		must(unix.Fstat(fd, &current))
+		require(current.Dev == f.Dev && current.Ino == f.Ino && current.Nlink == 1)
+		confirmAt(child, src, fd, current)
+		must(unix.Unlinkat(child, src, 0))
+		must(unix.Fsync(child))
+	}()
+	checkACL(fd, false, false, role+"_NEW_FILE")
+	storageCode = role + "_FILE_OP"
+	n, e := unix.Write(fd, []byte{42})
+	must(e)
+	require(n == 1)
+	must(unix.Fsync(fd))
+	var current unix.Stat_t
+	must(unix.Fstat(fd, &current))
+	confirmAt(child, src, fd, current)
+	must(unix.Renameat2(child, src, child, dst, unix.RENAME_NOREPLACE))
+	src = dst
+	must(unix.Fsync(child))
+	r, e := unix.Openat(child, src, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	must(e)
+	defer unix.Close(r)
+	must(unix.Fstat(fd, &current))
+	confirmAt(child, src, r, current)
+	var buf [2]byte
+	n, e = unix.Read(r, buf[:])
+	must(e)
+	require(n == 1 && buf[0] == 42)
+}
+
+// Rebuilt pairs receive the same metadata screening on ancillary private
+// files as on the core. Only the marker and the vault may be subdirectories.
+// Reject links, aliases, special nodes and unexpected nesting before opening
+// the application database or the vault. No existing inode is modified.
+func managedTree(p, tag, role string, private bool) {
+	entries, e := storageEntries(p)
+	must(e)
+	for _, entry := range entries {
+		storageCode = role + "_TREE"
+		name := entry.Name()
+		file := path.Join(p, name)
+		if entry.IsDir() {
+			require(name == tag || private && name == "layolink")
+			secureNode(file, true)
+			if name == tag {
+				children, e := storageEntries(file)
+				must(e)
+				require(len(children) == 0)
+			} else {
+				managedTree(file, "", role, false)
+			}
+			continue
+		}
+		secureNode(file, false)
+	}
+}
