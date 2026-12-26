@@ -18,6 +18,10 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Verify immutable historical images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,12 +42,7 @@ jobs:
           CGO_ENABLED=0 go test -c -ldflags="-X $pkg.revision=$GITHUB_SHA -X $pkg.releaseVersion=$RELEASE_VERSION" -o "$GO_SERVER" .
           sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
-          PYTHONPATH=ci python3 -u - <<'PY'
-          from container import Path, tempfile, bridge, acl_refusals, bind_cases
-          with tempfile.TemporaryDirectory() as tmp:
-              base=Path(tmp)
-              with bridge(base) as (gateway,ca):
-                  acl_refusals(base)
-                  for mode in ("acl","simple","previous","single","upgrade","compat"):
-                      bind_cases(base,gateway,ca,mode)
-          PY
+          mkdir "$RUNNER_TEMP/prior"
+          git archive bc8dcb73b59f3f79e6e720c05138f62905a73018 -- server.mjs exchange.mjs handoff.mjs tls.mjs | tar -x -C "$RUNNER_TEMP/prior"
+          export PRIOR_SERVER=$RUNNER_TEMP/prior/server.mjs
+          python3 -u ci/container.py
