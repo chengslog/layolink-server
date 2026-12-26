@@ -205,7 +205,7 @@ function shell(){
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
  <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
  <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
- </nav><div class="foot">${icon('security',17)}<div class="grow">局域网管理<small>${esc(release)}</small></div>${iconBtn('退出登录','logout','logout')}</div></aside>
+ </nav><div class="foot">${icon('security',17)}<div class="grow">局域网管理</div>${iconBtn('退出登录','logout','logout')}</div></aside>
  <div class="main"><header><div class="headerInner">
  <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('刷新状态','refresh','refresh')}</div>
  </div></header><div class="content"><div id="view"></div></div></div>
@@ -277,6 +277,9 @@ function issueRows(items){
  return items.map(x=>line(x.ic,x.name,x.sub,x.action,'',x.tone)).join('')
 }
 function overview(){
+ return overviewContent()+`<footer class="server-version">服务端版本 ${esc(release)}</footer>`
+}
+function overviewContent(){
  const c=state.certificate, devices=active(), first=!certified(c)&&!devices.length&&!state.last, needDevice=certified(c)&&!devices.length
  if(first||needDevice){
   const wait=first&&c.configured
@@ -624,9 +627,15 @@ document.addEventListener('submit',async e=>{
  }
  finally{busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
+function serverVersion(tag,revision){
+ const usable=value=>value&&!/^(development|latest|unknown)$/i.test(value)
+ if(usable(tag))return tag
+ if(!usable(revision))return '开发构建'
+ return /^[a-f0-9]{40}$/i.test(revision)?revision.slice(0,12):revision
+}
 async function boot(){
  try{
-  const s=await api('session');version=s.version;release=s.release&&s.release!=='development'?s.release:version==='development'?'测试版本':version.slice(0,7);csrf=s.csrf
+  const s=await api('session');version=(s.version||'').trim();release=serverVersion(s.release?.trim(),version);csrf=s.csrf
   if(csrf){window.history.replaceState({entry:current.id},'');await refresh(true)}
   else auth(s.claimed?'login':'claim')
  }catch(e){app.innerHTML=`<div class="empty"><h2>无法连接管理服务</h2><p>${esc(e.message)}</p><a href="/">重新连接</a></div>`}

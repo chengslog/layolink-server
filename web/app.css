@@ -162,7 +162,7 @@ button.full{width:100%}
 .row:empty{display:none}
 .flat,.card,.stack,.grid,.grid>*,section,.line,form>*{min-width:0}
 .foot{display:flex;align-items:center;gap:9px;padding:12px 7px 12px 14px;font-size:13px;color:var(--text)}
-.foot small{font-size:11px;margin:3px 0 0}
+.server-version{text-align:center;font-size:13px;color:var(--neutral);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .foot>svg{color:var(--muted)}
 aside .navitem{min-height:42px}
 aside nav h2{margin-top:20px}

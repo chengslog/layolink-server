@@ -78,6 +78,21 @@ def console_check(container):
         page.get_by_role("button", name="已保存", exact=True).click()
         expect(recovery).to_have_count(0)
         expect(page.locator("#title")).to_have_text("概览")
+        # The historical verification-only image predates the overview footer.
+        if os.environ["IMAGE_REVISION"] == os.environ["GITHUB_SHA"]:
+            footer = page.locator("#view footer.server-version")
+            for width in (320, 1280):
+                page.set_viewport_size({"width": width, "height": 800})
+                expect(footer).to_have_text("服务端版本 " + os.environ["RELEASE_VERSION"])
+                expect(footer).to_be_visible()
+                footer.scroll_into_view_if_needed()
+                assert footer.evaluate("""el => {
+                    const r = el.getBoundingClientRect()
+                    const nav = document.querySelector('.tabbar')
+                    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 &&
+                        r.bottom <= (nav.offsetHeight ? nav.getBoundingClientRect().top : innerHeight)
+                }""")
+                print("PASS overview footer", width, os.environ["RELEASE_VERSION"], os.environ["IMAGE_REVISION"])
         page.locator('button[data-do="about"]:visible').first.click()
         expect(page.locator("#view")).to_contain_text(os.environ["RELEASE_VERSION"])
         expect(page.get_by_text(os.environ["IMAGE_REVISION"][:12], exact=True)).to_be_visible()

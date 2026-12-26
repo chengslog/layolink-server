@@ -193,6 +193,12 @@ def exercise(browser, info, directory, screenshots):
     act("overview")
     expect(page.locator(".numbers strong").first).to_have_text("2")
     expect(page.locator('.device-row [data-presence="online"]')).to_have_count(3)
+    if os.getenv("RELEASE_VERSION"):
+        expect(page.locator("#view footer.server-version")).to_have_text("服务端版本 " + os.environ["RELEASE_VERSION"])
+    revision = "0123456789abcdef" * 2 + "01234567"
+    for tag in (None, "development", "latest"):
+        assert page.evaluate("([tag, rev]) => serverVersion(tag, rev)", [tag, revision]) == revision[:12]
+    assert page.evaluate("serverVersion('', 'build-123456')") == "build-123456"
     shot("05-overview")
 
     def size(width=430, height=932):
