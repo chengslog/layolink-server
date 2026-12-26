@@ -46,10 +46,11 @@ a{color:var(--link);text-underline-offset:3px}
 .actions{justify-content:flex-end;margin-top:18px}
 .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:100vh}
-aside{display:flex;flex-direction:column;position:sticky;top:0;background:var(--surface);height:100dvh;border-right:1px solid var(--border);padding:18px 12px 16px;overflow:auto;box-shadow:1px 0 0 #0f172a05}
+aside{display:flex;flex-direction:column;position:sticky;top:0;background:var(--surface);height:100dvh;border-right:1px solid var(--border);padding:18px 12px 16px;overflow:hidden;box-shadow:1px 0 0 #0f172a05}
 .brand{justify-content:center;margin-bottom:14px;padding:2px 4px 14px;border-bottom:1px solid var(--divider)}
 .brand img{display:block;width:100%;max-width:184px;height:auto;max-height:76px;object-fit:contain}
-nav{display:grid;margin-bottom:32px}
+aside .brand,aside nav>*,.foot,.foot button{flex:none}
+aside nav{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin-bottom:14px}
 nav h2{font-size:12px;color:#64748b;letter-spacing:.08em;margin:16px 10px 6px;font-weight:600}
 .navitem{justify-content:flex-start;border:none;font-size:14px;font-weight:500;color:var(--text);padding:8px 11px;gap:10px;min-height:38px;margin:2px 0;box-shadow:none}
 .navitem svg{color:var(--muted)}
@@ -116,6 +117,8 @@ input[type=checkbox]{accent-color:var(--accent);height:16px;width:16px;flex-shri
 .authform h2+p{margin-top:-9px}
 .authform .primary{margin-top:4px}
 .private{justify-content:center;gap:6px;margin-top:15px}
+.release-label{font-size:12px;line-height:1.5;margin-top:2px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.authbox>.release-label{text-align:center}
 dialog{margin:auto;width:min(460px,calc(100% - 32px));padding:22px;border:1px solid var(--border);border-radius:var(--radius-card);color:inherit;box-shadow:0 24px 80px #0f172a33;max-height:90svh;overscroll-behavior:contain}
 dialog::backdrop{background:#0f172a66;backdrop-filter:blur(2px)}
 dialog>.top{margin-bottom:15px}
@@ -327,6 +330,13 @@ input[readonly]{background:var(--subtle)}
   grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);column-gap:24px;align-items:start
  }
  .service-form .card>.top,.service-form .card>.check{grid-column:1/-1}
+}
+@media(min-width:761px) and (max-height:840px){
+ aside{padding-block:12px}
+ aside .brand{padding-bottom:10px;margin-bottom:9px}
+ aside .brand img{max-height:60px}
+ aside nav h2{margin:12px 10px 4px}
+ aside .navitem{min-height:37px;padding-block:6px;margin-block:1px}
 }
 @media(max-width:1040px){
  :root{--pad:18px;--space:16px}

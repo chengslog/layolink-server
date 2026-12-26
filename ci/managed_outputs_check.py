@@ -17,7 +17,12 @@ def scenario(base, network, gateway, name, apps_status, backup_status):
     base.mkdir()
     roots = [base / n for n in ("data", "private", "Apps", "backups")]
     data, private, apps, backups = roots
-    sudo("install", "-d", "-m", "0755", *roots)
+    owned = {"owned-apps": apps, "owned-backups": backups}.get(name)
+    sudo("install", "-d", "-m", "0755", *(p for p in roots if p != owned))
+    if owned:
+        # Existing private service directory, intentionally not even listable by
+        # the restricted startup identity. No permission changes after creation.
+        sudo("install", "-d", "-m", "0700", "-o", "1000", "-g", "1000", owned)
     s = ManagedStack.__new__(ManagedStack)
     s.gateway, s.file, s.csrf, s.cookie = gateway, base / "compose.yaml", "", ""
     image = SIM if name in ("space", "quota", "ug", "service") else IMAGE
@@ -25,7 +30,9 @@ def scenario(base, network, gateway, name, apps_status, backup_status):
         "ghcr.io/chengslog/layolink-server:latest", image).replace("pull_policy: always", "pull_policy: never")
     lock = None
     held = None
-    if name in ("hidden", "existing"):
+    if owned:
+        assert sudo("stat", "-c", "%u:%g:%a", owned) == "1000:1000:700"
+    elif name in ("hidden", "existing"):
         dest = apps if name == "hidden" else backups
         held = dest / (".hidden" if name == "hidden" else "existing")
         sudo("install", "-m", "0644", SOURCE / "go.mod", held)
@@ -76,15 +83,16 @@ def scenario(base, network, gateway, name, apps_status, backup_status):
         s.fp = eventually(ready, 20).group(1)
         logs = s.logs()
         statuses = dict(re.findall(r"^AUX (APPS|BACKUPS) ([A-Z0-9_]+)$", logs, re.M))
-        assert statuses == {"APPS": apps_status, "BACKUPS": backup_status}, (name, statuses)
+        expected = {"APPS": apps_status, "BACKUPS": backup_status}
+        assert statuses == {k: v for k, v in expected.items() if v != "UNCHANGED"}, (name, statuses)
         assert all(x not in logs for x in ("not-exported", "user.lab", "LAB_FORBIDDEN", str(base)))
         assert before == fixture(base, "output-snapshot")
         for p, code in ((apps, apps_status), (backups, backup_status)):
-            assert p.stat().st_uid == (1000 if code == "OWNER_READY" else 0)
+            assert p.stat().st_uid == (1000 if code in ("OWNER_READY", "UNCHANGED") else 0)
         assert "AUX " not in docker("exec", s.id, "/layolink", "probe-nas-managed")
         claim = re.search(r"一次性认领码 ([0-9A-F]{24})", logs).group(1)
         s.csrf = s.admin("claim", {"code": claim, "password": secrets.token_urlsafe(28)})["csrf"]
-        if apps_status == "OWNER_READY":
+        if apps_status in ("OWNER_READY", "UNCHANGED"):
             admin_upload(s, 201)
             assert len(s.admin("status")["apps"]["versions"]) == 1
         else:
@@ -92,11 +100,11 @@ def scenario(base, network, gateway, name, apps_status, backup_status):
             admin_upload(s, 503, {"error": "apps_write", "failure": {"step": "stage", "reason": reason}})
             assert not s.admin("status")["apps"]["versions"]
         plan = {"operation": "save", "revision": 0, "at": "03:00", "keep": 2, "pass": secrets.token_urlsafe(28)}
-        if backup_status not in ("OWNER_READY", "OWNER_KEPT"):
+        if backup_status not in ("OWNER_READY", "OWNER_KEPT", "UNCHANGED"):
             reason = "readonly" if backup_status == "READONLY" else "denied"
             assert s.admin("schedule", plan, expected=422) == {
                 "error": "schedule_write", "failure": {"step": "probe_create", "reason": reason}}
-        elif name in ("hidden", "acl"):
+        elif owned or name in ("hidden", "acl"):
             s.admin("schedule", plan)
             def complete():
                 status = s.admin("status")["schedule"]
@@ -131,6 +139,7 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(prefix="managed-optional-") as tmp:
             for name, apps, backups in (
                 ("wrong-parent", "REJECT", None), ("link", "REJECT", None), ("alias", "REJECT", None),
+                ("owned-apps", "UNCHANGED", "OWNER_READY"), ("owned-backups", "OWNER_READY", "UNCHANGED"),
                 ("hidden", "NONEMPTY_KEPT", "OWNER_READY"), ("existing", "OWNER_READY", "NONEMPTY_KEPT"),
                 ("ro-apps", "READONLY", "OWNER_READY"), ("ro-backups", "OWNER_READY", "READONLY"),
                 ("acl", "ACL_REVIEW", "OWNER_KEPT"), ("busy", "BUSY", "OWNER_READY"),

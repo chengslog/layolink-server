@@ -102,6 +102,8 @@ const button=(label,action,ico='',cls='')=>`<button type="button" class="${cls}"
 const badge=(text,kind='')=>`<span class="badge ${kind}">${esc(text)}</span>`
 const primary=label=>`${errorBox}<button type="submit" class="primary">${label}</button>`
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
+const releaseText=()=>'叠应同步 '+release
+const releaseLabel=()=>`<small class="release-label">${esc(releaseText())}</small>`
 function auth(mode){
  const claim=mode==='claim',reset=mode==='reset'
  app.innerHTML=`<section class="auth"><div class="authbox"><div class="joinBrand"><img src="/logo-vertical.svg?v=2" alt="叠应同步"></div>
@@ -109,7 +111,7 @@ function auth(mode){
  <p>${claim?'请在绿联 Docker 容器日志中查找一次性认领码，并核对管理证书指纹。有效期为 15 分钟。':reset?'输入上次保存的恢复码。重置后原会话全部退出，将生成新的恢复码。':'使用此 NAS 上创建的管理密码登录。'}</p>
  ${claim||reset?field(claim?'一次性认领码':'恢复码','code','password','required autocomplete="one-time-code"')+newPass(claim?'设置管理密码':'新管理密码','password')+repeatPass():password()}
  ${primary(claim?'认领并登录':reset?'重置并登录':'登录')}
- ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','text')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small></div></section>`
+ ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','text')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
 }
 function closeModal(){clearTimeout(secretTimer);if(modal.open)modal.close();modal.replaceChildren()}
 modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
@@ -215,7 +217,7 @@ function shell(){
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
  <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
  <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
- </nav><div class="foot">${icon('security',17)}<div class="grow">局域网管理</div>${iconBtn('退出登录','logout','logout')}</div></aside>
+ </nav><div class="foot">${icon('security',17)}<div class="grow"><span>局域网管理</span>${releaseLabel()}</div>${iconBtn('退出登录','logout','logout')}</div></aside>
  <div class="main"><header><div class="headerInner">
  <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('刷新状态','refresh','refresh')}</div>
  </div></header><div class="content"><div id="view"></div></div></div>
@@ -403,7 +405,7 @@ async function appOperation(op){
 
 function system(){
  return stack(block(line('apps','应用管理','叠应 · 私有更新源','apps')+line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
- block(line('security','管理安全','','security')+line('about','服务信息','版本与数据存储位置','about','<small>'+esc(release)+'</small>'))+button('退出登录','logout','','full ghost'))
+ block(line('security','管理安全','','security')+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost'))
 }
 function databaseSize(bytes){
  if(!Number.isFinite(bytes)||bytes<=0)return ''

@@ -245,6 +245,19 @@ def bind_cases(tmp, gateway, ca, mode):
                                   timeout=25,capture_output=True)
             assert check.returncode==1 and b"AUX " not in check.stdout+check.stderr
             still_original()
+            # Mismatched *database* with valid marker names must not be
+            # enough to authorize a metadata change on either output.
+            original_db=data/"sync.db"
+            saved_db=base/"old-db"
+            sudo("mv",original_db,saved_db)
+            try:
+                sudo("cp","--preserve=all",saved_db,original_db)
+                sudo("python3","-I","-c","import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('UPDATE layolink_storage SET binding=lower(hex(randomblob(32)))'); db.commit(); db.close()",original_db)
+                guard("PAIR_DB")
+                still_original()
+            finally:
+                sudo("mv",original_db,base/"unrelated-db")
+                sudo("mv",saved_db,original_db)
             mark=sudo("find",private,"-maxdepth","1","-name",".layolink-new-*")
             wrong=private/(".layolink-new-"+secrets.token_hex(16))
             sudo("mv",mark,wrong)
@@ -253,7 +266,7 @@ def bind_cases(tmp, gateway, ca, mode):
                 still_original()
             finally:
                 sudo("mv",wrong,mark)
-            print("PASS valid-pair health and mismatched-pair reopen never changed the two optional roots",flush=True)
+            print("PASS valid-pair health, wrong DB and mismatched-pair reopen never changed the two optional roots",flush=True)
             start()
             login(s.password)
             assert initial==sudo("sha256sum",*stable)

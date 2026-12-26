@@ -229,32 +229,37 @@ func prepareManagedOutput(name string, mounts phaseReceipt, ready func() bool) (
 	}()
 	require(name == "Apps" || name == "backups")
 	target := "/" + strings.ToLower(name)
-	fd, e := unix.Open(target, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	// O_PATH lets us leave a private service-owned directory (e.g. 0700)
+	// alone even when the bootstrap identity cannot list it.
+	probeFD, e := unix.Open(target, unix.O_DIRECTORY|unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return outputReason(outputError(e))
 	}
-	dir := os.NewFile(uintptr(fd), "output")
-	defer dir.Close()
+	pinnedPath := os.NewFile(uintptr(probeFD), "output")
+	defer pinnedPath.Close()
 	var fs unix.Statfs_t
-	must(unix.Fstatfs(fd, &fs))
+	must(unix.Fstatfs(probeFD, &fs))
 	if fs.Flags&unix.ST_RDONLY != 0 {
 		return "READONLY"
 	}
-	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return "BUSY"
-	}
 	var pinned unix.Stat_t
-	must(unix.Fstat(fd, &pinned))
+	must(unix.Fstat(probeFD, &pinned))
 	if pinned.Uid == 1000 {
 		return ""
 	}
 	if pinned.Uid != 0 || pinned.Gid != 0 || pinned.Mode != unix.S_IFDIR|0755 {
 		return "OWNER_KEPT"
 	}
-	probeFD, e := unix.Openat(fd, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	must(e)
-	pinnedPath := os.NewFile(uintptr(probeFD), "output")
-	defer pinnedPath.Close()
+	fd, e := unix.Openat(probeFD, ".", unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return outputReason(outputError(e))
+	}
+	dir := os.NewFile(uintptr(fd), "output")
+	defer dir.Close()
+	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return "BUSY"
+	}
+	confirmAt(unix.AT_FDCWD, target, fd, pinned)
 	var last unix.Stat_t
 	reason := "REVIEW"
 	inspect := func(uid uint32) (unix.Stat_t, bool) {
