@@ -667,33 +667,46 @@ class Stack:
 
 
 def acl_refusals(tmp):
-    for scenario, reason in [("unsafe", "B_ACL_DEFAULT"), ("opaque", "A_ATTR_UNKNOWN"),
-                             ("blocked", "B_TRAVERSE"), ("writable", "A_ROOT_MODE")]:
+    for scenario, reason in [("unsafe", "B_OUT_ACL_DEFAULT"), ("opaque", "A_OUT_ATTR_UNKNOWN"),
+                             ("blocked", "B_OUT_TRAVERSE"), ("writable", "A_ROOT_MODE"),
+                             ("other-side", "B_OUT_ATTR_UNKNOWN"), ("partial", "PAIR_PARTIAL"),
+                             ("child-a", "A_IN_ATTR_UNKNOWN"), ("child-b", "B_IN_ATTR_UNKNOWN"),
+                             ("unmarked", "A_TAG")]:
         base = tmp / ("ll-acl-" + scenario)
         base.mkdir()
         data, private = base / "data", base / "private"
         sudo("install", "-d", "-m", "0755", data, private)
         acl_fixture(base, scenario)
-        before = acl_fixture(base, "snapshot")
-        result = subprocess.run([
-            "docker", "run", "--rm", "--network=none", "--pull=never", "--read-only", "--no-healthcheck",
-            "--user=0:0", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-            "--cap-add=CHOWN", "--cap-add=SETGID", "--cap-add=SETUID", "--cap-add=SETPCAP",
-            "-v", f"{data}:/data", "-v", f"{private}:/private", "-e", "ADMIN_IP=192.168.1.20",
-            IMAGE, "start-storage"], capture_output=True, text=True, timeout=20)
-        assert result.returncode == 1 and "STORAGE " + reason in result.stderr, reason
-        assert before == acl_fixture(base, "snapshot") and not list(data.iterdir()) and not list(private.iterdir())
-        assert str(base) not in result.stderr and "认领码" not in result.stdout + result.stderr
+        before = acl_fixture(base, "tree")
+        old = {"opaque": "A_ATTR_UNKNOWN", "other-side": "B_ATTR_UNKNOWN",
+               "child-a": "A_ATTR_UNKNOWN", "child-b": "B_ATTR_UNKNOWN"}.get(scenario)
+        for image, expected in [(os.environ["ACL_IMAGE"], old), (IMAGE, reason)]:
+            if not expected:
+                continue
+            result = subprocess.run([
+                "docker", "run", "--rm", "--network=none", "--pull=never", "--read-only", "--no-healthcheck",
+                "--user=0:0", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+                "--cap-add=CHOWN", "--cap-add=SETGID", "--cap-add=SETUID", "--cap-add=SETPCAP",
+                "-v", f"{data}:/data", "-v", f"{private}:/private", "-e", "ADMIN_IP=192.168.1.20",
+                image, "start-storage"], capture_output=True, text=True, timeout=20)
+            assert result.returncode == 1 and "STORAGE " + expected + "\n" in result.stderr, expected
+            assert before == acl_fixture(base, "tree")
+            assert str(base) not in result.stderr and "认领码" not in result.stdout + result.stderr
+            if image != IMAGE:
+                print("PASS pinned v1.3.21", scenario, expected, flush=True)
         print("PASS ACL refused before mutation", scenario, reason, flush=True)
+        # Release only this synthetic fixture to the runner for cleanup.
+        sudo("chown", "-R", f"{os.getuid()}:{os.getgid()}", base)
 
 
 def bind_cases(tmp, gateway, ca, mode):
     base = tmp / ("ll-acl-" + mode)
     base.mkdir()
     s = Stack(base, gateway, ca, False)
-    nested = mode in ("acl", "simple")
+    nested = mode in ("acl", "simple", "acl-upgrade")
     single = mode not in ("upgrade", "compat")
-    image = {"upgrade": os.environ["UPGRADE_IMAGE"], "previous": os.environ["PRE_ACL_IMAGE"]}.get(mode, IMAGE)
+    image = {"upgrade": os.environ["UPGRADE_IMAGE"], "previous": os.environ["PRE_ACL_IMAGE"],
+             "acl-upgrade": os.environ["ACL_IMAGE"]}.get(mode, IMAGE)
 
     def configure():
         text = (SOURCE / ("compose.single.yaml" if single else "compose.bind.yaml")).read_text()
@@ -770,7 +783,7 @@ def bind_cases(tmp, gateway, ca, mode):
             runtime_identity(detail["State"]["Pid"])
         docker("exec", s.id, "/layolink", "probe")
         session = s.admin("session", method="GET")
-        expected = {"upgrade": "v1.3.19", "previous": "v1.3.20"}.get(mode)
+        expected = {"upgrade": "v1.3.19", "previous": "v1.3.20", "acl-upgrade": "v1.3.21"}.get(mode)
         assert session["release"] == (expected if image != IMAGE else os.environ["RELEASE_VERSION"])
         assert session["claimed"] == (not fresh)
         s.admin("status", expected=401)
@@ -817,7 +830,7 @@ def bind_cases(tmp, gateway, ca, mode):
             assert not list(data.iterdir()) and not list(private.iterdir())
             assert parent_state == acl_fixture(base, "snapshot")
             print("PASS pinned v1.3.20 rejected empty ACL pair unchanged", mode, flush=True)
-            image = IMAGE
+            image = os.environ["ACL_IMAGE"] if mode == "acl-upgrade" else IMAGE
             configure()
             data, private = data / ".layolink-store", private / ".layolink-store"
             vault = private / "layolink"
@@ -852,7 +865,7 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         graceful()
         s.dc("down")
         device = device_digest()
-        if mode in ("upgrade", "previous"):
+        if mode in ("upgrade", "previous", "acl-upgrade"):
             single, image = True, IMAGE
             configure()
         start()
@@ -911,7 +924,7 @@ if __name__ == "__main__":
         sudo("install", "-d", "-m", "0755", directory / "Apps")
         with bridge(directory) as (gateway, ca):
             acl_refusals(directory)
-            for mode in ("acl", "simple", "previous", "single", "upgrade", "compat"):
+            for mode in ("acl", "simple", "acl-upgrade", "previous", "single", "upgrade", "compat"):
                 bind_cases(directory, gateway, ca, mode)
             fresh = Stack(directory, gateway, ca, False)
             try:

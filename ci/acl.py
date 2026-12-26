@@ -17,12 +17,20 @@ def acl(uid=ROLE, perm=7, mask=5):
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *e) for e in entries)
 
 
-def parents(roots):
+def parents(roots, children=False):
     result = []
     for root in roots:
         s = root.stat()
         attrs = sorted((k, os.getxattr(root, k)) for k in os.listxattr(root))
         result.append((s.st_ino, s.st_mode, s.st_uid, s.st_gid, attrs))
+        child = root / ".layolink-store"
+        if children:
+            result.append(sorted(os.listdir(root)))
+        if children and child.exists():
+            c = child.stat()
+            result.append((c.st_ino, c.st_uid, c.st_gid, c.st_mode, c.st_ctime_ns,
+                           sorted((k, os.getxattr(child, k)) for k in os.listxattr(child)),
+                           sorted(os.listdir(child))))
     return hashlib.sha256(repr(result).encode()).hexdigest()
 
 
@@ -53,6 +61,8 @@ def prepare(roots, scenario):
             os.setxattr(p, DEFAULT, acl(mask=7))
         elif scenario == "opaque" and p == roots[0]:
             os.setxattr(p, "user.unknown_acl", b"synthetic")
+        elif scenario == "other-side" and p == roots[1]:
+            os.setxattr(p, "user.opaque", b"synthetic")
         elif scenario == "blocked" and p == roots[1]:
             os.setxattr(p, ACCESS, acl(uid=1000, perm=4))
         elif scenario == "writable" and p == roots[0]:
@@ -65,6 +75,18 @@ def prepare(roots, scenario):
             os.setxattr(p, ACCESS, acl())
 
 
+    if scenario in ("child-a", "child-b", "partial", "unmarked"):
+        for i, p in enumerate(roots):
+            if scenario == "partial" and i == 1:
+                continue
+            child = p / ".layolink-store"
+            child.mkdir(mode=0o700)
+            if scenario == "child-" + ("a", "b")[i]:
+                os.setxattr(child, "user.unknown_acl", b"synthetic")
+            if scenario != "partial":
+                os.chown(child, 1000, 1000)
+
+
 def invoke(base, action):
     return subprocess.check_output(["sudo", "-n", "python3", "-I", __file__, str(base), action],
                                    text=True, stderr=subprocess.PIPE).strip()
@@ -75,8 +97,8 @@ if __name__ == "__main__":
     assert base.name.startswith("ll-acl-") and os.getuid() == 0
     roots = [base / name for name in ("data", "private")]
     operation = sys.argv[2]
-    if operation == "snapshot":
-        print(parents(roots))
+    if operation in ("snapshot", "tree"):
+        print(parents(roots, operation == "tree"))
     elif operation == "outsider":
         outsider(roots)
     else:

@@ -158,7 +158,7 @@ func (d *outerDir) verify() {
 	// Group-class mode bits mirror the POSIX ACL mask. No other principal
 	// may rename/replace the new child, including via a named ACL entry.
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0755)
-	attrs, inherited := checkACL(fd, true, true, d.role)
+	attrs, inherited := checkACL(fd, true, true, d.role+"_OUT")
 	storageCode = d.role + "_ROOT_CHANGED"
 	if d.state.Ino != 0 {
 		require(s.Dev == d.state.Dev && s.Ino == d.state.Ino && s.Ctim == d.state.Ctim &&
@@ -190,7 +190,7 @@ func (d *outerDir) create() {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, d.role)
+	_, inherited := checkACL(child, true, false, d.role+"_NEW")
 	storageCode = d.role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
 	// The only ownership change is on our freshly created, pinned child.
@@ -274,7 +274,7 @@ func verifyOuter(i int) {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 1000 && s.Gid == 1000 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, role)
+	_, inherited := checkACL(child, true, false, role+"_IN")
 	storageCode = role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
 	d.verify()
