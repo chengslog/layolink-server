@@ -29,6 +29,7 @@ type login struct {
 	expires, idle time.Time
 }
 type console struct {
+	bound      bool
 	host       string
 	s          store
 	v          vault
@@ -290,6 +291,9 @@ func (c *console) setPassword(password string) string {
 	u := administrator{Salt: secret(16), Recovery: hash(recovery)}
 	u.Password = derive(password, []byte(u.Salt))
 	must(c.v.save("admin", u))
+	if c.bound && c.v.exists("claim-pending") {
+		must(os.Remove(filepath.Join(c.v.dir, "claim-pending")))
+	}
 	c.user = u
 	c.sessions = map[string]login{}
 	c.claimHash = ""

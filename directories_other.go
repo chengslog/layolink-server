@@ -4,6 +4,8 @@ package main
 
 import "fmt"
 
+func checkStorage(bool) bool { panic("Linux only") }
+
 func directoryCommand(args []string) bool {
 	if args[0] != "init-directories" {
 		return false

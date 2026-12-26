@@ -16,6 +16,16 @@ import (
 
 // No environment-supplied paths, shell or access to the service's vault.
 func directoryCommand(args []string) bool {
+	if len(args) == 1 {
+		switch args[0] {
+		case "init-storage":
+			storageInit()
+			return true
+		case "check-storage", "mark-storage":
+			storageChild(args[0] == "mark-storage")
+			return true
+		}
+	}
 	if args[0] == "probe-directory" {
 		os.Exit(probeDirectory())
 	}

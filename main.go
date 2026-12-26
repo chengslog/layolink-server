@@ -136,7 +136,13 @@ func main() {
 	require(e == nil && p > 1024 && p < 65536 && p != 8443 && lanIPv4(ip))
 	data := env("DATA_DIR", "/data")
 	private := filepath.Join(env("PRIVATE_DIR", "/private"), "layolink")
-	if len(os.Args) > 1 {
+	bound := len(os.Args) == 2 && os.Args[1] == "serve-storage"
+	blank := false
+	if bound {
+		stage = "实际目录未初始化、缺少配对文件或权限不安全，请核对原 data 与 private，勿重新认领"
+		require(data == "/data" && private == "/private/layolink" && os.Getenv("IMPORT_LEGACY") == "")
+		blank = checkStorage(true)
+	} else if len(os.Args) > 1 {
 		if os.Args[1] == "probe" && probe(private, ip, port) {
 			return
 		}
@@ -152,6 +158,15 @@ func main() {
 	v := newVault(private)
 	stage = "数据卷与配置卷不配对，或此项目已有数据。请核对 go_data、go_private，迁移请使用全新项目"
 	link := v.bind(data, os.Getenv("IMPORT_LEGACY") == "yes")
+	if bound {
+		if blank {
+			must(v.save("claim-pending", link.ID))
+		} else if !v.exists("admin") {
+			var pending string
+			must(v.load("claim-pending", &pending))
+			require(same(pending, link.ID))
+		}
+	}
 	stage = "旧卷读取或校验失败，请先停旧项目，确认只读挂载为原 sync_data 卷且可由 UID 1000 读取"
 	imported := false
 	if link.Migrated && !link.Ready {
@@ -178,6 +193,7 @@ func main() {
 	certs.init()
 	host := net.JoinHostPort(ip, port)
 	admin, code := newConsole(host, s, v, certs, migrated)
+	admin.bound = bound
 	lan := new(managementTLS)
 	lan.current.Store(&pair)
 	adminSrv := tlsService(admin, &tls.Config{GetCertificate: lan.get, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}, 10*time.Minute)
