@@ -60,8 +60,10 @@ func aead(key []byte) cipher.AEAD {
 }
 
 type vault struct {
-	dir string
-	box cipher.AEAD
+	dir     string
+	box     cipher.AEAD
+	routes  routeStorage // managed parent only
+	journal routeJournal // one managed virtual host only
 }
 
 // The database and the console keys live on different named volumes. Do not
@@ -150,17 +152,31 @@ func openVault(dir string, mode storeOpenMode) vault {
 	require(info.Mode().IsRegular() && info.Size() == 32 && (!strictMode || info.Mode().Perm()&0077 == 0))
 	key, err := bootstrapRead(path)
 	must(err)
-	return vault{dir, aead(key)}
+	v := vault{dir: dir, box: aead(key)}
+	if managedStorage {
+		v.routes = openRouteStorage(v, mode)
+	}
+	return v
 }
 func (v vault) save(name string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return atomicFile(filepath.Join(v.dir, name), v.box.Seal(nil, nil, raw, []byte(name)))
+	sealed := v.box.Seal(nil, nil, raw, []byte(name))
+	if v.journal != nil {
+		return v.journal.write(name, sealed)
+	}
+	return atomicFile(filepath.Join(v.dir, name), sealed)
 }
 func (v vault) load(name string, value any) error {
-	data, err := bootstrapRead(filepath.Join(v.dir, name))
+	var data []byte
+	var err error
+	if v.journal != nil {
+		data, err = v.journal.read(name)
+	} else {
+		data, err = bootstrapRead(filepath.Join(v.dir, name))
+	}
 	if err != nil {
 		return err
 	}
@@ -171,6 +187,16 @@ func (v vault) load(name string, value any) error {
 	return json.Unmarshal(b, value)
 }
 func (v vault) exists(name string) bool {
+	if v.journal != nil {
+		list, err := v.journal.names()
+		must(err)
+		for _, n := range list {
+			if n == name {
+				return true
+			}
+		}
+		return false
+	}
 	_, err := os.Stat(filepath.Join(v.dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return false

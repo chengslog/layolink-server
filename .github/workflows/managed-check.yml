@@ -37,11 +37,17 @@ jobs:
           go mod download
           go mod verify
           test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v .
           CGO_ENABLED=0 go test -c -ldflags="-X main.revision=$GITHUB_SHA -X main.releaseVersion=isolated-nas-lab" -o "$RUNNER_TEMP/adapter" .
           sudo setcap cap_net_bind_service=+ep "$RUNNER_TEMP/adapter"
-      - name: Run the pinned images with synthetic SNI, CA, DNS and WebDAV
+      - name: Exercise runner-local images one non-privileged container at a time
         run: |
           set -euo pipefail
           export GO_SERVER=$RUNNER_TEMP/adapter
-          export LAYOLINK_IMAGE=$MANAGED_OLD
-          python3 -B -u ci/managed_routes.py --baseline
+          export RELEASE_VERSION=isolated-nas-lab
+          export LAYOLINK_IMAGE=local/layolink-checked:$GITHUB_SHA
+          export SIMULATED_UG_IMAGE=local/layolink-namespace-fixture:$GITHUB_SHA
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$LAYOLINK_IMAGE")" = linux/amd64
+          python3 -B -u ci/managed_routes.py

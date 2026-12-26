@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from container import Stack, SOURCE, PROJECT, IMAGE, bridge, docker, sudo, eventually
-from managed_legacy import PREVIOUS, verify_previous, admin_upload
+from managed_legacy import PREVIOUS, verify_previous, admin_upload, sync_fixture, verify_backup
 
 
 OLD = "ghcr.io/chengslog/layolink-server@sha256:d073a4d61f050063c48a17f39616f3ccc773b877204696e19d0a626518213891"
@@ -159,7 +159,10 @@ def reproduce(tmp, gateway, ca, baseline):
         with s.connect() as sock:
             sync = hashlib.sha256(sock.getpeercert(True)).digest()
         print("PASS v1.3.23 short binds, real claim and sync TLS via isolated CA and DNS", flush=True)
+        epoch, packet = sync_fixture(s, phone, token)
         if not baseline:
+            # Issue the original route certificate in its renewal window.
+            # This still must not trigger a replacement on ordinary reopen.
             (tmp / "mode").write_text("short")
         s.add("dav")
         (tmp / "mode").write_text("normal")
@@ -178,7 +181,84 @@ def reproduce(tmp, gateway, ca, baseline):
             assert all(sudo("stat", "-c", "%u:%g:%a", p) == "0:0:755" and not list(p.iterdir()) for p in (apps, backups))
             assert saved == sudo("sha256sum", *stable) and before == sudo("sha256sum", data / "sync.db")
         print("PASS original exit=0, then v1.3.23 and v1.3.24 refusal; retained DB, account, pair, credentials and output roots", flush=True)
-        assert baseline
+        if baseline:
+            return
+        protected = stable[:-2]
+        before = sudo("sha256sum", *protected)
+        s.launch(IMAGE)
+        for p, label in ((apps, "APPS"), (backups, "BACKUPS")):
+            assert sudo("stat", "-c", "%u:%g:%a", p) == "1000:0:755" and not list(p.iterdir())
+            assert "AUX " + label + " OWNER_READY" in s.logs()
+        assert saved == sudo("sha256sum", *stable) and s.shared("dav") == original
+        assert s.admin("status")["services"]["rules"][0]["ready"]
+        print("PASS shared HTTPS upgrade, original password, pair, route certificate, settings and keys unchanged; both outputs ready", flush=True)
+
+        def retained():
+            with s.connect() as sock:
+                assert hashlib.sha256(sock.getpeercert(True)).digest() == sync
+            assert s.rpc("init", phone)["view"]["packet"] == packet and s.rpc("init", token)["epoch"] == epoch
+            assert {d["id"] for d in s.admin("status")["devices"]} == {"persistent-device", "fixture-writer"}
+            assert sudo("sha256sum", *protected) == before
+            assert not s.admin("status")["services"]["broken"]
+            assert "PAIR_REVIEW" not in s.logs()
+        retained()
+        release, ipa = admin_upload(s, 201)
+        latest = s.send("/api/apps/layolink/latest", "GET", {}, 200, token=phone)
+        assert latest["build"] == 1 and latest["downloadURL"].endswith(release["downloadURL"])
+        s.verify_app(phone, latest, ipa, rotate=False)
+        plan = {"operation": "save", "revision": 0, "at": "03:00", "keep": 2, "pass": secrets.token_urlsafe(28)}
+        s.admin("schedule", plan)
+
+        def completed():
+            sc = s.admin("status")["schedule"]
+            return not sc["running"] and not sc["queued"] and not sc["issue"] and sc.get("file")
+        name = eventually(completed)
+        backup = backups / name
+        assert sudo("stat", "-c", "%u:%g:%a", backup) == "1000:1000:600"
+        encrypted = sudo("sha256sum", backup)
+        verify_backup(backup, plan, "routes")
+        s.stop()
+        s.launch(IMAGE)
+        retained()
+        assert saved == sudo("sha256sum", *stable) and s.shared("dav") == original
+        assert sudo("sha256sum", backup) == encrypted and completed() == name
+        s.verify_app(phone, latest, ipa, rotate=False)
+        print("PASS shared HTTPS second rebuild, sync snapshot and devices, login, App, age archive and both TLS identities retained", flush=True)
+        # Only a new issuance may replace current and write previous.
+        assert s.action("renew", domain="dav.example.test")["ok"]
+        eventually(lambda: s.ready("dav") and s.shared("dav") != original, 90)
+        renewed = s.shared("dav")
+        assert renewed != original
+        assert all(sudo("stat", "-c", "%u:%g:%a:%h", service / k) == "1000:1000:600:1"
+                   for k in ("current", "previous", "schedule"))
+        print("PASS actual service journal renewal with new leaf, previous, encrypted schedule and TXT cleanup", flush=True)
+        s.add("archive")
+        other = s.shared("archive")
+        assert other != renewed and s.shared("dav") == renewed
+        archive = vault / ("service-" + hashlib.sha256(b"archive.example.test").hexdigest())
+        logs = [service / n for n in ("current", "previous", "schedule")] + [archive / n for n in ("current", "schedule")]
+        sealed = sudo("sha256sum", *logs)
+        assert s.action("disable", domain="archive.example.test", confirmed=True)["ok"]
+        s.stop()
+        s.launch(IMAGE)
+        assert len(s.admin("status")["services"]["rules"]) == 2 and not s.ready("archive")
+        assert s.shared("dav") == renewed
+        try:
+            s.shared("archive")
+        except ssl.SSLError:
+            pass
+        else:
+            raise AssertionError("disabled SNI served")
+        assert s.action("remove", domain="archive.example.test", confirmed=True)["ok"]
+        s.stop()
+        s.launch(IMAGE)
+        assert len(s.admin("status")["services"]["rules"]) == 1 and s.shared("dav") == renewed
+        assert sudo("sha256sum", *logs) == sealed
+        s.verify_app(phone, latest, ipa, rotate=False)
+        assert sudo("sha256sum", backup) == encrypted and completed() == name
+        s.ensure_safe_logs(phone, token, plan["pass"])
+        print("PASS managed route multiple domains, disabled SNI denied, deleted rule retained its encrypted orphan without serving it", flush=True)
+        s.stop()
     finally:
         s.dc("down")
         sudo("chown", "-R", "--no-dereference", f"{os.getuid()}:{os.getgid()}", s.tmp)

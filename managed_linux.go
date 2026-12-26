@@ -178,8 +178,8 @@ func managedWriteProbe(dir *os.File, role string) {
 }
 
 // Rebuilt pairs receive the same metadata screening on ancillary private
-// files as on the core. Only the marker and the vault may be subdirectories.
-// Reject links, aliases, special nodes and unexpected nesting before opening
+// files as on the core. Below the vault only the fixed, one-level route
+// journals are valid. Reject links, aliases and unexpected nesting before opening
 // the application database or the vault. No existing inode is modified.
 func managedTree(p, tag, role string, private bool) {
 	entries, e := storageEntries(p)
@@ -196,7 +196,7 @@ func managedTree(p, tag, role string, private bool) {
 				must(e)
 				require(len(children) == 0)
 			} else {
-				managedTree(file, "", role, false)
+				managedVaultTree(file)
 			}
 			continue
 		}
@@ -212,7 +212,13 @@ func checkManagedOutput(f *os.File) (err error) {
 		return nil
 	}
 	parent := path.Dir(f.Name())
-	if parent != "/private/"+isolatedDir+"/layolink" && parent != "/data/"+isolatedDir {
+	home := "/private/" + isolatedDir + "/layolink"
+	if strings.HasPrefix(parent, home+"/") {
+		// Nested records must use the pinned journal writer, never an
+		// unchecked path-based temporary file.
+		return unix.EACCES
+	}
+	if parent != home && parent != "/data/"+isolatedDir {
 		return nil
 	}
 	defer func() {
@@ -220,12 +226,16 @@ func checkManagedOutput(f *os.File) (err error) {
 			err = unix.EACCES
 		}
 	}()
-	fd := int(f.Fd())
+	managedOutputAt(unix.AT_FDCWD, f.Name(), int(f.Fd()))
+	return nil
+}
+
+func managedOutputAt(parent int, name string, fd int) phaseObject {
 	var st unix.Stat_t
 	must(unix.Fstat(fd, &st))
 	require(st.Uid == 1000 && st.Gid == 1000 && st.Mode == unix.S_IFREG|0600 && st.Nlink == 1)
 	var stage string
-	aclInspection{&stage}.readACL(fd, false, false, "NODE")
-	confirmAt(unix.AT_FDCWD, f.Name(), fd, st)
-	return nil
+	_, _, policy := aclInspection{&stage}.readACL(fd, false, false, "NODE")
+	confirmAt(parent, name, fd, st)
+	return phaseObject{Node: phaseStat(st), Size: st.Size, Policy: policy}
 }

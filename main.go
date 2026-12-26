@@ -271,7 +271,8 @@ func main() {
 	certs.init()
 	host := net.JoinHostPort(ip, port)
 	if managedStorage {
-		s.pairValid = managedHealthCheck()
+		pairOK := managedHealthCheck()
+		s.pairValid = func() bool { return pairOK() && v.routes.healthy() }
 	}
 	admin, code := newConsole(host, s, v, certs, migrated)
 	admin.bound = bound

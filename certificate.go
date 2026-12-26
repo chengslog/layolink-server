@@ -527,21 +527,25 @@ func (c *certificates) remove(cli *dns.Client, id string) bool {
 	if err != nil {
 		return false
 	}
-	err = os.Remove(filepath.Join(c.v.dir, id+".pending"))
+	if c.v.journal != nil {
+		err = c.v.journal.remove(id + ".pending")
+	} else {
+		err = os.Remove(filepath.Join(c.v.dir, id+".pending"))
+	}
 	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 func (c *certificates) cleanup(cli *dns.Client) bool {
-	files, err := os.ReadDir(c.v.dir)
+	files, err := c.v.certificateNames()
 	if err != nil {
 		return false
 	}
 	ok := true
 	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".pending") {
+		if !strings.HasSuffix(f, ".pending") {
 			continue
 		}
 		var id string
-		if c.v.load(f.Name(), &id) != nil || !recordID.MatchString(id) || id+".pending" != f.Name() || !c.remove(cli, id) {
+		if c.v.load(f, &id) != nil || !recordID.MatchString(id) || id+".pending" != f || !c.remove(cli, id) {
 			ok = false
 		}
 	}
