@@ -515,7 +515,7 @@ class Stack:
         print("PASS publisher, pairing and read tokens isolated, no credentials in disk manifest or logs")
         return latest, package.getvalue()
 
-    def verify_app(self, token, latest, package):
+    def verify_app(self, token, latest, package, *, rotate=True):
         from urllib.parse import urlsplit
         assert self.send("/api/apps/layolink/latest", "GET", {}, 200, token=token) == latest
         for key in ("sourceURL", "downloadURL"):
@@ -537,6 +537,9 @@ class Stack:
                     assert version["size"] == len(package) and version["buildVersion"] == "1"
             finally:
                 conn.close()
+        if not rotate:
+            print("PASS exact HTTPS App archive and feed after recreation, retaining the link for the next recreation")
+            return
         self.admin("apps", {"operation": "rotate"})
         for key in ("sourceURL", "downloadURL"):
             self.send(urlsplit(latest[key]).path, "GET", {}, 404)

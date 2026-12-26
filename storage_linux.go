@@ -254,6 +254,9 @@ func checkStorage(consume bool) bool {
 			managedTree(p, tag, []string{"A", "B"}[i], i == 1)
 		}
 	}
+	if managedStorage && consume {
+		activePairTag = strings.Replace(tag, blankPrefix, pairedPrefix, 1)
+	}
 	if strings.HasPrefix(tag, blankPrefix) {
 		storageCode = "PAIR_INCOMPLETE"
 		require(storageSub == "" || newIsolated)

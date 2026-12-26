@@ -52,8 +52,9 @@ func now() float64         { return float64(time.Now().UnixMilli()) }
 
 type store struct {
 	*sql.DB
-	gate *sync.RWMutex
-	path string
+	gate      *sync.RWMutex
+	path      string
+	pairValid func() bool
 }
 type tx struct{ *sql.Tx }
 

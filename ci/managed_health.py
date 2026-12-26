@@ -7,7 +7,7 @@ import subprocess
 from container import docker, eventually, sudo
 
 
-def live_probe(s, data, private, mode):
+def live_probe(s, data, private, mode, *, previous=False):
     assert os.getenv("GITHUB_ACTIONS") == "true"
     assert data.parent.parent == private.parent.parent and data.parent.parent.name.startswith("ll-acl-")
     root = data.parent.parent
@@ -34,6 +34,11 @@ def live_probe(s, data, private, mode):
                 assert status == "PAIR_MISMATCH"
             if kind == "missing-tag":
                 assert status == "B_TAG"
+            if kind.startswith("missing-") and kind != "missing-tag" and not previous:
+                assert status == "PAIR_LIVE"
+            if mode == "native" and kind == "missing-master":
+                eventually(lambda: current() == "unhealthy", 50)
+                print("PASS live Docker health turned unhealthy with missing master, no automatic restart", flush=True)
             assert sudo("test", "!", "-e", source) == ""
             assert before == sudo("stat", "-c", "%i:%a:%u:%g:%s", destination)
         finally:
@@ -47,5 +52,21 @@ def live_probe(s, data, private, mode):
     for name, p in [("missing-master", vault / "master"), ("missing-link", data / ".layolink-volume"),
                     ("missing-private-link", vault / "volumes")]:
         interrupted(name, p, root / "held")
-    eventually(lambda: current() == "healthy")
+    # Same bytes and owner, different inode. Only the live service can know
+    # this is not the binding it opened. No application payload is logged.
+    peer = data / ".layolink-volume"
+    held = root / "kept-original"
+    sudo("mv", peer, held)
+    try:
+        sudo("cp", "--preserve=all", held, peer)
+        assert sudo("stat", "-c", "%i", peer) != sudo("stat", "-c", "%i", held)
+        status = probe()
+        print("LIVE", mode, "substituted-link", status, flush=True)
+        if not previous:
+            assert status == "STOP"
+    finally:
+        sudo("mv", peer, root / "copy")
+        sudo("mv", held, peer)
+    if not previous:
+        eventually(lambda: current() == "healthy")
     assert probe() == "OK"

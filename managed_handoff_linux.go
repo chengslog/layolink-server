@@ -212,6 +212,9 @@ func managedCertificate() []byte {
 		must(e)
 		require(len(items) == 0)
 	}
+	storageCode = "PAIR_LIVE"
+	_, ok := currentPair(marker)
+	require(ok)
 	storageCode = "NAS_PROBE_CERT"
 	dir := openManagedChild(1)
 	defer dir.Close()

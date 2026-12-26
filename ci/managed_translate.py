@@ -1,6 +1,7 @@
 """Build a throwaway simulation of namespace transport, never part of the candidate.
-Only xattr name constants change. The same Go parser, rejection policy, credential
-drop and service code run on Linux. These synthetic bytes do NOT emulate UGOS.
+The test namespace and a tiny scripted read seam allow deterministic role splits
+and pauses. Parser, startup, credential drop and service logic are unchanged.
+None of these synthetic bytes emulate a vendor kernel.
 """
 from pathlib import Path
 import sys
@@ -8,6 +9,8 @@ import sys
 src = Path(sys.argv[1]).resolve()
 assert src != Path(__file__).resolve().parent.parent
 path = src / "managed_policy.go"
+if not path.exists():
+    path = src / "managed_linux.go"
 text = path.read_text()
 for key, alias in {
     "ug.archive_bit": "bit",
@@ -20,3 +23,12 @@ for key, alias in {
     assert text.count('"' + key + '"') == 1
     text = text.replace('"' + key + '"', '"user.lab.' + alias + '"')
 path.write_text(text)
+# Replaced only in throwaway git-archive copies. The real binary never sees
+# any of the synthetic aliases, barriers or provider outcomes.
+transport = src / "managed_linux.go"
+text = transport.read_text()
+needle = "return unix.Fgetxattr(fd, key, buf)"
+assert text.count(needle)==1
+transport.write_text(text.replace(needle, "return phaseFixtureRead(fd, key, buf)"))
+adapter = Path(__file__).with_name("phase_transport.go.in")
+(src/"phase_fixture_linux.go").write_bytes(adapter.read_bytes())

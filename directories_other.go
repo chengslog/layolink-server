@@ -25,3 +25,4 @@ func manageVaultDirectory(bool) { panic("Linux only") }
 func beforeManagedDB(bool)      { panic("Linux only") }
 
 func bootstrapRead(p string) ([]byte, error) { return os.ReadFile(p) }
+func managedHealthCheck() func() bool        { panic("Linux only") }

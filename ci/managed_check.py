@@ -134,6 +134,13 @@ def bind_cases(tmp, gateway, ca, mode):
         if reason:
             assert ("STORAGE " + reason).encode() in out, reason
 
+    def probe_guard(reason):
+        res = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", s.file, "-f", SOURCE / "ci/managed-single.yaml",
+                              "run", "--rm", "--no-deps", "layolink", "probe-nas-managed"],
+                             capture_output=True, timeout=30, text=True)
+        codes = re.findall(r"^STORAGE ([A-Z0-9_]+)$", res.stderr + res.stdout, re.M)
+        assert res.returncode == 1 and codes == [reason], (reason,codes)
+
     try:
         sudo("install", "-d", "-m", "0755", data, private)
         acl_fixture(base,mode)
@@ -241,7 +248,7 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         login(s.password)
         print("PASS first claimed recreation: independent prospective password rejected and original login accepted", mode, flush=True)
         retained()
-        s.verify_app(phone, latest, ipa)
+        s.verify_app(phone, latest, ipa, rotate=False)
         start(restart=True)
         login(s.password)
         print("PASS", mode, "single PID 1, all threads 1000:1000, no groups/caps, Docker health and graceful restart")
@@ -267,14 +274,18 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         admin = vault / "admin"
         db = data / "sync.db"
         prior = digest([admin, db])
-        for target in (admin, db, vault / "master"):
+        for target in (admin, db, vault / "master", vault / "volumes", data / ".layolink-volume"):
             sudo("mv", target, base / "held")
             guard()
+            probe_guard("PAIR_LIVE")
+            assert sudo("test", "!", "-e", target) == ""
             sudo("mv", base / "held", target)
+        print("PASS missing admin, DB, master or either binding: reopen and explicit probe refused without recreation",mode,flush=True)
         marker = sudo("find", private, "-maxdepth", "1", "-name", ".layolink-new-*")
         wrong = private / (".layolink-new-" + secrets.token_hex(16))
         sudo("mv", marker, wrong)
-        guard()
+        guard("PAIR_MISMATCH")
+        probe_guard("PAIR_MISMATCH")
         sudo("mv", wrong, marker)
         sudo("chmod", "0755", private)
         guard()

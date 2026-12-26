@@ -88,8 +88,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		switch r.URL.Path {
 		case "/health":
-			must(c.s.Ping())
-			send(w, 200, M{"ok": true})
+			c.s.serveHealth(w)
 		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
