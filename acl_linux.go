@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"io"
 	"os"
@@ -12,8 +13,6 @@ import (
 )
 
 const isolatedDir = ".layolink-store"
-const accessACL = "system.posix_acl_access"
-const defaultACL = "system.posix_acl_default"
 
 // Linux POSIX ACL xattr v2, little endian. Validate the canonical order,
 // IDs and mask rather than treating a name containing "acl" as authority.
@@ -104,14 +103,20 @@ func serviceTraversal(raw []byte) bool {
 // fixed kernel ABI. Never rewrite, remove or log any attributes.
 // A private node must have owner-only effective access, even for named IDs.
 func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
+	attrs, inherited, _ := readACL(fd, dir, outer, role)
+	return attrs, inherited
+}
+
+func readACL(fd int, dir, outer bool, role string) (bool, []byte, phaseReceipt) {
 	names := make([]byte, 65536)
 	storageCode = role + "_ATTR_READ"
 	n, e := unix.Flistxattr(fd, names)
 	must(e)
-	var inherited []byte
+	var inherited, access []byte
+	var policy phaseReceipt
 	keys := strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00")
 	if managedStorage {
-		managedMetadata(fd, keys, outer, role)
+		policy = managedMetadata(fd, keys, outer, role)
 	}
 	for _, key := range keys {
 		if managedStorage && key != accessACL && key != defaultACL {
@@ -141,17 +146,28 @@ func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
 			inherited = buf
 		}
 		require(safeACL(buf, owner, others))
+		if key == accessACL {
+			access = buf
+		}
 		if outer && key == accessACL {
 			storageCode = role + "_TRAVERSE"
 			require(serviceTraversal(buf))
 		}
 	}
-	return n != 0, inherited
+	if managedStorage {
+		h := sha256.New()
+		proofField(h, policy[:])
+		proofField(h, access)
+		proofField(h, inherited)
+		policy = phaseReceipt(h.Sum(nil))
+	}
+	return n != 0, inherited, policy
 }
 
 type outerDir struct {
 	dir       *os.File
 	state     unix.Stat_t
+	policy    phaseReceipt
 	attrs     bool
 	inherited []byte
 	existing  bool
@@ -166,13 +182,14 @@ func (d *outerDir) verify() {
 	// Group-class mode bits mirror the POSIX ACL mask. No other principal
 	// may rename/replace the new child, including via a named ACL entry.
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0755)
-	attrs, inherited := checkACL(fd, true, true, d.role)
+	attrs, inherited, policy := readACL(fd, true, true, d.role)
 	storageCode = d.role + "_ROOT_CHANGED"
 	if d.state.Ino != 0 {
 		require(s.Dev == d.state.Dev && s.Ino == d.state.Ino && s.Ctim == d.state.Ctim &&
-			attrs == d.attrs && bytes.Equal(inherited, d.inherited))
+			attrs == d.attrs && bytes.Equal(inherited, d.inherited) && policy == d.policy)
 	}
 	d.state = s
+	d.policy = policy
 	d.attrs = attrs
 	d.inherited = inherited
 }
@@ -187,7 +204,7 @@ func (d *outerDir) inspect() {
 	d.verify()
 }
 
-func (d *outerDir) create() {
+func (d *outerDir) create() (phaseNode, phaseReceipt) {
 	d.verify()
 	storageCode = d.role + "_CREATE"
 	fd := int(d.dir.Fd())
@@ -198,13 +215,24 @@ func (d *outerDir) create() {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, d.role)
+	_, inherited, policy := readACL(child, true, false, d.role)
 	storageCode = d.role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
+	if managedStorage {
+		confirmAt(fd, isolatedDir, child, s)
+	}
 	// The only ownership change is on our freshly created, pinned child.
 	must(unix.Fchown(child, 1000, 1000))
 	must(unix.Fsync(child))
 	must(d.dir.Sync())
+	if !managedStorage {
+		return phaseNode{}, phaseReceipt{}
+	}
+	var after unix.Stat_t
+	must(unix.Fstat(child, &after))
+	require(after.Dev == s.Dev && after.Ino == s.Ino && after.Uid == 1000 && after.Gid == 1000 && after.Mode == unix.S_IFDIR|0700)
+	confirmAt(fd, isolatedDir, child, after)
+	return phaseStat(after), policy
 }
 
 // The original flat layout remains unchanged for ordinary mounts. A nested
@@ -223,8 +251,6 @@ func isolatedPair() (nested, fresh bool) {
 		var st unix.Stat_t
 		must(unix.Fstat(fd, &st))
 		if st.Uid == 1000 {
-			storageCode = role + "_LAYOUT"
-			require(!managedStorage)
 			storageCode = role + "_OWNED_MODE"
 			require(st.Gid == 1000 && st.Mode == unix.S_IFDIR|0700)
 			continue
@@ -247,17 +273,10 @@ func isolatedPair() (nested, fresh bool) {
 	}
 	storageCode = "PAIR_PARTIAL"
 	require(len(dirs) == 2 && dirs[0].existing == dirs[1].existing)
-	if managedStorage {
-		storageCode = "NAS_EXPECT_EXISTING"
-		if managedEnrollment {
-			storageCode = "NAS_EXPECT_EMPTY"
-		}
-		require(dirs[0].existing != managedEnrollment)
-	}
 	if dirs[0].existing {
 		return true, false
 	}
-	if !managedStorage && !dirs[0].attrs && !dirs[1].attrs {
+	if !dirs[0].attrs && !dirs[1].attrs {
 		return false, false
 	}
 	for _, d := range dirs {
@@ -276,8 +295,7 @@ func verifyOuter(i int) {
 	p := storagePaths[i]
 	role := []string{"A", "B"}[i]
 	storageCode = role + "_TRAVERSE"
-	dir, e := os.Open(p)
-	must(e)
+	dir := openPhaseDirectory(p)
 	defer dir.Close()
 	fd := int(dir.Fd())
 	require(dedicatedMount(fd, path.Base(p)))
@@ -291,7 +309,14 @@ func verifyOuter(i int) {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 1000 && s.Gid == 1000 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, role)
+	_, inherited, policy := readACL(child, true, false, role)
+	if managedStorage {
+		storageCode = role + "_CHILD_CHANGED"
+		confirmAt(fd, isolatedDir, child, s)
+		require(phaseStat(s) == serviceView.Sides[i].Child && d.policy == serviceView.Sides[i].Policy && phaseStat(d.state) == serviceView.Sides[i].Root)
+		require(!innerChecked[i] || policy == innerPolicy[i])
+		innerPolicy[i], innerChecked[i] = policy, true
+	}
 	storageCode = role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
 	d.verify()

@@ -2,7 +2,10 @@
 
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
 func checkStorage(bool) bool { panic("Linux only") }
 
@@ -15,3 +18,10 @@ func directoryCommand(args []string) bool {
 	fmt.Println("仅 Linux 支持目录初始化，已跳过。")
 	return true
 }
+
+// Managed entry points are never available outside the Linux image.
+func verifyManagedPair()        { panic("Linux only") }
+func manageVaultDirectory(bool) { panic("Linux only") }
+func beforeManagedDB(bool)      { panic("Linux only") }
+
+func bootstrapRead(p string) ([]byte, error) { return os.ReadFile(p) }

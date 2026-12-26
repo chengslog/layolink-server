@@ -97,10 +97,22 @@ func (m *managementTLS) run(ctx context.Context, v vault, ip string, events *act
 		}
 	}
 }
+
+// Filled only by the verified managed probe. Never fallback to a path
+// lookup after checking a managed public certificate by descriptor.
+var probeCertificate []byte
+
 func probe(dir, ip, port string) bool {
 	pool := x509.NewCertPool()
-	pem, err := os.ReadFile(filepath.Join(dir, "console.crt"))
-	if err != nil || !pool.AppendCertsFromPEM(pem) {
+	pem := probeCertificate
+	if pem == nil {
+		var err error
+		pem, err = os.ReadFile(filepath.Join(dir, "console.crt"))
+		if err != nil {
+			return false
+		}
+	}
+	if !pool.AppendCertsFromPEM(pem) {
 		return false
 	}
 	c := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: ip, MinVersion: tls.VersionTLS13}}, Timeout: 4 * time.Second}
@@ -173,19 +185,31 @@ func main() {
 	if bound {
 		storageCode = "PAIR_LOCK"
 	}
-	must(os.MkdirAll(data, 0700))
+	if managedStorage {
+		verifyManagedPair()
+	} else {
+		must(os.MkdirAll(data, 0700))
+	}
 	lock := lockDir(data)
 	defer lock.Close()
 	stage = "配置卷不可写或安全配置损坏，请检查私有命名卷，勿删除已有卷"
 	if bound {
 		storageCode = "PAIR_VAULT"
 	}
-	v := newVault(private)
+	openMode := storeDefault
+	if managedStorage {
+		manageVaultDirectory(blank)
+		openMode = storeReopening
+		if blank {
+			openMode = storeEnrolling
+		}
+	}
+	v := openVault(private, openMode)
 	stage = "数据卷与配置卷不配对，或此项目已有数据。请核对 go_data、go_private，迁移请使用全新项目"
 	if bound {
 		storageCode = "PAIR_BIND"
 	}
-	link := v.bind(data, os.Getenv("IMPORT_LEGACY") == "yes")
+	link := v.bindChecked(data, os.Getenv("IMPORT_LEGACY") == "yes", managedStorage && !blank)
 	if bound {
 		if blank {
 			must(v.save("claim-pending", link.ID))
@@ -204,6 +228,9 @@ func main() {
 	if bound {
 		storageCode = "PAIR_DB"
 	}
+	if managedStorage {
+		beforeManagedDB(blank)
+	}
 	if storageSub != "" && blank {
 		// A default POSIX ACL takes precedence over umask. Set the creation
 		// mode explicitly before SQLite opens the new database.
@@ -211,7 +238,7 @@ func main() {
 		must(err)
 		must(db.Close())
 	}
-	s := openStore(filepath.Join(data, "sync.db"))
+	s := openStoreMode(filepath.Join(data, "sync.db"), openMode)
 	defer s.Close()
 	if !link.Ready {
 		link.Ready = true

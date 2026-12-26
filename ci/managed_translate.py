@@ -7,7 +7,7 @@ import sys
 
 src = Path(sys.argv[1]).resolve()
 assert src != Path(__file__).resolve().parent.parent
-path = src / "managed_linux.go"
+path = src / "managed_policy.go"
 text = path.read_text()
 for key, alias in {
     "ug.archive_bit": "bit",

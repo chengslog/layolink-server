@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -37,11 +38,23 @@ func serviceEntry() {
 			require(err == 0)
 		}
 		next := "unprivileged-probe"
+		var handoff *os.File
 		if managedStorage {
-			managedMounts()
+			storageCode = "NAS_CONFIG"
+			verifyManagedConfig()
+			mode := phaseHealth
 			next = "unprivileged-managed-probe"
-		}
-		if os.Args[1] == "start-storage" {
+			if os.Args[1] == "start-storage" {
+				mode = phaseReopen
+				next = "unprivileged-managed"
+				if managedEnrollment {
+					mode = phaseNew
+					next = "unprivileged-managed-new"
+				}
+			}
+			handoff = prepareManaged(mode)
+			defer handoff.Close()
+		} else if os.Args[1] == "start-storage" {
 			next = "unprivileged-storage"
 			nested, fresh := isolatedPair()
 			storageCode = "PAIR_PREPARE"
@@ -49,13 +62,6 @@ func serviceEntry() {
 				next = "unprivileged-isolated"
 				if fresh {
 					next = "unprivileged-isolated-fresh"
-				}
-				if managedStorage {
-					require(fresh == managedEnrollment)
-					next = "unprivileged-managed"
-					if fresh {
-						next = "unprivileged-managed-new"
-					}
 				}
 			} else if prepareStorage() {
 				next = "unprivileged-fresh"
@@ -67,39 +73,54 @@ func serviceEntry() {
 		must(syscall.Setresuid(1000, 1000, 1000))
 		// Replace PID 1 in place. Only the calling thread survives exec, with
 		// no supervisor left to forward signals or retain a privileged identity.
-		must(syscall.Exec("/layolink", []string{"/layolink", next}, os.Environ()))
+		args := []string{"/layolink", next}
+		if handoff != nil {
+			fd := handoff.Fd()
+			require(fd >= 3)
+			_, err := unix.FcntlInt(fd, unix.F_SETFD, 0)
+			must(err)
+			args = append(args, strconv.Itoa(int(fd)))
+		}
+		must(syscall.Exec("/layolink", args, os.Environ()))
 		panic("exec returned")
 	}
 	require(os.Getuid() != 0)
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "unprivileged-managed") {
+		storageCode = "NAS_HANDOFF"
+		require(len(os.Args) == 3)
+		fd, e := strconv.Atoi(os.Args[2])
+		must(e)
+		mode, ok := map[string]phaseMode{
+			"unprivileged-managed-preview": phasePreview,
+			"unprivileged-managed-new":     phaseNew,
+			"unprivileged-managed":         phaseReopen,
+			"unprivileged-managed-probe":   phaseHealth,
+		}[os.Args[1]]
+		require(ok)
+		verifyDroppedIdentity()
+		managedStorage, managedEnrollment = true, mode == phaseNew
+		acceptManaged(mode, fd)
+		os.Args = os.Args[:2]
+		if mode == phaseHealth {
+			probeCertificate = managedCertificate()
+			os.Args[1] = "probe"
+			return
+		}
+		newIsolated = managedEnrollment
+		if newIsolated {
+			storageChild(true)
+		}
+		os.Args[1] = "serve-storage"
+		return
+	}
 	if len(os.Args) != 2 {
 		return
 	}
 	switch os.Args[1] {
-	case "unprivileged-managed-new":
-		managedStorage, managedEnrollment = true, true
-		os.Args[1] = "unprivileged-isolated-fresh"
-	case "unprivileged-managed":
-		managedStorage = true
-		os.Args[1] = "unprivileged-isolated"
-	case "unprivileged-managed-probe":
-		managedStorage = true
-		os.Args[1] = "unprivileged-probe"
-	}
-	switch os.Args[1] {
 	case "unprivileged-probe", "unprivileged-fresh", "unprivileged-storage", "unprivileged-isolated", "unprivileged-isolated-fresh":
-		storageCode = "BOOT_VERIFY"
-		status, err := os.ReadFile("/proc/thread-self/status")
-		must(err)
-		require(serviceIdentity(string(status)))
-		if managedStorage {
-			managedMounts()
-		}
+		verifyDroppedIdentity()
 		if os.Args[1] == "unprivileged-probe" {
-			if managedStorage {
-				verifyOuter(0)
-				verifyOuter(1)
-				storageSub = isolatedDir
-			} else if _, e := os.Lstat("/private/" + isolatedDir); e == nil {
+			if _, e := os.Lstat("/private/" + isolatedDir); e == nil {
 				verifyOuter(1)
 				storageSub = isolatedDir
 			} else {
@@ -117,6 +138,19 @@ func serviceEntry() {
 		}
 		os.Args[1] = "serve-storage"
 	}
+}
+
+func verifyDroppedIdentity() {
+	storageCode = "BOOT_VERIFY"
+	status, err := os.ReadFile("/proc/thread-self/status")
+	must(err)
+	require(serviceIdentity(string(status)))
+}
+
+func verifyManagedConfig() {
+	p, e := strconv.Atoi(env("ADMIN_PORT", "18444"))
+	require(e == nil && p > 1024 && p < 65536 && p != 8443 && lanIPv4(os.Getenv("ADMIN_IP")))
+	require(env("DATA_DIR", "/data") == "/data" && env("PRIVATE_DIR", "/private") == "/private" && os.Getenv("IMPORT_LEGACY") == "")
 }
 
 func serviceIdentity(status string) bool {

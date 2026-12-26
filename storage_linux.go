@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -98,22 +99,30 @@ func storageChild(create bool) {
 		checkRoots()
 		storageCode = "PAIR_NOT_EMPTY"
 		for _, p := range workRoots() {
-			entries, e := os.ReadDir(p)
+			entries, e := storageEntries(p)
 			must(e)
 			require(len(entries) == 0)
 		}
 		if managedStorage {
-			for i, p := range workRoots() {
-				d, e := os.Open(p)
-				must(e)
-				managedWriteProbe(d, []string{"A", "B"}[i])
-				must(d.Close())
+			managedAnonymousChecks()
+			for i := range storagePaths {
+				managedChildAction(i, func(dir *os.File) { managedWriteProbe(dir, []string{"A", "B"}[i]) })
 			}
 		}
 		tag := blankPrefix + secret(16)
 		storageCode = "PAIR_MARK"
-		for _, p := range workRoots() {
-			must(os.Mkdir(path.Join(p, tag), 0700))
+		for i, p := range workRoots() {
+			if managedStorage {
+				managedChildAction(i, func(dir *os.File) {
+					storageCode = "PAIR_MARK"
+					entries, e := dir.ReadDir(1)
+					require(len(entries) == 0 && e == io.EOF)
+					must(unix.Mkdirat(int(dir.Fd()), tag, 0700))
+					must(dir.Sync())
+				})
+			} else {
+				must(os.Mkdir(path.Join(p, tag), 0700))
+			}
 		}
 	}
 	checkStorage(false)
@@ -150,6 +159,10 @@ func checkRoots() {
 	storageCode = "PAIR_ROOT"
 	require(os.Geteuid() == 1000 && os.Getegid() == 1000)
 	checkSiblings()
+	if managedStorage {
+		verifyManagedPair()
+		return
+	}
 	for i, p := range workRoots() {
 		if storageSub != "" {
 			verifyOuter(i)
@@ -179,6 +192,18 @@ func secureNode(p string, dir bool) {
 		require(st.Mode == unix.S_IFDIR|0700)
 	} else {
 		require(st.Mode == unix.S_IFREG|0600 && st.Nlink == 1 && st.Size > 0)
+	}
+	if managedStorage {
+		prev := storageCode
+		f := managedOpen(p, dir)
+		defer f.Close()
+		fd := int(f.Fd())
+		confirmAt(unix.AT_FDCWD, p, fd, st)
+		_, _, policy := readACL(fd, dir, false, "NODE")
+		storageCode = prev
+		confirmAt(unix.AT_FDCWD, p, fd, st)
+		bootstrapInventory.observe(p, phaseObject{Node: phaseStat(st), Size: st.Size, Policy: policy})
+		return
 	}
 	if storageSub != "" {
 		fd, e := unix.Open(p, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -211,11 +236,14 @@ func storageTag(entries []os.DirEntry) string {
 // Consume the blank pair once, before the vault can create any keys.
 func checkStorage(consume bool) bool {
 	checkRoots()
+	if managedStorage && !managedEnrollment {
+		bootstrapInventory.begin()
+	}
 	tag := ""
 	roots := workRoots()
 	for i, p := range roots {
 		storageCode = []string{"A_TAG", "B_TAG"}[i]
-		entries, e := os.ReadDir(p)
+		entries, e := storageEntries(p)
 		must(e)
 		found := storageTag(entries)
 		storageCode = "PAIR_MISMATCH"
@@ -230,7 +258,18 @@ func checkStorage(consume bool) bool {
 		storageCode = "PAIR_INCOMPLETE"
 		require(storageSub == "" || newIsolated)
 		if consume {
-			for _, p := range roots {
+			require(!managedStorage || managedEnrollment)
+			for i, p := range roots {
+				if managedStorage {
+					managedChildAction(i, func(dir *os.File) {
+						storageCode = "PAIR_INCOMPLETE"
+						fd := int(dir.Fd())
+						secureNode(path.Join(p, tag), true)
+						must(unix.Renameat2(fd, tag, fd, strings.Replace(tag, blankPrefix, pairedPrefix, 1), unix.RENAME_NOREPLACE))
+						must(dir.Sync())
+					})
+					continue
+				}
 				d, e := os.Open(p)
 				must(e)
 				fd := int(d.Fd())
@@ -242,6 +281,7 @@ func checkStorage(consume bool) bool {
 		return true
 	}
 	storageCode = "PAIR_CORE"
+	require(!managedStorage || !managedEnrollment)
 	vaultDir := path.Join(roots[1], "layolink")
 	secureNode(vaultDir, true)
 	for _, p := range []string{path.Join(roots[0], "sync.db"), path.Join(roots[0], ".layolink-volume"), path.Join(vaultDir, "master"), path.Join(vaultDir, "volumes"), path.Join(vaultDir, "console")} {
@@ -252,6 +292,10 @@ func checkStorage(consume bool) bool {
 		secureNode(path.Join(vaultDir, "claim-pending"), false)
 	} else {
 		secureNode(path.Join(vaultDir, "admin"), false)
+	}
+	if managedStorage {
+		verifyManagedPair()
+		bootstrapInventory.finish()
 	}
 	return false
 }

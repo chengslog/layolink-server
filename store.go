@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
+	"net/url"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -55,10 +57,48 @@ type store struct {
 }
 type tx struct{ *sql.Tx }
 
-func openStore(path string) store {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=trusted_schema(OFF)&_pragma=synchronous(FULL)&_txlock=immediate")
+type storeOpenMode byte
+
+const (
+	storeDefault storeOpenMode = iota
+	storeEnrolling
+	storeReopening
+)
+
+func openStore(path string) store { return openStoreMode(path, storeDefault) }
+
+// Managed roots already contain a checked database or an exclusively created
+// new file. Do not implicitly create an empty database on a missing path.
+func openStoreMode(path string, mode storeOpenMode) store {
+	target := path + "?"
+	if mode != storeDefault {
+		require(mode == storeEnrolling || mode == storeReopening)
+		// SQLite only applies mode=rw to a file: URI. A plain filename with
+		// a query string can still recreate a vanished database.
+		abs, err := filepath.Abs(path)
+		must(err)
+		if filepath.VolumeName(abs) != "" {
+			abs = "/" + abs
+		}
+		uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+		target = uri.String() + "?mode=rw&"
+	}
+	db, err := sql.Open("sqlite", target+"_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=trusted_schema(OFF)&_pragma=synchronous(FULL)&_txlock=immediate")
 	must(err)
+	opened := false
+	defer func() {
+		if !opened {
+			_ = db.Close()
+		}
+	}()
 	db.SetMaxOpenConns(1)
+	if mode == storeReopening {
+		// A same-path empty or unrelated file must not be initialized by
+		// CREATE TABLE IF NOT EXISTS. Query only the expected schema first.
+		var tables int
+		must(db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('config','devices','events')").Scan(&tables))
+		require(tables == 3)
+	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS article_assets(article TEXT NOT NULL,path TEXT NOT NULL,data BLOB NOT NULL CHECK(typeof(data)='blob' AND length(data) BETWEEN 1 AND 8388608),PRIMARY KEY(article,path));
@@ -74,6 +114,7 @@ func openStore(path string) store {
 	must(err)
 	_, err = db.Exec("INSERT OR IGNORE INTO config VALUES('epoch',?)", secret(32))
 	must(err)
+	opened = true
 	return store{DB: db, gate: new(sync.RWMutex), path: path}
 }
 func (s store) atomic(fn func(tx) M) M {
