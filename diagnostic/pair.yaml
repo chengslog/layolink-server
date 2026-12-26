@@ -1,0 +1,34 @@
+services:
+  layolink-check:
+    image: ghcr.io/chengslog/layolink-server@${CHECK_DIGEST:?}
+    platform: linux/amd64
+    pull_policy: never
+    command: ["pair"]
+    user: "0:0"
+    network_mode: none
+    restart: "no"
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, SETPCAP]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./private
+        target: /private
+        read_only: true
+        bind:
+          create_host_path: false
