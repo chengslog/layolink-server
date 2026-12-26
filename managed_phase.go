@@ -73,8 +73,8 @@ func (v phaseView) afterCreate(i int, made phaseNode, now phaseView) phaseView {
 }
 
 // A new child's direct-access policy is observed before its owner changes
-// and compared with the service's own observation. Optional inheritance
-// projections may differ per caller and are screened separately by each.
+// and compared with the service's own observation of that same object.
+// No comparison is ever made between parent and child ACLs here.
 // For an existing private child the startup identity has no need for access.
 func (v phaseView) withChildren(mode phaseMode, policies [2]phaseReceipt) phaseReceipt {
 	root := v.seal(mode)
@@ -158,9 +158,18 @@ var activePairTag string
 // Do not forward subprocess stderr, paths or payloads.
 func phasePreviewStop(line string) string {
 	for _, role := range []string{"A", "B"} {
-		for _, kind := range []string{"ATTR_UNKNOWN", "ATTR_READ", "ACL_READ", "ACL_ACCESS", "ACL_DEFAULT", "TRAVERSE", "UG_FLAGS", "UG_SELF", "UG_MERGED", "UG_PSEUDO", "ROOT_CHANGED"} {
+		for _, kind := range []string{"TRAVERSE", "ROOT_CHANGED", "ROOT_MODE", "NOT_EMPTY", "CHILD",
+			"OUT_ATTR_UNKNOWN", "OUT_ATTR_READ", "OUT_ACL_READ", "OUT_ACL_ACCESS", "OUT_TRAVERSE"} {
 			if line == "STORAGE "+role+"_"+kind {
 				return role + "_PRE_" + kind
+			}
+		}
+		for _, kind := range []string{"UG_SELF", "ACL_ACCESS"} {
+			for _, reason := range []string{"FORMAT", "UNSUPPORTED", "GRANT", "DENIED", "MISSING", "IO", "RESOURCE", "SIZE", "READ"} {
+				suffix := "_OUT_" + kind + "_" + reason
+				if line == "STORAGE "+role+suffix {
+					return role + "_PRE" + suffix
+				}
 			}
 		}
 	}

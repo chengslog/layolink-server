@@ -29,12 +29,12 @@ func TestManagedKernelSubset(t *testing.T) {
 	}{
 		{6, 0x7fcf, 8, 1000, true, true}, {6, 0x7fcf, 6, 1000, true, true}, {6, 0x7fcf, 0, 0, true, true},
 		{18, 0x1c5, 0, none, true, false}, {10, 5, 0, 1000, true, false},
-		{18, 4, 2, none, false, false}, {6, 1, 4, 22000, false, false},
+		{18, 4, 2, none, true, false}, {6, 1, 4, 22000, true, false},
 		{18, 0x2000, 0, none, false, false}, {6, 0x1000, 0, 23000, false, false},
-		{34, 4, 6, none, false, false}, {66, 0x800, 0, none, false, false},
+		{34, 4, 6, none, true, false}, {66, 0x800, 0, none, false, false},
 		{5, 2, 0, 1000, false, false}, {7, 4, 0, 1000, false, false},
-		{6, 0x80000000, 0, 1000, false, false}, {6, 4, 0x10, 1000, false, false},
-		{6, 0, 1, 1000, false, false}, {6, 1, 0, none, false, false},
+		{6, 0x80000000, 0, 1000, false, false}, {6, 4, 0x10, 1000, true, true},
+		{6, 0, 1, 1000, true, true}, {6, 1, 0, none, false, false},
 		{0x1002, 4, 0, none, false, false}, {10, 2, 0, 1000, false, false},
 	} {
 		raw := simulatedACE(tt.tag, tt.rights, tt.flags, tt.id)
@@ -64,22 +64,13 @@ func TestManagedKernelSubset(t *testing.T) {
 			t.Fatal("version or reserved field")
 		}
 	}
-	for flags, ok := range map[uint32]bool{0: true, 3: true, 0x1f: true, 0x340: true, 0x80: false, 0x20: false, 0x100: true, 0x40: true, 0x800: true} {
-		raw := binary.LittleEndian.AppendUint32(nil, flags)
-		if _, got := managedBits(raw); got != ok {
-			t.Fatal("archive flags")
-		}
-	}
-	if got, ok := managedBits([]byte{1}); !ok || got != 0 {
-		t.Fatal("short flags")
-	}
-	t.Log("synthetic UG v1 self, merged and inheritance masks, parent/child delete, grant, owner and unknown-bit checks")
+	t.Log("synthetic direct UG grants, replacement rights and protected object checks")
 }
 
 func TestManagedNamesBeforeValues(t *testing.T) {
 	for _, keys := range [][]string{
-		{ugBit, "user.NTACL"}, {"user.rsync.%aacl"}, {"user.rsync.%dacl"}, {"security.NTACL"},
-		{"ug.archive_bIt"}, {ugBit, ugBit}, {"system.opaque_acl"}, {"User.marker"}, {"user."},
+		{ugBit, "user.NTACL"}, {"user.rsync.%aacl"}, {"security.NTACL"},
+		{"ug.archive_bIt"}, {ugSelf, ugSelf}, {"system.opaque_acl"}, {"User.marker"}, {"user."},
 	} {
 		func() {
 			defer func() {
@@ -97,90 +88,103 @@ func TestManagedNamesBeforeValues(t *testing.T) {
 	}
 }
 
-func TestManagedOpaqueAndProjectionMatrix(t *testing.T) {
-	// All names and payloads are generated locally. No user value may
-	// reach the parser, including aliases that resemble a kernel key.
-	for _, outer := range []bool{true, false} {
-		var control phaseReceipt
-		for i, projectionErr := range []error{nil, unix.EACCES, unix.EPERM, unix.ENODATA, unix.EOPNOTSUPP} {
-			for _, archiveErr := range []error{nil, unix.EACCES, unix.ENODATA, unix.EOPNOTSUPP} {
-				for _, role := range []string{"A", "B"} {
-					calls := 0
-					receipt := aclInspection{&storageCode}.readManagedMetadata([]string{ugBit, ugVersion, "user.synthetic_acl", "user.synthetic", "user.ug.archive_bit"}, outer, role, func(k string, b []byte) (int, error) {
-						calls++
-						switch k {
-						case ugBit:
-							if archiveErr != nil {
-								return -1, archiveErr
-							}
-							binary.LittleEndian.PutUint32(b, 19)
-							return 4, nil
-						case ugSelf, ugMerged:
-							return -1, unix.EOPNOTSUPP
-						case ugPseudo:
-							if projectionErr != nil {
-								return -1, projectionErr
-							}
-							return 0, nil
-						default:
-							t.Fatal("unexpected value read")
-							return -1, unix.EIO
-						}
-					})
-					if calls != 4 {
-						t.Fatal("missing direct or optional check")
+func TestManagedNoInheritanceReads(t *testing.T) {
+	// A read of any synthetic view, even with a nil buffer, fails this
+	// test. Enumeration can vary between callers without changing policy.
+	var total, direct, other int
+	for _, role := range []string{"A_OUT", "B_OUT", "A_PRE_OUT", "B_PRE_OUT", "A_MAKE", "B_MAKE",
+		"A_RUN_OUT", "B_RUN_OUT", "A_IN", "B_IN", "PROBE_FILE", "PROBE_DIR", "NODE"} {
+		for _, outer := range []bool{true, false} {
+			var ref phaseReceipt
+			for sample, keys := range [][]string{nil,
+				{ugBit, ugVersion, "user.synthetic", "user.synthetic_acl"},
+				{defaultACL, ugMerged, ugPseudo, ugBit, ugTime, ugVersion, ugVolumeVersion, "user.rsync.%dacl"},
+				{ugBit, ugPseudo, ugMerged, defaultACL, defaultACL, "user.ug.archive_bit"},
+			} {
+				var stage string
+				c := aclInspection{&stage}
+				read := func(k string, p []byte) (int, error) {
+					total++
+					if k != ugSelf {
+						other++
+						t.Fatal("accessed a non-direct value")
 					}
-					if i == 0 {
-						control = receipt
-					}
-					if control != receipt {
-						t.Fatal("optional projections incorrectly bound to service identity")
-					}
+					direct++
+					return -1, unix.EOPNOTSUPP
+				}
+				v := c.readManagedMetadata(keys, outer, role, read)
+				v = c.directPOSIX(keys, true, outer, role, v, read)
+				if sample == 0 {
+					ref = v
+				}
+				if ref != v {
+					t.Fatal("non-direct name changed the handoff")
 				}
 			}
 		}
 	}
-	t.Log("opaque user attributes left unread, independent permission projections screened on each side")
+	if total != 104 || direct != total || other != 0 {
+		t.Fatal("unexpected read counts")
+	}
+	t.Logf("direct=%d inherited/default/archive/opaque=%d", direct, other)
 }
 
-func TestManagedIndependentKernelViews(t *testing.T) {
-	// Synthetic observations; these are never evidence of the actual NAS flags.
+func TestManagedSelfOnly(t *testing.T) {
+	where := "A_IN"
 	for _, tt := range []struct {
-		name  string
-		flags uint32
-		view  []byte
-		err   error
-		stop  string
+		name   string
+		err    error
+		listed bool
+		ace    []byte
+		stop   string
 	}{
-		{"inactive archive with empty projection", 0x13, nil, nil, ""},
-		{"inactive archive with hypothetical read for other", 0x13, simulatedACE(18, 4, 2, ^uint32(0)), nil, ""},
-		{"active archive with inherited read for other", ugEnabled, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
-		{"inheritance flag with read for other", ugInherits, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
-		{"inactive archive with unusable projection", 0x13, nil, unix.EPERM, ""},
-		{"active archive with unsupported combined view", ugEnabled, nil, nil, ""},
-		{"I/O error not a projection denial", 0x13, nil, unix.EIO, "A_UG_PSEUDO"},
-		{"archive flags with missing self", ugEnabled | ugHasACL, nil, nil, "A_UG_SELF"},
+		{"direct read unavailable", unix.EOPNOTSUPP, false, nil, ""},
+		{"declared direct not found", unix.ENODATA, true, nil, "MISSING"},
+		{"empty declared record", nil, true, nil, "MISSING"},
+		{"direct permission denied", unix.EACCES, false, nil, "DENIED"},
+		{"direct I/O failure", unix.EIO, false, nil, "IO"},
+		{"direct unsupported format", nil, true, []byte{1, 0, 0}, "FORMAT"},
+		{"actual grant is dangerous", nil, true, simulatedACE(18, 4, 2, ^uint32(0)), "GRANT"},
+		{"grant applies only outside current object", nil, true, simulatedACE(18, 4, 3, ^uint32(0)), ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				stopped := recover() != nil
-				if stopped != (tt.stop != "") || stopped && storageCode != tt.stop {
-					t.Fatal("unexpected projection result")
-				}
-			}()
-			aclInspection{&storageCode}.checkUGViews(map[string]bool{ugBit: true, ugVersion: true}, true, "A", func(k string, b []byte) (int, error) {
-				switch k {
-				case ugBit:
-					binary.LittleEndian.PutUint32(b, tt.flags)
-					return 4, nil
-				case ugSelf, ugMerged:
-					return -1, unix.EOPNOTSUPP
-				case ugPseudo:
-					return copy(b, tt.view), tt.err
-				}
-				t.Fatal("unexpected attribute")
-				return -1, unix.EIO
+			stage := ""
+			keys := []string{ugBit, ugMerged, ugPseudo, defaultACL}
+			if tt.listed {
+				keys = append(keys, ugSelf)
+			}
+			stopped := phasePanic(func() {
+				aclInspection{&stage}.readManagedMetadata(keys, false, where, func(k string, b []byte) (int, error) {
+					if k != ugSelf {
+						t.Fatal("read outside direct policy")
+					}
+					return copy(b, tt.ace), tt.err
+				})
 			})
+			if stopped != (tt.stop != "") || stopped && stage != where+"_UG_SELF_"+tt.stop {
+				t.Fatal("wrong stage", stage)
+			}
 		})
+	}
+	var receipt phaseReceipt
+	for i, flags := range []uint16{0, 2, 4, 6, 8, 14, 0xfffe} {
+		stage := ""
+		ace := simulatedACE(6, 0x7fcf, flags, 1000)
+		binary.LittleEndian.PutUint32(ace[20:], uint32(i))
+		if i != 0 {
+			ace = append(ace, simulatedACE(18, 0x2000, 3, ^uint32(0))[4:]...)
+		}
+		got := aclInspection{&stage}.readManagedMetadata([]string{ugSelf}, false, where, func(k string, b []byte) (int, error) {
+			if k != ugSelf {
+				t.Fatal("unexpected read")
+			}
+			return copy(b, ace), nil
+		})
+		if i == 0 {
+			receipt = got
+		}
+		if got != receipt {
+			t.Fatal("rule propagation altered direct receipt")
+		}
 	}
 }

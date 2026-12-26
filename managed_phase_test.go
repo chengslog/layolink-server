@@ -70,11 +70,6 @@ func (l *phaseLab) policy(service, child bool, i int) phaseReceipt {
 	role := []string{"A", "B"}[i]
 	return aclInspection{&storageCode}.readManagedMetadata([]string{ugBit, ugVersion}, !child, role, func(key string, b []byte) (int, error) {
 		switch key {
-		case ugBit:
-			binary.LittleEndian.PutUint32(b, 0x13)
-			return 4, nil
-		case ugPseudo, ugMerged:
-			return -1, syscall.EOPNOTSUPP
 		case ugSelf:
 			who := 0
 			if service {
@@ -199,7 +194,7 @@ func TestPhaseSplitIdentity(t *testing.T) {
 						}
 						return false, nil
 					}
-					l.result(role+"_UG_SELF", 0)
+					l.result(role+"_UG_SELF_DENIED", 0)
 					if l.seen[0][i] == 0 || (l.seen[1][i] == 0) != both {
 						t.Fatal("wrong credential path")
 					}
@@ -312,7 +307,7 @@ func TestPhaseLateFailureResidue(t *testing.T) {
 					}
 					return false, nil
 				}
-				l.result(role+"_UG_SELF", n)
+				l.result(role+"_UG_SELF_DENIED", n)
 				for j := 0; j < n; j++ {
 					files, e := os.ReadDir(l.child(j))
 					must(e)
@@ -370,12 +365,14 @@ func TestPhaseInventory(t *testing.T) {
 
 func TestPhasePreviewDiagnostic(t *testing.T) {
 	for line, code := range map[string]string{
-		"STORAGE A_UG_PSEUDO":         "A_PRE_UG_PSEUDO",
-		"STORAGE B_UG_PSEUDO":         "B_PRE_UG_PSEUDO",
-		"STORAGE NAS_HANDOFF_CHANGED": "NAS_PRE_CHANGED",
-		"STORAGE A_UG_PSEUDO extra":   "NAS_SERVICE_PRECHECK",
-		"STORAGE B_CUSTOM":            "NAS_SERVICE_PRECHECK",
-		"":                            "NAS_SERVICE_PRECHECK",
+		"STORAGE A_OUT_UG_SELF_IO":           "A_PRE_OUT_UG_SELF_IO",
+		"STORAGE B_OUT_UG_SELF_DENIED":       "B_PRE_OUT_UG_SELF_DENIED",
+		"STORAGE A_OUT_UG_SELF_GRANT":        "A_PRE_OUT_UG_SELF_GRANT",
+		"STORAGE A_OUT_UG_PROJECTION_IO raw": "NAS_SERVICE_PRECHECK",
+		"STORAGE NAS_HANDOFF_CHANGED":        "NAS_PRE_CHANGED",
+		"STORAGE A_UG_PSEUDO extra":          "NAS_SERVICE_PRECHECK",
+		"STORAGE B_CUSTOM":                   "NAS_SERVICE_PRECHECK",
+		"":                                   "NAS_SERVICE_PRECHECK",
 	} {
 		if phasePreviewStop(line) != code {
 			t.Fatal("untrusted child diagnostic")

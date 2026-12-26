@@ -28,7 +28,8 @@ def bind_cases(tmp, gateway, ca, mode):
     s.tmp,s.gateway,s.root,s.file=base,gateway,ca,base/"new.yaml"
     s.password,s.fp=secrets.token_urlsafe(28),""
     (tmp/"mode").write_text("normal")
-    image = SIM if mode=="projected" else IMAGE
+    instrumented=mode in ("projected","delegated")
+    image = SIM if instrumented else IMAGE
     enroll=True
     def configure():
         text=(SOURCE/("compose.managed-new.yaml" if enroll else "compose.managed.yaml")).read_text()
@@ -44,7 +45,7 @@ def bind_cases(tmp, gateway, ca, mode):
         assert spec["command"]==[command] and spec["restart"]=="no"
         assert spec["healthcheck"]["test"]==["CMD","/layolink","probe-nas-managed"]
         assert spec["environment"]["ADMIN_IP"]=="192.168.1.20"
-        assert all(v["type"]=="bind" and not v.get("bind",{}).get("create_host_path") for v in spec["volumes"])
+        assert all(v["type"]=="bind" and bool(v.get("bind",{}).get("create_host_path"))==enroll for v in spec["volumes"])
         assert len(spec["volumes"])==4
         assert spec["image"]=="ghcr.io/chengslog/layolink-server:latest" and spec["platform"]=="linux/amd64"
         assert spec["read_only"] and spec["user"]=="0:0" and spec["cap_drop"]==["ALL"]
@@ -60,14 +61,39 @@ def bind_cases(tmp, gateway, ca, mode):
 
     configure()
     data, private = base / "data", base / "private"
-    vault = private / "layolink"
-    for folder in [base / "Apps", base / "backups"]:
-        folder.mkdir()
-        (folder / "existing").write_text("kept")
     apps,backups=base/"Apps",base/"backups"
-    (apps/"fixture.crt").write_bytes(ca.read_bytes())
-    sudo("chown","1000:1000",apps,backups)
-    sudo("chmod","0555",apps,backups)
+    sources=(data,private,apps,backups)
+    assert not any(p.exists() for p in sources)
+    # Engines may defer short-bind creation until container *start*. Use
+    # the same image's read-only probe first: it must reject the empty
+    # pair and leave the four Docker-created roots empty for our fixtures.
+    text=s.file.read_text()
+    assert text.count('command: ["start-nas-managed-new"]')==1
+    s.file.write_text(text.replace('command: ["start-nas-managed-new"]','command: ["probe-nas-managed"]'))
+    try:
+        s.dc("up","-d","--no-build","--pull","never")
+        s.id=s.dc("ps","-aq","layolink")
+        eventually(lambda: docker("inspect","--format","{{.State.Status}}",s.id)=="exited",15)
+        assert docker("inspect","--format","{{.State.ExitCode}}",s.id)=="1"
+        assert re.findall(r"^STORAGE ([A-Z0-9_]+)$",s.logs(),re.M)==["NAS_EXPECT_EXISTING"]
+        assert all(p.is_dir() and sudo("stat","-c","%u:%g:%a",p)=="0:0:755" and not list(p.iterdir()) for p in sources)
+    finally:
+        s.dc("down")
+        s.file.write_text(text)
+    print("PASS Docker Compose created four missing short binds as empty root-owned 0755 directories",mode,flush=True)
+    existing=base/"existing"
+    existing.write_text("kept")
+    for folder in (apps,backups):
+        sudo("install","-m","0644",existing,folder/"existing")
+    sudo("install","-m","0644",ca,apps/"fixture.crt")
+
+    def read_counts(output, labels):
+        if instrumented:
+            counts={name:output.count("LAB_CALL "+name+" ") for name in labels}
+            assert all(counts.values()) and "LAB_FORBIDDEN" not in output, counts
+            if mode=="delegated" and "SAVE" not in labels:
+                assert " ACCESS" in output
+            print("PASS managed direct xattr calls",mode,counts,"inheritance/default/archive calls=0",flush=True)
 
     def runtime_identity(pid):
         tasks = sudo("ls", f"/proc/{pid}/task").split()
@@ -116,7 +142,9 @@ def bind_cases(tmp, gateway, ca, mode):
         s.fp = fp
         eventually(lambda: docker("inspect","--format","{{.State.Health.Status}}",s.id)=="healthy")
         runtime_identity(detail["State"]["Pid"])
-        docker("exec",s.id,"/layolink","probe-nas-managed")
+        probe=docker("exec",s.id,"/layolink","probe-nas-managed")
+        read_counts(probe,["PROBE","CHECK"])
+        read_counts(s.logs(),["START","PREVIEW","NEW","SERVICE"] if fresh else ["START","REOPEN","SERVICE"])
         session=s.admin("session",method="GET")
         assert session["release"]==os.environ["RELEASE_VERSION"]
         assert session["claimed"] == (not fresh)
@@ -147,15 +175,18 @@ def bind_cases(tmp, gateway, ca, mode):
         assert res.returncode == 1 and codes == [reason], (reason,codes)
 
     try:
-        sudo("install", "-d", "-m", "0755", data, private)
         acl_fixture(base,mode)
-        if mode=="projected":
-            print("SIMULATED kernel-only views on fresh bind roots: both archive keys and two arbitrary user markers, no POSIX ACL, unsupported self and merged, startup hypothetical projection, service pseudo denied",flush=True)
+        if mode=="delegated":
+            print("SIMULATED boundary counters on real Linux POSIX default and direct ACLs, masked child grants",flush=True)
+        elif mode=="projected":
+            print("SIMULATED fresh UG transport: archive widths 4 and 8, opaque user keys, direct view unsupported, hostile propagation payloads, no POSIX ACL, forbidden-call tripwire",flush=True)
         else:
-            print("NATIVE unmodified binary: arbitrary user markers on both empty roots, no POSIX ACL",flush=True)
+            print("NATIVE unmodified binary: opaque user keys and permissive real POSIX default ACL on both empty roots",flush=True)
         parent_state=acl_fixture(base,"snapshot")
         # Explicit create_host_path=false must also be honored by the live CLI.
         # Only change the test template to reference a nonexistent source.
+        enroll=False
+        configure()
         text=s.file.read_text()
         for source in ("data","private","Apps","backups"):
             missing = base/("missing-"+source)
@@ -166,8 +197,6 @@ def bind_cases(tmp, gateway, ca, mode):
             s.dc("down")
         s.file.write_text(text)
         print("PASS all missing bind sources rejected without creation",mode,flush=True)
-        enroll=False
-        configure()
         guard("NAS_EXPECT_EXISTING")
         enroll=True
         configure()
@@ -184,7 +213,11 @@ def bind_cases(tmp, gateway, ca, mode):
             assert sudo("stat", "-c", "%u:%g:%a", folder) == "1000:1000:700"
         # Claim on the enrollment command before switching to the reopen-only file.
         code = re.search(r"一次性认领码 ([0-9A-F]{24})", s.logs()).group(1)
+        save_before=s.logs().count("LAB_CALL SAVE ")
         claim = s.admin("claim", {"code": code, "password": s.password})
+        if instrumented:
+            eventually(lambda: s.logs().count("LAB_CALL SAVE ") > save_before, 5)
+            read_counts(s.logs(),["SAVE"])
         s.csrf = claim["csrf"]
         phone=s.admin("register", {"id": "persistent-device", "role": "editor"})["token"]
         token=s.admin("register", {"id": "fixture-writer", "role": "writer"})["token"]
@@ -211,9 +244,10 @@ def bind_cases(tmp, gateway, ca, mode):
         assert s.admin("schedule",plan,expected=422)["error"]=="schedule_write"
         s.app_release(phone,denied=True)
         assert docker("inspect","--format","{{.State.Health.Status}}",s.id)=="healthy"
-        assert all(sudo("stat","-c","%a",p)=="555" for p in (apps,backups))
+        assert all(sudo("stat","-c","%u:%g:%a",p)=="0:0:755" for p in (apps,backups))
         print("PASS health remains green despite both unwritable functions")
-        sudo("chmod","0755",apps,backups)
+        # Alter only these two temporary runner fixtures, outside the service.
+        sudo("chown","1000:1000",apps,backups)
         latest,ipa=s.app_release(phone)
         s.admin("schedule",plan)
         def completed():
@@ -278,7 +312,11 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         login(s.password)
         print("PASS", mode, "single PID 1, all threads 1000:1000, no groups/caps, Docker health and graceful restart")
         s.cookie = s.csrf = ""
+        save_before=s.logs().count("LAB_CALL SAVE ")
         s.admin("reset", {"code": claim["recovery"], "password": new})
+        if instrumented:
+            eventually(lambda: s.logs().count("LAB_CALL SAVE ") > save_before, 5)
+            read_counts(s.logs(),["SAVE"])
         after_reset = digest([vault / "admin"])
         assert after_reset != before
         s.dc("down")
@@ -301,6 +339,15 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         admin = vault / "admin"
         db = data / "sync.db"
         prior = digest([admin, db])
+        sudo("chmod","0644",vault/"master")
+        try:
+            guard()
+            probe_guard("PAIR_LIVE")
+            assert keys==digest(protected) and prior==digest([admin,db])
+            assert sudo("stat","-c","%a",vault/"master")=="644"
+            print("PASS unsafe master refused by both reopen and probe, retained without repair",mode,flush=True)
+        finally:
+            sudo("chmod","0600",vault/"master")
         for target in (admin, db, vault / "master", vault / "volumes", data / ".layolink-volume"):
             sudo("mv", target, base / "held")
             guard()
@@ -351,15 +398,17 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
 def refusals(tmp):
     for scenario,expected in [
         ("strict-opaque","A_ATTR_UNKNOWN"), ("strict-projected","A_ATTR_UNKNOWN"),
-        ("foreign-acl","B_ATTR_UNKNOWN"),
-        ("unsafe","B_ACL_DEFAULT"), ("blocked","B_TRAVERSE"), ("writable","A_ROOT_MODE"),
-        ("partial","PAIR_PARTIAL"), ("child-foreign","B_ATTR_UNKNOWN"), ("unmarked","A_TAG"),
-        ("unexpected-inner","B_CHILD"), ("ug-hidden","B_UG_SELF"),
-        ("ug-parent","B_UG_MERGED"), ("ug-delete","B_UG_MERGED"), ("ug-acl","B_UG_MERGED"),
-        ("ug-default","B_UG_PSEUDO"), ("ug-version","B_UG_SELF"), ("ug-direct","B_UG_SELF"),
-        ("flag-denied","B_UG_FLAGS"), ("projected-bad-default","B_ACL_DEFAULT"),
+        ("strict-default","A_ACL_DEFAULT"), ("foreign-acl","B_OUT_ATTR_UNKNOWN"),
+        ("blocked","B_OUT_TRAVERSE"), ("writable","A_ROOT_MODE"),
+        ("partial","NAS_EMPTY_A_ONLY"), ("child-foreign","B_IN_ATTR_UNKNOWN"), ("unmarked","A_TAG"),
+        ("residue-a","NAS_EMPTY_A_ONLY"), ("residue-b","NAS_EMPTY_B_ONLY"),
+        ("residue-both","NAS_EMPTY_BOTH"), ("residue-content","PAIR_PARTIAL"),
+        ("unexpected-inner","B_CHILD"), ("ug-hidden","B_IN_UG_SELF_GRANT"),
+        ("ug-parent","B_OUT_UG_SELF_GRANT"), ("ug-delete","B_OUT_UG_SELF_GRANT"), ("ug-acl","B_OUT_UG_SELF_GRANT"),
+        ("ug-version","B_OUT_UG_SELF_FORMAT"), ("ug-direct","B_OUT_UG_SELF_GRANT"), ("ug-io","B_OUT_UG_SELF_IO"),
+        ("ug-child-before","A_MAKE_UG_SELF_GRANT"),("ug-child-after","A_IN_UG_SELF_GRANT"),
     ]:
-        simulated=scenario.startswith("ug-") or scenario in ("strict-projected","flag-denied","projected-bad-default")
+        simulated=scenario.startswith("ug-") or scenario=="strict-projected"
         if simulated and not SIM:
             continue
         base=tmp/("ll-acl-deny-"+scenario)
@@ -367,7 +416,11 @@ def refusals(tmp):
         locations=[base/x for x in ("data","private","Apps","backups")]
         sudo("install","-d","-m","0755",*locations)
         acl_fixture(base,scenario)
+        interrupted=scenario.startswith("ug-child-")
+        if interrupted:
+            sudo("touch",base/"Apps"/("lab-child-"+scenario.split("-")[-1]))
         before=acl_fixture(base,"tree")
+        snapshot=acl_fixture(base,"snapshot")
         image=SIM if simulated else IMAGE
         command="start-nas-managed-new"
         if scenario in ("child-foreign","unmarked","unexpected-inner","ug-hidden"): command="start-nas-managed"
@@ -375,17 +428,33 @@ def refusals(tmp):
         mounts=[]
         for folder in locations:
             mounts.extend(["--mount",f"type=bind,src={folder},dst=/{folder.name.lower()}"])
-        result=subprocess.run(["docker","run","--rm","--network=none","--pull=never","--read-only","--no-healthcheck",
+        invocation=["docker","run","--rm","--network=none","--pull=never","--read-only","--no-healthcheck",
             "--user=0:0","--cap-drop=ALL","--security-opt=no-new-privileges:true",
             "--cap-add=CHOWN","--cap-add=SETGID","--cap-add=SETUID","--cap-add=SETPCAP",
             *mounts,"-e","ADMIN_IP=192.168.1.20","-e","NAS_MANAGED=true","-e","LAYOLINK_STORAGE_MODE=nas-managed",
-            image,command],capture_output=True,text=True,timeout=20)
+            image,command]
+        result=subprocess.run(invocation,capture_output=True,text=True,timeout=20)
         output=result.stdout+result.stderr
         codes=re.findall(r"^STORAGE ([A-Z0-9_]+)$",output,re.M)
         assert result.returncode==1 and codes==[expected],(scenario,expected,codes,result.returncode)
+        if interrupted:
+            first=scenario.endswith("before")
+            for i,p in enumerate(locations[:2]):
+                if first and i:
+                    assert not list(p.iterdir())
+                    continue
+                child=p/".layolink-store"
+                assert list(p.iterdir())==[child] and not sudo("ls","-A",child)
+                assert sudo("stat","-c","%u:%g:%a",child)==("0:0:700" if first else "1000:1000:700")
+            assert snapshot==acl_fixture(base,"snapshot")
+            before=acl_fixture(base,"tree")
+            retry=subprocess.run(invocation,capture_output=True,text=True,timeout=20)
+            recover="NAS_EMPTY_A_ONLY" if first else "NAS_EMPTY_BOTH"
+            assert retry.returncode==1 and re.findall(r"^STORAGE ([A-Z0-9_]+)$",retry.stdout+retry.stderr,re.M)==[recover]
+            print("PASS actual interrupted creation, next enrollment stopped without touching residuals",recover,flush=True)
         assert before==acl_fixture(base,"tree")
         assert all(value not in output for value in ("not-exported","user.lab","认领码","SHA-256",str(base)))
-        print("PASS refusal no fixture mutation or raw metadata",scenario,expected,flush=True)
+        print("PASS protected refusal and log privacy",scenario,expected,flush=True)
         sudo("chown","-R",f"{os.getuid()}:{os.getgid()}",base)
 
 
@@ -405,7 +474,7 @@ if __name__=="__main__":
         sudo("chown","-R",f"{os.getuid()}:{os.getgid()}",control)
         print("PASS Linux DAC control: owner-added synthetic user and user-ACL-like names, absent and two payloads; service and outsider results unchanged; no UGOS/SMB claim")
         refusals(base)
-        for mode in (("projected","native") if SIM else ("native",)):
+        for mode in (("projected","delegated","native") if SIM else ("native",)):
             isolated=base/mode
             isolated.mkdir()
             with bridge(isolated,managed=True) as (gw,ca):
