@@ -57,7 +57,7 @@ def eventually(condition, seconds=45):
 
 
 @contextmanager
-def bridge(tmp):
+def bridge(tmp, *, managed=False):
     name = PROJECT + "-isolated"
     docker("network", "create", "--internal", "--ipv6", name)
     try:
@@ -68,7 +68,8 @@ def bridge(tmp):
         root = tmp / "root.crt"
         os.environ.update(FIXTURE_IP=ip, FIXTURE_CA=str(root), FIXTURE_NETWORK=name)
         (tmp / "mode").write_text("short")
-        proc = subprocess.Popen([os.environ["GO_SERVER"], "-test.run=^TestIsolatedEdge$", "-test.timeout=9m"],
+        test = "TestManagedEdge" if managed else "TestIsolatedEdge"
+        proc = subprocess.Popen([os.environ["GO_SERVER"], f"-test.run=^{test}$", "-test.timeout=9m"],
                                 env=dict(os.environ, LAYOLINK_EDGE_IP=ip, LAYOLINK_EDGE_DIR=str(tmp)))
         try:
             eventually(lambda: root.is_file() and proc.poll() is None, 15)

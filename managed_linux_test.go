@@ -27,7 +27,7 @@ func TestManagedKernelSubset(t *testing.T) {
 		id          uint32
 		root, child bool
 	}{
-		{6, 0x7fcf, 6, 1000, true, true}, {6, 0x7fcf, 0, 0, true, true},
+		{6, 0x7fcf, 8, 1000, true, true}, {6, 0x7fcf, 6, 1000, true, true}, {6, 0x7fcf, 0, 0, true, true},
 		{18, 0x1c5, 0, none, true, false}, {10, 5, 0, 1000, true, false},
 		{18, 4, 2, none, false, false}, {6, 1, 4, 22000, false, false},
 		{18, 0x2000, 0, none, false, false}, {6, 0x1000, 0, 23000, false, false},
@@ -128,4 +128,43 @@ func TestManagedR10DeniedProjection(t *testing.T) {
 		t.Fatal("unexpected attribute")
 		return -1, unix.EIO
 	})
+}
+
+func TestManagedIndependentKernelViews(t *testing.T) {
+	// Synthetic observations; these are never evidence of the actual NAS flags.
+	for _, tt := range []struct {
+		name  string
+		flags uint32
+		view  []byte
+		err   error
+		stop  string
+	}{
+		{"inactive archive with empty projection", 0x13, nil, nil, ""},
+		{"inactive archive with inherited read for other", 0x13, simulatedACE(18, 4, 2, ^uint32(0)), nil, "A_UG_PSEUDO"},
+		{"inactive archive with unusable projection", 0x13, nil, unix.EPERM, "A_UG_PSEUDO"},
+		{"active archive with unsupported combined view", ugEnabled, nil, nil, "A_UG_MERGED"},
+		{"archive flags with missing self", ugEnabled | ugHasACL, nil, nil, "A_UG_SELF"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				stopped := recover() != nil
+				if stopped != (tt.stop != "") || stopped && storageCode != tt.stop {
+					t.Fatal("unexpected projection result")
+				}
+			}()
+			checkUGViews(map[string]bool{ugBit: true, ugVersion: true}, true, true, "A", func(k string, b []byte) (int, error) {
+				switch k {
+				case ugBit:
+					binary.LittleEndian.PutUint32(b, tt.flags)
+					return 4, nil
+				case ugSelf, ugMerged:
+					return -1, unix.EOPNOTSUPP
+				case ugPseudo:
+					return copy(b, tt.view), tt.err
+				}
+				t.Fatal("unexpected attribute")
+				return -1, unix.EIO
+			})
+		})
+	}
 }

@@ -325,7 +325,16 @@ def refusals(tmp):
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base=Path(tmp)
+        control=base/"ll-acl-dac-control"
+        control.mkdir(mode=0o755)
+        sudo("install","-d","-m","0755",control/"data",control/"private")
+        acl_fixture(control,"dac-control")
+        sudo("chown","-R",f"{os.getuid()}:{os.getgid()}",control)
+        print("PASS Linux DAC control: owner-added synthetic user and user-ACL-like names, absent and two payloads; service and outsider results unchanged; no UGOS/SMB claim")
         refusals(base)
-        with bridge(base) as (gw,ca):
-            bind_cases(base,gw,ca,"native")
-            bind_cases(base,gw,ca,"sim")
+        for mode in ("native","sim"):
+            isolated=base/mode
+            isolated.mkdir()
+            with bridge(isolated,managed=True) as (gw,ca):
+                bind_cases(isolated,gw,ca,mode)
+            print("PASS isolated CA and DNS counters, independent account",mode,flush=True)

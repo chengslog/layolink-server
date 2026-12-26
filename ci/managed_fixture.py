@@ -71,7 +71,7 @@ def mock_ug(p, scenario):
     bits=0x340
     if scenario=="flag-denied": bits|=0x20
     if scenario=="unrecognized-bit": bits|=0x800
-    if scenario in ("r10","no-projection","inactive","denied-view"): bits=3
+    if scenario in ("r10","no-projection","inactive"): bits=3
     put("bit",struct.pack("<I",bits))
     put("ver",struct.pack("<Q",13))
     if scenario=="r10":
@@ -79,7 +79,6 @@ def mock_ug(p, scenario):
         os.setxattr(p,"user.lab_marker",b"not-exported")
         return
     if scenario=="no-projection": return
-    if scenario=="denied-view": return
     private=ace(6,0x7fcf,6,1000)
     other=ace(18,0x1c5,0,0xffffffff)
     inherited=ace(6,0x7fcf,6,1000)
@@ -100,7 +99,7 @@ def prepare(roots,scenario):
         if scenario=="r10":
             mock_ug(p,scenario)
             continue
-        if scenario in ("flag-denied","unrecognized-bit","no-projection","denied-view","ug-parent","ug-default","ug-delete","ug-acl","ug-version") and i==1:
+        if scenario in ("flag-denied","unrecognized-bit","no-projection","ug-parent","ug-default","ug-delete","ug-acl","ug-version") and i==1:
             mock_ug(p,scenario)
             continue
         if scenario=="alias" and not i:
@@ -126,6 +125,54 @@ def prepare(roots,scenario):
             os.chown(child,1000,1000)
 
 
+def dac_control(roots):
+    # Standard Linux only. Fake user.* keys are set by the directory owner.
+    # They are never consulted by this access check. Do not read their values.
+    os.chdir(roots[0].parent)
+    folders = [Path(root.name) for root in roots]
+    for root in folders:
+        child = root / ".layolink-store"
+        child.mkdir(mode=0o700)
+        os.chown(child, 1000, 1000)
+
+    def can_create(path):
+        try:
+            fd = os.open(path / "probe", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        except PermissionError:
+            return False
+        os.close(fd)
+        os.unlink(path / "probe")
+        return True
+
+    for payload in (None, b"synthetic-on", b"synthetic-off"):
+        for root in folders:
+            if payload is not None:
+                os.setxattr(root, "user.lab_acl_marker", payload)
+                os.setxattr(root, "user.lab_marker", payload)
+            assert not (set(os.listxattr(root)) & {ACCESS,DEFAULT})
+        for uid in (1000,ROLE):
+            pid=os.fork()
+            if pid==0:
+                try:
+                    os.setgroups([])
+                    os.setgid(uid)
+                    os.setuid(uid)
+                    for root in folders:
+                        assert len(list(root.iterdir()))==1
+                        assert not can_create(root)
+                        assert can_create(root/".layolink-store")==(uid==1000)
+                        try:
+                            os.setxattr(root,"user.lab_acl_marker",b"attempt")
+                        except PermissionError:
+                            pass
+                        else:
+                            raise AssertionError("unexpected metadata write")
+                    os._exit(0)
+                except BaseException:
+                    os._exit(1)
+            assert os.waitpid(pid,0)==(pid,0)
+
+
 def invoke(base, action):
     return subprocess.check_output(["sudo", "-n", "python3", "-I", __file__, str(base), action],
                                    text=True, stderr=subprocess.PIPE).strip()
@@ -138,6 +185,8 @@ if __name__ == "__main__":
     operation = sys.argv[2]
     if operation in ("snapshot", "tree"):
         print(parents(roots, operation == "tree"))
+    elif operation == "dac-control":
+        dac_control(roots)
     elif operation == "outsider":
         outsider(roots)
     else:

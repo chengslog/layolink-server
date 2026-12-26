@@ -42,7 +42,7 @@ func managedACE(raw []byte, outer bool) bool {
 	for b := raw[4:]; len(b) > 0; b = b[20:] {
 		tag, perm, flags, id := le.Uint16(b), le.Uint32(b[4:]), le.Uint16(b[8:]), le.Uint32(b[12:])
 		if le.Uint16(b[2:]) != 0 || le.Uint16(b[10:]) != 0 || perm&^0x7fcf != 0 ||
-			flags&^15 != 0 || flags&9 != 0 && flags&6 == 0 || tag&3 != 2 {
+			flags&^15 != 0 || flags&1 != 0 && flags&6 == 0 || tag&3 != 2 {
 			return false
 		}
 		subject := tag &^ 3
@@ -58,6 +58,8 @@ func managedACE(raw []byte, outer bool) bool {
 		default:
 			return false
 		}
+		// The published set_default_ugacl also emits NO_PROPAGATE
+		// alone for the creating user. Never generalize that to groups.
 		if subject == 4 && (id == 0 || id == 1000) {
 			continue
 		}

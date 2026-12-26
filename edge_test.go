@@ -14,7 +14,12 @@ import (
 
 // Runs on the GitHub runner's isolated bridge only. The container has no
 // external route. Its hosts file points both fixed service names here.
-func TestIsolatedEdge(t *testing.T) {
+func TestIsolatedEdge(t *testing.T) { isolatedEdge(t, 3, 2, 2) }
+
+// Each managed deployment has its own synthetic account and one successful
+// issuance. Reusing state across deployments would mix independent accounts.
+func TestManagedEdge(t *testing.T) { isolatedEdge(t, 1, 1, 1) }
+func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 	dir := os.Getenv("LAYOLINK_EDGE_DIR")
 	if dir == "" {
 		t.Skip("started by ci/container.py")
@@ -67,7 +72,7 @@ func TestIsolatedEdge(t *testing.T) {
 	must(atomicFile(filepath.Join(dir, "root.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw})))
 	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
-			f.assert(t, 3, 2, 2)
+			f.assert(t, orders, adds, deletes)
 			return
 		}
 	}
