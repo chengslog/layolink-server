@@ -1,0 +1,31 @@
+name: NAS-managed bind storage checks only
+on:
+  push:
+    branches: [chengslog/managed-aux-984e821]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  docker:
+    if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/chengslog/managed-aux-984e821'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      GOTELEMETRY: 'off'
+      MANAGED_PREVIOUS: ghcr.io/chengslog/layolink-server@sha256:8b0d00adae7640b68d449f6e26c740943aa2d0f983ba2a20ba0997f8f434a22f
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Pull the pinned predecessor with read-only package access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source ci/registry-auth.sh
+          docker pull --platform linux/amd64 "$MANAGED_PREVIOUS"
+      - name: Reproduce authenticated upload and schedule errors in the previous image
+        run: |
+          set -euo pipefail
+          LAYOLINK_IMAGE="$MANAGED_PREVIOUS" python3 -B -u ci/managed_legacy.py
