@@ -45,7 +45,7 @@ def wait_for_claim(container):
     raise TimeoutError("first claim")
 
 
-def console_check(container):
+def console_check(container, *, mapped_dav=False):
     fp, code = wait_for_claim(container)
     docker("exec", container, "/layolink", "probe")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -106,7 +106,14 @@ def console_check(container):
         page.locator('button[data-do="services"]:visible').first.click()
         expect(page.locator("#view")).to_contain_text("服务转发")
         expect(page.locator("#view")).to_contain_text("叠应同步")
-        expect(page.locator('[data-nav="webdav"],[data-do="legacy"]')).to_have_count(0)
+        expect(page.locator('[data-nav="webdav"]')).to_have_count(0)
+        legacy = page.locator('[data-do="legacy"]')
+        if mapped_dav:
+            expect(legacy).to_be_visible()
+            expect(legacy).to_contain_text("18445")
+            expect(legacy).to_contain_text("未启用")
+        else:
+            expect(legacy).to_have_count(0)
         assert not page.locator('input[type="password"]').count()
         page.locator('button[data-do="logout"]:visible').first.click()
         expect(page.get_by_text("欢迎回来", exact=True)).to_be_visible()
@@ -155,7 +162,7 @@ def verify():
                     assert not detail["HostConfig"]["PortBindings"]
                     assert {m["Source"] for m in detail["Mounts"]} == {
                         str(Path(folder) / key) for key in ("Apps", "backups", "data", "private")}
-                    console_check(cid)
+                    console_check(cid, mapped_dav=True)
                     print("PASS fresh bind template :latest with embedded overview version")
                 finally:
                     bound("down")
