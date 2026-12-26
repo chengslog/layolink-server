@@ -10,6 +10,7 @@ import tempfile
 
 from container import Stack, SOURCE, PROJECT, IMAGE, bridge, docker, sudo, eventually
 from managed_fixture import invoke as acl_fixture
+from managed_health import live_probe
 
 SIM = os.environ["SIMULATED_UG_IMAGE"]
 
@@ -234,20 +235,29 @@ print(hashlib.sha256(repr(row).encode()).hexdigest())
         configure()
         start()
         assert before == digest([vault / "admin"])
+        new = secrets.token_urlsafe(27)
+        s.cookie = s.csrf = ""
+        s.admin("login", {"password": new}, expected=401)
         login(s.password)
+        print("PASS first claimed recreation: independent prospective password rejected and original login accepted", mode, flush=True)
         retained()
+        s.verify_app(phone, latest, ipa)
         start(restart=True)
         login(s.password)
         print("PASS", mode, "single PID 1, all threads 1000:1000, no groups/caps, Docker health and graceful restart")
         s.cookie = s.csrf = ""
-        new = secrets.token_urlsafe(27)
         s.admin("reset", {"code": claim["recovery"], "password": new})
+        after_reset = digest([vault / "admin"])
+        assert after_reset != before
         s.dc("down")
         start()
         s.admin("login", {"password": s.password}, expected=401)
         login(new)
+        assert digest([vault / "admin"]) == after_reset
+        print("PASS second claimed recreation: independent original password rejected and recovery password accepted", mode, flush=True)
         retained()
         s.verify_app(phone,latest,ipa)
+        live_probe(s, data, private, mode)
         s.ensure_safe_logs(new,token,phone,plan["pass"])
         s.dc("down")
         assert device == device_digest()

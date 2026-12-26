@@ -9,6 +9,8 @@ jobs:
     if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/chengslog/nas-managed-9b3865a'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      GOTELEMETRY: 'off'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -24,7 +26,7 @@ jobs:
           go mod verify
           test -z "$(gofmt -l *.go)"
           go vet .
-          go test -race -count=1 -v -run 'TestManaged|TestPOSIXACL|TestStorageGuards|TestServiceIdentity' .
+          go test -race -count=1 -v -run 'TestPhase|TestManaged|TestPOSIXACL|TestStorageGuards|TestServiceIdentity' .
           CGO_ENABLED=0 go test -c -ldflags="-X main.revision=$GITHUB_SHA -X main.releaseVersion=isolated-nas-lab" -o "$RUNNER_TEMP/adapter" .
           sudo setcap cap_net_bind_service=+ep "$RUNNER_TEMP/adapter"
       - name: Build two runner-local binaries, run one container at a time
