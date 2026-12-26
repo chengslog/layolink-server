@@ -100,6 +100,24 @@ func serviceTraversal(raw []byte) bool {
 	return other == 5
 }
 
+// Classify the complete list before retrieving any values. A recognizable
+// ACL alongside opaque metadata cannot establish the effective host policy.
+func permittedNames(names []byte, dir bool) ([]string, bool) {
+	if len(names) == 0 {
+		return nil, true
+	}
+	if names[len(names)-1] != 0 {
+		return nil, false
+	}
+	keys := strings.Split(string(names[:len(names)-1]), "\x00")
+	for _, key := range keys {
+		if key != accessACL && !(dir && key == defaultACL) {
+			return nil, false
+		}
+	}
+	return keys, true
+}
+
 // Only read the two known ACL attributes. Never rewrite, remove or log them.
 // A private node must have owner-only effective access, even for named IDs.
 func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
@@ -108,12 +126,10 @@ func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
 	n, e := unix.Flistxattr(fd, names)
 	must(e)
 	var inherited []byte
-	for _, key := range strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00") {
-		if key == "" {
-			continue
-		}
-		storageCode = role + "_ATTR_UNKNOWN"
-		require(key == accessACL || (dir && key == defaultACL))
+	storageCode = role + "_ATTR_UNKNOWN"
+	keys, ok := permittedNames(names[:n], dir)
+	require(ok)
+	for _, key := range keys {
 		buf := make([]byte, 65536)
 		storageCode = role + "_ACL_READ"
 		length, e := unix.Fgetxattr(fd, key, buf)
@@ -158,7 +174,7 @@ func (d *outerDir) verify() {
 	// Group-class mode bits mirror the POSIX ACL mask. No other principal
 	// may rename/replace the new child, including via a named ACL entry.
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0755)
-	attrs, inherited := checkACL(fd, true, true, d.role)
+	attrs, inherited := checkACL(fd, true, true, d.role+"_OUT")
 	storageCode = d.role + "_ROOT_CHANGED"
 	if d.state.Ino != 0 {
 		require(s.Dev == d.state.Dev && s.Ino == d.state.Ino && s.Ctim == d.state.Ctim &&
@@ -190,7 +206,7 @@ func (d *outerDir) create() {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 0 && s.Gid == 0 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, d.role)
+	_, inherited := checkACL(child, true, false, d.role+"_NEW")
 	storageCode = d.role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
 	// The only ownership change is on our freshly created, pinned child.
@@ -274,7 +290,7 @@ func verifyOuter(i int) {
 	var s unix.Stat_t
 	must(unix.Fstat(child, &s))
 	require(s.Uid == 1000 && s.Gid == 1000 && s.Mode == unix.S_IFDIR|0700 && s.Dev == d.state.Dev)
-	_, inherited := checkACL(child, true, false, role)
+	_, inherited := checkACL(child, true, false, role+"_IN")
 	storageCode = role + "_INHERIT"
 	require(bytes.Equal(inherited, d.inherited))
 	d.verify()

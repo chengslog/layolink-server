@@ -120,7 +120,7 @@ jobs:
         if: steps.restore.outputs.digest == ''
         run: |
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
-      - name: Pull the immutable v1.3.19 and v1.3.20 upgrade fixtures
+      - name: Pull the immutable v1.3.19 through v1.3.21 upgrade fixtures
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
