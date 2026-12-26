@@ -102,6 +102,14 @@ func storageChild(create bool) {
 			must(e)
 			require(len(entries) == 0)
 		}
+		if managedStorage {
+			for i, p := range workRoots() {
+				d, e := os.Open(p)
+				must(e)
+				managedWriteProbe(d, []string{"A", "B"}[i])
+				must(d.Close())
+			}
+		}
 		tag := blankPrefix + secret(16)
 		storageCode = "PAIR_MARK"
 		for _, p := range workRoots() {
@@ -214,6 +222,9 @@ func checkStorage(consume bool) bool {
 		require(tag == "" || tag == found)
 		tag = found
 		secureNode(path.Join(p, tag), true)
+		if managedStorage {
+			managedTree(p, tag, []string{"A", "B"}[i], i == 1)
+		}
 	}
 	if strings.HasPrefix(tag, blankPrefix) {
 		storageCode = "PAIR_INCOMPLETE"

@@ -466,7 +466,7 @@ class Stack:
             assert before[key] == after[key]
         print("PASS data-only read-only import, detached legacy mount and reused both Go volumes with existing admin and devices")
 
-    def app_release(self, token):
+    def app_release(self, token, denied=False):
         import io
         import plistlib
         import struct
@@ -493,6 +493,10 @@ class Stack:
                 "Host": "sync.example.test:18443", "Authorization": "Bearer " + publisher,
                 "Content-Type": "multipart/form-data; boundary=" + boundary})
             res = conn.getresponse()
+            if denied:
+                assert res.status >= 500, res.status
+                print("PASS unwritable Apps upload refused", res.status)
+                return
             assert res.status == 201
             release = json.loads(res.read())
         finally:

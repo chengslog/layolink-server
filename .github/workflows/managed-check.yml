@@ -1,0 +1,46 @@
+name: Isolated managed-directory experiment
+on:
+  push:
+    branches: [chengslog/nas-managed-9b3865a]
+permissions:
+  contents: read
+jobs:
+  docker:
+    if: github.repository == 'chengslog/layolink-server' && github.ref == 'refs/heads/chengslog/nas-managed-9b3865a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test policy and compile isolated fixture adapter
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v -run 'TestManaged|TestPOSIXACL|TestStorageGuards|TestServiceIdentity' .
+          CGO_ENABLED=0 go test -c -ldflags="-X main.revision=$GITHUB_SHA -X main.releaseVersion=isolated-nas-lab" -o "$RUNNER_TEMP/adapter" .
+          sudo setcap cap_net_bind_service=+ep "$RUNNER_TEMP/adapter"
+      - name: Build two runner-local binaries, run one container at a time
+        run: |
+          set -euo pipefail
+          export GO_SERVER=$RUNNER_TEMP/adapter
+          export RELEASE_VERSION=isolated-nas-lab
+          export LAYOLINK_IMAGE=local/layolink-checked:$GITHUB_SHA
+          export SIMULATED_UG_IMAGE=local/layolink-namespace-fixture:$GITHUB_SHA
+          build() {
+            docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$1" "$2"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$1")" = linux/amd64
+          }
+          build "$LAYOLINK_IMAGE" .
+          mkdir "$RUNNER_TEMP/translated"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/translated"
+          python3 ci/managed_translate.py "$RUNNER_TEMP/translated"
+          build "$SIMULATED_UG_IMAGE" "$RUNNER_TEMP/translated"
+          python3 -u ci/managed_check.py

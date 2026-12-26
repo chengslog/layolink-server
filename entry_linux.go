@@ -15,6 +15,17 @@ const startupCaps = directoryCaps | 1<<unix.CAP_SETPCAP
 func serviceEntry() {
 	storageCode = "BOOT_ID"
 	if os.Geteuid() == 0 {
+		if len(os.Args) == 2 {
+			switch os.Args[1] {
+			case "start-nas-managed-new", "start-nas-managed":
+				managedStorage = true
+				managedEnrollment = os.Args[1] == "start-nas-managed-new"
+				os.Args[1] = "start-storage"
+			case "probe-nas-managed":
+				managedStorage = true
+				os.Args[1] = "probe"
+			}
+		}
 		require(len(os.Args) == 2 && (os.Args[1] == "start-storage" || os.Args[1] == "probe"))
 		require(os.Getegid() == 0 && exactPrivileges(startupCaps))
 		// The image is built without cgo. Apply changes to every runtime thread;
@@ -26,6 +37,10 @@ func serviceEntry() {
 			require(err == 0)
 		}
 		next := "unprivileged-probe"
+		if managedStorage {
+			managedMounts()
+			next = "unprivileged-managed-probe"
+		}
 		if os.Args[1] == "start-storage" {
 			next = "unprivileged-storage"
 			nested, fresh := isolatedPair()
@@ -34,6 +49,13 @@ func serviceEntry() {
 				next = "unprivileged-isolated"
 				if fresh {
 					next = "unprivileged-isolated-fresh"
+				}
+				if managedStorage {
+					require(fresh == managedEnrollment)
+					next = "unprivileged-managed"
+					if fresh {
+						next = "unprivileged-managed-new"
+					}
 				}
 			} else if prepareStorage() {
 				next = "unprivileged-fresh"
@@ -53,13 +75,31 @@ func serviceEntry() {
 		return
 	}
 	switch os.Args[1] {
+	case "unprivileged-managed-new":
+		managedStorage, managedEnrollment = true, true
+		os.Args[1] = "unprivileged-isolated-fresh"
+	case "unprivileged-managed":
+		managedStorage = true
+		os.Args[1] = "unprivileged-isolated"
+	case "unprivileged-managed-probe":
+		managedStorage = true
+		os.Args[1] = "unprivileged-probe"
+	}
+	switch os.Args[1] {
 	case "unprivileged-probe", "unprivileged-fresh", "unprivileged-storage", "unprivileged-isolated", "unprivileged-isolated-fresh":
 		storageCode = "BOOT_VERIFY"
 		status, err := os.ReadFile("/proc/thread-self/status")
 		must(err)
 		require(serviceIdentity(string(status)))
+		if managedStorage {
+			managedMounts()
+		}
 		if os.Args[1] == "unprivileged-probe" {
-			if _, e := os.Lstat("/private/" + isolatedDir); e == nil {
+			if managedStorage {
+				verifyOuter(0)
+				verifyOuter(1)
+				storageSub = isolatedDir
+			} else if _, e := os.Lstat("/private/" + isolatedDir); e == nil {
 				verifyOuter(1)
 				storageSub = isolatedDir
 			} else {

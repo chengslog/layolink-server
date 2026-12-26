@@ -1,0 +1,144 @@
+"""Only called inside the synthetic Docker fixture on an isolated runner."""
+import hashlib
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+ACCESS = "system.posix_acl_access"
+DEFAULT = "system.posix_acl_default"
+ROLE = 23077
+
+
+def acl(uid=ROLE, perm=7, mask=5):
+    # Named rwx entry constrained by a read/execute mask.
+    entries = [(1, 7, -1), (2, perm, uid), (4, 5, -1), (16, mask, -1), (32, 5, -1)]
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *e) for e in entries)
+
+
+def parents(roots, children=False):
+    result = []
+    for root in roots:
+        s = root.stat()
+        attrs = sorted((k, os.getxattr(root, k)) for k in os.listxattr(root))
+        result.append((s.st_ino, s.st_mode, s.st_uid, s.st_gid, attrs))
+        child = root / ".layolink-store"
+        if children:
+            result.append(sorted(os.listdir(root)))
+        if children and child.exists():
+            c = child.stat()
+            result.append((c.st_ino, c.st_uid, c.st_gid, c.st_mode, c.st_ctime_ns,
+                           sorted((k, os.getxattr(child, k)) for k in os.listxattr(child)),
+                           sorted(os.listdir(child))))
+    return hashlib.sha256(repr(result).encode()).hexdigest()
+
+
+def outsider(roots):
+    # Start in the fixture so that the runner's own private ancestors
+    # cannot cause false positives. Prove the ACL principal can see the
+    # enclosing directory, yet cannot enter or replace the service child.
+    os.chdir(roots[0].parent)
+    os.setgroups([])
+    os.setgid(ROLE)
+    os.setuid(ROLE)
+    for root in roots:
+        outer = Path(root.name)
+        child = outer / ".layolink-store"
+        assert os.access(outer, os.R_OK | os.X_OK) and not os.access(outer, os.W_OK)
+        assert list(outer.iterdir()) == [child]
+        assert not os.access(child, os.R_OK | os.X_OK)
+        try:
+            child.rename(outer / "replaced")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("child replaced")
+        try:
+            list(child.iterdir())
+        except PermissionError:
+            continue
+        raise AssertionError("private child accessible")
+
+
+def mock_ug(p, scenario):
+    # These names map to a throwaway, translated test binary only. No
+    # user.* alias is accepted by the candidate. No actual UGOS is present.
+    def ace(tag, rights, flags, uid):
+        return struct.pack("<HHHHIHHII",1,0,tag,0,rights,flags,0,uid,0)
+    def put(key, raw):
+        os.setxattr(p, "user.lab."+key, raw)
+    bits=0x340
+    if scenario=="flag-denied": bits|=0x20
+    if scenario=="unrecognized-bit": bits|=0x800
+    if scenario in ("r10","no-projection","inactive","denied-view"): bits=3
+    put("bit",struct.pack("<I",bits))
+    put("ver",struct.pack("<Q",13))
+    if scenario=="r10":
+        os.setxattr(p,"user.lab_acl_marker",b"not-exported")
+        os.setxattr(p,"user.lab_marker",b"not-exported")
+        return
+    if scenario=="no-projection": return
+    if scenario=="denied-view": return
+    private=ace(6,0x7fcf,6,1000)
+    other=ace(18,0x1c5,0,0xffffffff)
+    inherited=ace(6,0x7fcf,6,1000)
+    if scenario=="ug-default": inherited=ace(18,4,2,0xffffffff)
+    if scenario=="ug-parent": other=ace(10,0x2000,0,ROLE)
+    if scenario=="ug-delete": other=ace(6,0x1000,0,ROLE)
+    if scenario=="ug-acl": other=ace(6,0x800,0,ROLE)
+    if scenario=="ug-version": private=b"malformed"
+    if scenario=="ug-hidden": private=ace(18,4,0,0xffffffff)
+    put("pseudo",inherited if scenario!="inactive" else b"")
+    if scenario!="inactive":
+        put("self",private)
+        put("merged",private+other[4:])
+
+
+def prepare(roots,scenario):
+    for i,p in enumerate(roots):
+        if scenario=="r10":
+            mock_ug(p,scenario)
+            continue
+        if scenario in ("flag-denied","unrecognized-bit","no-projection","denied-view","ug-parent","ug-default","ug-delete","ug-acl","ug-version") and i==1:
+            mock_ug(p,scenario)
+            continue
+        if scenario=="alias" and not i:
+            os.setxattr(p,"user.ug.archive_bit",b"opaque")
+        if scenario=="sim" or scenario=="inactive":
+            mock_ug(p,scenario)
+        if scenario=="unsafe" and i==1:
+            os.setxattr(p,DEFAULT,acl(mask=7))
+        elif scenario=="blocked" and i==1:
+            os.setxattr(p,ACCESS,acl(uid=1000,perm=4))
+        elif scenario=="writable" and i==0:
+            os.setxattr(p,ACCESS,acl(mask=7))
+        elif scenario!="plain":
+            os.setxattr(p,DEFAULT,acl())
+            os.setxattr(p,ACCESS,acl())
+        if scenario in ("partial","child-other","unmarked","ug-hidden","unexpected-inner"):
+            if scenario=="partial" and i: continue
+            child=p/".layolink-store"
+            child.mkdir(mode=0o700)
+            if scenario=="child-other" and i: os.setxattr(child,"user.custom",b"not-exported")
+            if scenario=="ug-hidden" and i: mock_ug(child,scenario)
+            if scenario=="unexpected-inner" and i: os.chmod(child,0o755)
+            os.chown(child,1000,1000)
+
+
+def invoke(base, action):
+    return subprocess.check_output(["sudo", "-n", "python3", "-I", __file__, str(base), action],
+                                   text=True, stderr=subprocess.PIPE).strip()
+
+
+if __name__ == "__main__":
+    base = Path(sys.argv[1])
+    assert base.name.startswith("ll-acl-") and os.getuid() == 0
+    roots = [base / name for name in ("data", "private")]
+    operation = sys.argv[2]
+    if operation in ("snapshot", "tree"):
+        print(parents(roots, operation == "tree"))
+    elif operation == "outsider":
+        outsider(roots)
+    else:
+        prepare(roots, operation)

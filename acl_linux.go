@@ -100,7 +100,8 @@ func serviceTraversal(raw []byte) bool {
 	return other == 5
 }
 
-// Only read the two known ACL attributes. Never rewrite, remove or log them.
+// Strict mode accepts only POSIX ACLs. Delegation additionally checks a
+// fixed kernel ABI. Never rewrite, remove or log any attributes.
 // A private node must have owner-only effective access, even for named IDs.
 func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
 	names := make([]byte, 65536)
@@ -108,7 +109,14 @@ func checkACL(fd int, dir, outer bool, role string) (bool, []byte) {
 	n, e := unix.Flistxattr(fd, names)
 	must(e)
 	var inherited []byte
-	for _, key := range strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00") {
+	keys := strings.Split(strings.TrimSuffix(string(names[:n]), "\x00"), "\x00")
+	if managedStorage {
+		managedMetadata(fd, keys, outer, role)
+	}
+	for _, key := range keys {
+		if managedStorage && key != accessACL && key != defaultACL {
+			continue
+		}
 		if key == "" {
 			continue
 		}
@@ -215,6 +223,8 @@ func isolatedPair() (nested, fresh bool) {
 		var st unix.Stat_t
 		must(unix.Fstat(fd, &st))
 		if st.Uid == 1000 {
+			storageCode = role + "_LAYOUT"
+			require(!managedStorage)
 			storageCode = role + "_OWNED_MODE"
 			require(st.Gid == 1000 && st.Mode == unix.S_IFDIR|0700)
 			continue
@@ -237,10 +247,17 @@ func isolatedPair() (nested, fresh bool) {
 	}
 	storageCode = "PAIR_PARTIAL"
 	require(len(dirs) == 2 && dirs[0].existing == dirs[1].existing)
+	if managedStorage {
+		storageCode = "NAS_EXPECT_EXISTING"
+		if managedEnrollment {
+			storageCode = "NAS_EXPECT_EMPTY"
+		}
+		require(dirs[0].existing != managedEnrollment)
+	}
 	if dirs[0].existing {
 		return true, false
 	}
-	if !dirs[0].attrs && !dirs[1].attrs {
+	if !managedStorage && !dirs[0].attrs && !dirs[1].attrs {
 		return false, false
 	}
 	for _, d := range dirs {
