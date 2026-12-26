@@ -12,7 +12,7 @@ import sys
 from container import Stack, SOURCE, PROJECT, IMAGE, bridge, docker, sudo, eventually
 from managed_fixture import invoke as acl_fixture
 from managed_health import live_probe
-from managed_legacy import PREVIOUS, verify_previous, original_failure, admin_upload
+from managed_legacy import PREVIOUS, verify_previous, original_failure, admin_upload, sync_fixture, verify_backup
 
 SIM = os.environ.get("SIMULATED_UG_IMAGE")
 
@@ -288,15 +288,7 @@ def bind_cases(tmp, gateway, ca, mode):
             with s.connect() as sock:
                 return hashlib.sha256(sock.getpeercert(True)).digest()
         cert=serial()
-        epoch=s.rpc("init",token)["epoch"]
-        packet={"format":1,"direction":"chaoxi-desktop-v1","transfer":"initial","profile":"compat","companyOrder":["s"],
-                "snapshot":{"schema":1,"complete":True,"source":"siyuan-export-v1","zone":"Asia/Shanghai","day":"2026-12-23","seq":1,
-                "feeds":{"market":{},"rates":{"CNY":1}},"things":{"tasks":[{"id":"t","order":0,"title":"synthetic","status":"todo"}],"projects":[],"areas":[],"tags":[]},
-                "journal":{"stocks":[{"id":"s","name":"demo","market":"A","code":"01000","currency":"CNY","status":"holding"}],"entries":[],"plans":[],"articles":[]}}}
-        assert s.rpc("push",token,{"id":"initial","seed":packet,"n":1,"epoch":epoch,"after":0})["rev"]==1
-        saved=s.rpc("init",phone)["view"]["packet"]
-        assert saved["snapshot"]["things"]["tasks"][0]["title"]=="synthetic"
-        print("PASS initial claim, two devices, actual HTTPS snapshot push/read via mock DNS and CA")
+        epoch,saved=sync_fixture(s,phone,token)
         plan={"operation":"save","revision":0,"at":"03:00","keep":2,"pass":secrets.token_urlsafe(28)}
         if mode in ("upgrade","native"):
             release,ipa=admin_upload(s,201)
@@ -319,13 +311,7 @@ def bind_cases(tmp, gateway, ca, mode):
         assert sudo("stat","-c","%u:%g:%a",backup)=="1000:1000:600"
         fingerprint=sudo("sha256sum",backup)
         def decrypt_backup():
-            cipher=subprocess.check_output(["sudo","-n","cat",backup],stderr=subprocess.PIPE)
-            packet=plan["pass"].encode()+b"\n"+cipher
-            check=subprocess.run([os.environ["GO_SERVER"],"-test.run=^TestManagedBackupReader$","-test.timeout=2m"],
-                                 env=dict(os.environ,LAYOLINK_MANAGED_TEST_SNAPSHOT="yes"),
-                                 input=packet,capture_output=True,timeout=130)
-            assert check.returncode==0 and b"PASS" in check.stdout and b"no tests to run" not in check.stderr
-            print("PASS decrypt isolated age archive, SQLite integrity, both device rows and events",mode,flush=True)
+            verify_backup(backup,plan,mode)
         decrypt_backup()
         def retained():
             assert serial()==cert

@@ -43,6 +43,8 @@ echo "Verified $tag $LAYOLINK_IMAGE"
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/container.py
 # Test the real digest with fresh synthetic binds before assigning any stable tag.
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/managed_check.py --native
+# Reopen the pinned service journals with the actual pulled digest before promotion.
+env -u GH_TOKEN -u DOCKER_CONFIG python -B -u ci/managed_routes.py
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/package.py dist
 (cd dist && sha256sum -c SHA256SUMS)
 for file in dist/compose*.yaml; do

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -113,7 +112,7 @@ func (h *serviceHub) restore(b forwardBook) (ok bool) {
 		if next.routes[r.Domain] != nil || (r.Scheme == "https" && (len(r.Fingerprint) != 64 || r.Expires.IsZero())) {
 			return false
 		}
-		next.routes[r.Domain] = h.instance(r, nil)
+		next.routes[r.Domain] = h.instance(r, nil, false)
 	}
 	h.active.Store(next)
 	return true
@@ -137,16 +136,21 @@ func (h *serviceHub) validate(r forwardSpec, cfg dnsSettings) {
 		(r.Kind == "webdav" || (port != 5006 && port != h.ports.davLocalPort)), 422, "route_port")
 }
 
-func (h *serviceHub) instance(r forwardSpec, old *serviceInstance) *serviceInstance {
+func (h *serviceHub) instance(r forwardSpec, old *serviceInstance, create bool) *serviceInstance {
 	s := &serviceInstance{spec: r}
 	if old != nil {
 		s.cert = old.cert
 	} else {
 		// File names inside each directory remain compatible with the single-host
 		// renewal journal. No domain or path from an HTTP request is used directly.
-		dir := filepath.Join(h.v.dir, "service-"+hash(r.Domain))
-		must(privateDir(dir))
-		c := newCertificates(vault{dir: dir, box: h.v.box}, h.primary.log)
+		dir := filepath.Join(h.v.dir, serviceDirectory(r.Domain))
+		child := vault{dir: dir, box: h.v.box}
+		if h.v.routes != nil {
+			child.journal = h.v.routes.open(r.Domain, create)
+		} else {
+			must(privateDir(dir))
+		}
+		c := newCertificates(child, h.primary.log)
 		c.label = r.Domain
 		c.directory, c.roots, c.dnsTransport, c.pause = h.primary.directory, h.primary.roots, h.primary.dnsTransport, h.primary.pause
 		c.accountVault = &h.v
@@ -302,12 +306,12 @@ func (h *serviceHub) run(ctx context.Context) {
 }
 
 func (c *certificates) pendingTXT() bool {
-	files, err := os.ReadDir(c.v.dir)
+	files, err := c.v.certificateNames()
 	if err != nil {
 		return true
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f.Name(), ".pending") {
+		if strings.HasSuffix(f, ".pending") {
 			return true
 		}
 	}
@@ -409,7 +413,7 @@ func (h *serviceHub) commit(r forwardSpec, remove bool) {
 		} else {
 			next.book.Rules[idx] = r
 		}
-		next.routes[r.Domain] = h.instance(r, old)
+		next.routes[r.Domain] = h.instance(r, old, true)
 	}
 	if err := h.v.save(serviceFile, next.book); err != nil {
 		if s := next.routes[r.Domain]; s != nil {
@@ -432,7 +436,7 @@ func (c *console) serviceAction(r *http.Request, b M) M {
 	owner := c.authorize(r, true)
 	check(h.op.TryLock(), 409, "route_busy")
 	defer h.op.Unlock()
-	check(!h.broken, 409, "route_storage")
+	check(!h.broken && (h.v.routes == nil || h.v.routes.healthy()), 409, "route_storage")
 	snap := h.active.Load()
 	revision, ok := b["revision"].(string)
 	check(ok && revision == snap.book.Revision, 409, "route_stale")

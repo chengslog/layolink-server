@@ -15,3 +15,15 @@ ref="ghcr.io/chengslog/layolink-server@$digest"
 docker pull --platform linux/amd64 "$ref"
 IMAGE_REVISION=0ba2a9a50e62fd7324943cdd91f7467e000d42ce RELEASE_VERSION=v1.3.20 inspect_go "$ref" "$ref"
 echo "PRE_ACL_IMAGE=$ref" >> "$GITHUB_ENV"
+
+# Synthetic managed service-route journal upgrade, never a user deployment.
+digest=sha256:8b0d00adae7640b68d449f6e26c740943aa2d0f983ba2a20ba0997f8f434a22f
+test "$(lookup_tag v1.3.23)" = "$digest"
+ref="ghcr.io/chengslog/layolink-server@$digest"
+docker pull --platform linux/amd64 "$ref"
+IMAGE_REVISION=984e82197e1b0bb71fbb02677e911bcd07248676 RELEASE_VERSION=v1.3.23 inspect_go "$ref" "$ref"
+digest=sha256:d073a4d61f050063c48a17f39616f3ccc773b877204696e19d0a626518213891
+test "$(lookup_tag v1.3.24)" = "$digest"
+ref="ghcr.io/chengslog/layolink-server@$digest"
+docker pull --platform linux/amd64 "$ref"
+IMAGE_REVISION=d15cb33905af22a1a28013987dbc50a1cfdb89fb RELEASE_VERSION=v1.3.24 inspect_go "$ref" "$ref"

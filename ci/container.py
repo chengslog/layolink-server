@@ -57,9 +57,11 @@ def eventually(condition, seconds=45):
 
 
 @contextmanager
-def bridge(tmp, *, managed=False):
+def bridge(tmp, *, managed=False, routes=None):
     name = PROJECT + "-isolated"
-    docker("network", "create", "--internal", "--ipv6", name)
+    # Service targets must be on the NAS /24 and cannot end in .0, .1 or .255.
+    options = ["--subnet", "172.28.57.0/24", "--gateway", "172.28.57.10"] if routes else []
+    docker("network", "create", "--internal", "--ipv6", *options, name)
     try:
         net = json.loads(docker("network", "inspect", name))[0]
         assert net["Internal"] and net["EnableIPv6"]
@@ -68,9 +70,9 @@ def bridge(tmp, *, managed=False):
         root = tmp / "root.crt"
         os.environ.update(FIXTURE_IP=ip, FIXTURE_CA=str(root), FIXTURE_NETWORK=name)
         (tmp / "mode").write_text("short")
-        test = "TestManagedEdge" if managed else "TestIsolatedEdge"
+        test = "TestForwardEdge" if routes else "TestManagedEdge" if managed else "TestIsolatedEdge"
         proc = subprocess.Popen([os.environ["GO_SERVER"], f"-test.run=^{test}$", "-test.timeout=9m"],
-                                env=dict(os.environ, LAYOLINK_EDGE_IP=ip, LAYOLINK_EDGE_DIR=str(tmp)))
+                                env=dict(os.environ, LAYOLINK_EDGE_IP=ip, LAYOLINK_EDGE_DIR=str(tmp), LAYOLINK_ROUTE_TEST=routes or ""))
         try:
             eventually(lambda: root.is_file() and proc.poll() is None, 15)
             root.chmod(0o644)

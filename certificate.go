@@ -386,6 +386,11 @@ func (c *certificates) cycle(ctx context.Context, cfg dnsSettings) (ok bool) {
 		return c.failure("AliDNS 初始化", "请重新填写专用 RAM 凭据。", err)
 	}
 	clean := c.cleanup(cli)
+	// Never start a new order if this route's protected journal could
+	// not be checked, or a previously recorded challenge is still pending.
+	if !clean && c.v.journal != nil {
+		return c.failure("挑战清理", "请核对原证书目录和解析权限，已暂停本次签发。", nil)
+	}
 	if c.active.Load() == nil && c.legacyTLS != "" {
 		raw, err := os.ReadFile(filepath.Join(c.legacyTLS, "bundle.json"))
 		var b bundle
@@ -527,21 +532,25 @@ func (c *certificates) remove(cli *dns.Client, id string) bool {
 	if err != nil {
 		return false
 	}
-	err = os.Remove(filepath.Join(c.v.dir, id+".pending"))
+	if c.v.journal != nil {
+		err = c.v.journal.remove(id + ".pending")
+	} else {
+		err = os.Remove(filepath.Join(c.v.dir, id+".pending"))
+	}
 	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 func (c *certificates) cleanup(cli *dns.Client) bool {
-	files, err := os.ReadDir(c.v.dir)
+	files, err := c.v.certificateNames()
 	if err != nil {
 		return false
 	}
 	ok := true
 	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".pending") {
+		if !strings.HasSuffix(f, ".pending") {
 			continue
 		}
 		var id string
-		if c.v.load(f.Name(), &id) != nil || !recordID.MatchString(id) || id+".pending" != f.Name() || !c.remove(cli, id) {
+		if c.v.load(f, &id) != nil || !recordID.MatchString(id) || id+".pending" != f || !c.remove(cli, id) {
 			ok = false
 		}
 	}

@@ -9,6 +9,7 @@ import plistlib
 import re
 import secrets
 import struct
+import subprocess
 import tempfile
 import zipfile
 
@@ -49,6 +50,28 @@ def admin_upload(s, expected, issue=None):
         assert payload == issue
     finally:
         conn.close()
+
+
+def sync_fixture(s, phone, token):
+    epoch=s.rpc("init",token)["epoch"]
+    packet={"format":1,"direction":"chaoxi-desktop-v1","transfer":"initial","profile":"compat","companyOrder":["s"],
+            "snapshot":{"schema":1,"complete":True,"source":"siyuan-export-v1","zone":"Asia/Shanghai","day":"2026-12-23","seq":1,
+            "feeds":{"market":{},"rates":{"CNY":1}},"things":{"tasks":[{"id":"t","order":0,"title":"synthetic","status":"todo"}],"projects":[],"areas":[],"tags":[]},
+            "journal":{"stocks":[{"id":"s","name":"demo","market":"A","code":"01000","currency":"CNY","status":"holding"}],"entries":[],"plans":[],"articles":[]}}}
+    assert s.rpc("push",token,{"id":"initial","seed":packet,"n":1,"epoch":epoch,"after":0})["rev"]==1
+    saved=s.rpc("init",phone)["view"]["packet"]
+    assert saved["snapshot"]["things"]["tasks"][0]["title"]=="synthetic"
+    print("PASS initial claim, two devices, actual HTTPS snapshot push/read via mock DNS and CA")
+    return epoch, saved
+
+def verify_backup(backup, plan, mode):
+    cipher=subprocess.check_output(["sudo","-n","cat",backup],stderr=subprocess.PIPE)
+    packet=plan["pass"].encode()+b"\n"+cipher
+    check=subprocess.run([os.environ["GO_SERVER"],"-test.run=^TestManagedBackupReader$","-test.timeout=2m"],
+                         env=dict(os.environ,LAYOLINK_MANAGED_TEST_SNAPSHOT="yes"),
+                         input=packet,capture_output=True,timeout=130)
+    assert check.returncode==0 and b"PASS" in check.stdout and b"no tests to run" not in check.stderr
+    print("PASS decrypt isolated age archive, SQLite integrity, both device rows and events",mode,flush=True)
 
 
 def original_failure(s, apps, backups):
