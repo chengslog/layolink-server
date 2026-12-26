@@ -7,8 +7,8 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"runtime/debug"
-	"sort"
 	"strings"
 	"syscall"
 
@@ -139,136 +139,188 @@ func classify(s unix.Stat_t) string {
 	return "OWNER"
 }
 
-// These are name classes only, not evidence of grants or authenticity.
-func category(key string) string {
-	switch key {
-	case "system.posix_acl_access":
-		return "POSIX_ACCESS"
-	case "system.posix_acl_default":
-		return "POSIX_DEFAULT"
-	case "system.nfs4_acl", "system.nfs4acl", "system.richacl":
-		return "NFS_RICH_ACL"
-	case "security.NTACL", "user.NTACL":
-		return "NT_ACL"
-	case "user.DOSATTRIB":
-		return "DOS_META"
-	case "security.selinux":
-		return "SELINUX"
-	}
-	ns, name, _ := strings.Cut(strings.ToLower(key), ".")
-	prefix := "OTHER"
-	switch ns {
-	case "user", "security", "system", "trusted":
-		prefix = strings.ToUpper(ns)
-	}
-	for _, stem := range []string{"ugreen", "ugos", "syno", "ugacl", "ug_acl", "ug.acl"} {
-		if strings.HasPrefix(name, stem) && strings.Contains(name, "acl") {
-			return prefix + "_VENDOR_ACL"
-		}
-	}
-	if strings.Contains(name, "acl") {
-		return prefix + "_ACL_OTHER"
-	}
-	return prefix + "_OTHER"
-}
-func names(fd int) string {
-	b := make([]byte, 65536)
-	n, e := unix.Flistxattr(fd, b)
-	if e != nil {
-		return "UNAVAILABLE"
-	}
-	if n == 0 {
-		return "NONE"
-	}
-	seen := map[string]bool{}
-	var list []string
-	for k := range strings.SplitSeq(string(b[:n]), "\x00") {
-		if k == "" {
-			continue
-		}
-		c := category(k)
-		if !seen[c] {
-			seen[c] = true
-			list = append(list, c)
-		}
-	}
-	sort.Strings(list)
-	return strings.Join(list, "+")
-}
-
 const child = ".layolink-store"
 
-func inspect(parent int, name, role string, outer bool) {
-	var st unix.Stat_t
-	e := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+type result struct {
+	shape    string
+	tag      string
+	severity int
+}
+
+func statSame(a, b unix.Stat_t) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Ctim == b.Ctim && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid
+}
+
+func openChecked(parent int, name string, owner bool) (*os.File, unix.Stat_t, string) {
+	var before, now unix.Stat_t
+	if e := unix.Fstatat(parent, name, &before, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+		return nil, now, "STAT_UNAVAILABLE"
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return nil, now, "NOT_DIRECTORY"
+	}
+	flags := unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK | unix.O_RDONLY
+	if owner {
+		flags |= unix.O_NOATIME
+	}
+	fd, e := unix.Openat(parent, name, flags, 0)
 	if e != nil {
-		if e == unix.ENOENT {
-			fmt.Println(role, "ABSENT")
-		} else {
-			fmt.Println(role, "STAT_UNAVAILABLE")
-		}
-		return
+		return nil, now, "OPEN_FAILED"
+	}
+	f := os.NewFile(uintptr(fd), "directory")
+	if unix.Fstat(fd, &now) != nil || !statSame(before, now) {
+		f.Close()
+		return nil, now, "CHANGED"
+	}
+	return f, now, ""
+}
+func unchanged(f *os.File, st unix.Stat_t) bool {
+	var after unix.Stat_t
+	return unix.Fstat(int(f.Fd()), &after) == nil && statSame(st, after)
+}
+
+func meta(f *os.File, role string, outer, views bool) int {
+	summary, sev := attrSummary(int(f.Fd()), outer)
+	fmt.Println(role, summary)
+	if views {
+		sev = max(sev, queryViews(int(f.Fd()), role))
+	}
+	return sev
+}
+
+func beforeDrop(root, role string) result {
+	var st unix.Stat_t
+	bad := result{shape: "INVALID", severity: blocked}
+	if unix.Fstatat(unix.AT_FDCWD, root, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		fmt.Println(role, "STAT_UNAVAILABLE")
+		return bad
 	}
 	kind := classify(st)
-	if kind == "TYPE" {
-		fmt.Println(role, "NOT_DIRECTORY")
-		return
+	if kind == "OWNED" {
+		fmt.Println(role, "FLAT_DEFERRED")
+		return result{shape: "FLAT"}
 	}
-	fd, err := unix.Openat(parent, name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NOATIME|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_RDONLY, 0)
-	if err != nil {
-		fmt.Println(role, kind, "OPEN_UNAVAILABLE")
-		return
+	if kind != "NEW" {
+		fmt.Println(role, "ROOT_"+kind)
+		return bad
 	}
-	f := os.NewFile(uintptr(fd), "dir")
+	f, now, why := openChecked(unix.AT_FDCWD, root, true)
+	if why != "" {
+		fmt.Println(role, why)
+		return bad
+	}
 	defer f.Close()
-	var now unix.Stat_t
-	if unix.Fstat(fd, &now) != nil || st.Dev != now.Dev || st.Ino != now.Ino || st.Ctim != now.Ctim {
+	if !statSame(st, now) {
 		fmt.Println(role, "CHANGED")
-		return
+		return bad
 	}
-	entries, err := f.Readdirnames(2)
-	layout := "NONEMPTY"
-	if err != nil && err != io.EOF {
-		layout = "ENUM_UNAVAILABLE"
-	} else if len(entries) == 0 {
-		layout = "EMPTY"
-	} else if outer && len(entries) == 1 && entries[0] == child {
-		layout = "CHILD_ONLY"
+	sev := meta(f, role+"_PRE", true, false)
+	entries, e := f.Readdirnames(2)
+	if (e != nil && e != io.EOF) || !unchanged(f, st) {
+		fmt.Println(role, "ENUM_OR_CHANGE")
+		return bad
 	}
-	fmt.Println(role, kind, layout, names(fd))
-}
-func scan(root, role string, service bool) {
-	parent, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		fmt.Println(role, "PARENT_UNAVAILABLE")
-		return
-	}
-	defer unix.Close(parent)
-	var st unix.Stat_t
-	if unix.Fstat(parent, &st) != nil {
-		fmt.Println(role, "PARENT_UNAVAILABLE")
-		return
-	}
-	if service == (st.Uid == 1000) {
-		inspect(parent, ".", role+"_OUT", true)
-	}
-	var cs unix.Stat_t
-	err = unix.Fstatat(parent, child, &cs, unix.AT_SYMLINK_NOFOLLOW)
-	if err != nil {
-		if !service {
-			if err == unix.ENOENT {
-				fmt.Println(role+"_IN", "ABSENT")
-			} else {
-				fmt.Println(role+"_IN", "ROOT_STAT_UNAVAILABLE")
-			}
-		} else if err != unix.ENOENT {
-			fmt.Println(role+"_IN", "SERVICE_STAT_UNAVAILABLE")
+	switch {
+	case len(entries) == 0:
+		fmt.Println(role, "NEW_EMPTY")
+		return result{shape: "EMPTY", severity: sev}
+	case len(entries) == 1 && entries[0] == child:
+		var c unix.Stat_t
+		if unix.Fstatat(int(f.Fd()), child, &c, unix.AT_SYMLINK_NOFOLLOW) != nil || classify(c) != "OWNED" {
+			fmt.Println(role, "CHILD_UNSAFE")
+			return bad
 		}
-		return
+		fmt.Println(role, "NEW_CHILD_ONLY")
+		return result{shape: "NESTED", severity: sev}
+	default:
+		fmt.Println(role, "UNEXPECTED_LAYOUT")
+		return bad
 	}
-	if service == (cs.Uid == 1000) {
-		inspect(parent, child, role+"_IN", false)
+}
+
+var tagPattern = regexp.MustCompile("^\\.layolink-new-[0-9a-f]{32}$")
+
+func marker(f *os.File) (string, string) {
+	// Never open or stat a business file. Inspect only marker directory metadata.
+	names, e := f.Readdirnames(257)
+	if (e != nil && e != io.EOF) || len(names) > 256 {
+		return "", "ENUM_LIMIT_OR_ERROR"
 	}
+	tag := ""
+	for _, name := range names {
+		if strings.HasPrefix(name, ".layolink-empty-") {
+			return "", "INTERRUPTED"
+		}
+		if !strings.HasPrefix(name, ".layolink-new-") {
+			continue
+		}
+		if tag != "" || !tagPattern.MatchString(name) {
+			return "", "TAG_INVALID"
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(int(f.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || classify(st) != "OWNED" {
+			return "", "TAG_INVALID"
+		}
+		tag = name
+	}
+	if tag == "" || len(names) < 2 {
+		return "", "INCOMPLETE"
+	}
+	return tag, ""
+}
+
+func afterDrop(root, role, shape string) result {
+	bad := result{shape: "INVALID", severity: blocked}
+	f, st, why := openChecked(unix.AT_FDCWD, root, shape == "FLAT")
+	if why != "" {
+		fmt.Println(role+"_OUT", why, "ATTR_VIEWS_UNTESTED")
+		return bad
+	}
+	defer f.Close()
+	fmt.Println(role+"_OUT", "OPEN_OK")
+	if shape == "INVALID" {
+		fmt.Println(role, "LAYOUT_STOP")
+		return bad
+	}
+	if (shape == "FLAT" && classify(st) != "OWNED") || (shape != "FLAT" && classify(st) != "NEW") {
+		fmt.Println(role, "CHANGED")
+		return bad
+	}
+	sev := meta(f, role+"_OUT", shape != "FLAT", true)
+	dir, ds := f, st
+	if shape == "EMPTY" {
+		var c unix.Stat_t
+		if unix.Fstatat(int(f.Fd()), child, &c, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT || !unchanged(f, st) {
+			fmt.Println(role, "CHANGED_OR_TRAVERSE_FAILED")
+			return bad
+		}
+		fmt.Println(role+"_IN", "ABSENT OPEN_UNTESTED")
+		return result{shape: shape, severity: sev}
+	}
+	if shape == "NESTED" {
+		dir, ds, why = openChecked(int(f.Fd()), child, true)
+		if why != "" {
+			fmt.Println(role+"_IN", why, "ATTR_VIEWS_UNTESTED")
+			return bad
+		}
+		defer dir.Close()
+		if classify(ds) != "OWNED" {
+			fmt.Println(role, "CHILD_UNSAFE")
+			return bad
+		}
+		fmt.Println(role+"_IN", "OPEN_OK")
+		sev = max(sev, meta(dir, role+"_IN", false, true))
+	}
+	tag, why := marker(dir)
+	if why != "" {
+		fmt.Println(role, why)
+		return bad
+	}
+	if !unchanged(dir, ds) || !unchanged(f, st) {
+		fmt.Println(role, "CHANGED")
+		return bad
+	}
+	return result{shape: shape, tag: tag, severity: sev}
 }
 func main() {
 	debug.SetTraceback("none")
@@ -278,28 +330,49 @@ func main() {
 		}
 	}()
 	require(len(os.Args) == 2, "S00_MODE")
-	switch mode := os.Args[1]; mode {
+	mode := os.Args[1]
+	switch mode {
 	case "identity", "pair":
-		fmt.Println("R00_READ_ONLY WRITE_DB_KEYS_UNTESTED")
+		fmt.Println("R10_READ_ONLY WRITE_DB_KEYS_GRANTS_INHERIT_SHARE_UNTESTED")
 		identity()
 		mounts(mode == "pair")
 		if mode == "identity" {
 			drop("identity-done")
 		}
 		fmt.Println("M00_READ_ONLY_OK")
-		scan(roots[0], "A", false)
-		scan(roots[1], "B", false)
-		drop("pair-done")
+		a := beforeDrop(roots[0], "A")
+		b := beforeDrop(roots[1], "B")
+		drop(fmt.Sprintf("pair-done:%s:%s:%d", a.shape, b.shape, max(a.severity, b.severity)))
 	case "identity-done":
 		verify()
 		fmt.Println("R01_MOUNTS_UNTESTED")
-	case "pair-done":
+	default:
+		fields := strings.Split(mode, ":")
+		require(len(fields) == 4 && fields[0] == "pair-done", "S00_MODE")
+		for _, v := range fields[1:3] {
+			require(v == "EMPTY" || v == "FLAT" || v == "NESTED" || v == "INVALID", "S00_MODE")
+		}
+		require(fields[3] == "0" || fields[3] == "1" || fields[3] == "2", "S00_MODE")
 		verify()
 		mounts(true)
-		scan(roots[0], "A", true)
-		scan(roots[1], "B", true)
-		fmt.Println("R05_NAMES_ONLY VALUES_ACCESS_PAIR_UNTESTED")
-	default:
-		stop("S00_MODE")
+		a := afterDrop(roots[0], "A", fields[1])
+		b := afterDrop(roots[1], "B", fields[2])
+		sev := max(a.severity, b.severity, int(fields[3][0]-'0'))
+		if a.shape != b.shape || a.tag != b.tag {
+			stop("R12_PAIR_CONFLICT")
+		}
+		if sev == blocked {
+			stop("R12_VISIBLE_STOP")
+		}
+		if a.shape == "EMPTY" {
+			fmt.Println("L00_BOTH_EMPTY TAG_NOT_APPLICABLE")
+		} else {
+			fmt.Println("L01_TAG_SHAPE_MATCH CORE_BINDING_UNTESTED")
+		}
+		if sev == pending {
+			fmt.Println("R13_REVIEW_REQUIRED ACCESS_NOT_CERTIFIED")
+			os.Exit(3)
+		}
+		fmt.Println("R11_NO_OBSERVED_CONFLICT ACCESS_NOT_CERTIFIED")
 	}
 }

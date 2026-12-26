@@ -1,5 +1,6 @@
 """Isolated runner only. Never print fixture names, raw logs, or Docker errors."""
 import ctypes
+import re
 import json
 import os
 from pathlib import Path
@@ -67,7 +68,7 @@ for p in sys.argv[1:]:
 print(h.hexdigest())
 """, data, private)
 
-    def test(kind, want, reject=False, transform=lambda x:x, missing=False):
+    def test(kind, want, code=0, transform=lambda x:x, missing=False):
         raw = (source / (kind + ".yaml")).read_text()
         raw = raw.replace("ghcr.io/chengslog/layolink-server@"+chr(36)+"{CHECK_DIGEST:?}", image)
         fixture = root / "case.yaml"
@@ -78,7 +79,7 @@ print(h.hexdigest())
         if missing:
             rc = subprocess.run([*dc, "up", "-d", "--pull", "never", "--no-build"],
                                 capture_output=True, timeout=30).returncode
-            assert rc != 0 and not data.exists() and not private.exists()
+            assert rc != 0 and snap() == before
             run(*dc, "down")
             print("PASS absent bind sources not created")
             return
@@ -93,53 +94,81 @@ print(h.hexdigest())
             assert obj["Config"]["Healthcheck"]["Test"] == ["NONE"]
             assert len(obj["Mounts"]) == (2 if kind == "pair" else 0)
             assert all(not m["RW"] and m["Type"] == "bind" for m in obj["Mounts"])
+            assert obj["Config"]["Entrypoint"]==["/check"]
             run("docker", "start", cid)
-            code = run("docker", "wait", cid)
+            result = run("docker", "wait", cid)
             r = subprocess.run(["docker", "logs", cid], text=True, capture_output=True, check=True)
             lines = r.stdout.splitlines()
-            assert code == ("2" if reject else "0") and not r.stderr
-            assert lines[0] == "R00_READ_ONLY WRITE_DB_KEYS_UNTESTED"
-            if kind == "pair":
-                assert lines[1:] == ["P00_START_OK","M00_READ_ONLY_OK",*want,"R05_NAMES_ONLY VALUES_ACCESS_PAIR_UNTESTED"]
-            else:
-                assert lines[-1] == want
-                assert set(lines[1:]) <= {"P00_START_OK", "D00_DROP_OK", "M00_READ_ONLY_OK", want}
-            assert all(x not in r.stdout for x in (poison, marker, str(root), "/data", "/private"))
+            # Check exact classes and privacy without echoing raw output on failure.
+            assert not r.stderr and lines[0] == "R10_READ_ONLY WRITE_DB_KEYS_GRANTS_INHERIT_SHARE_UNTESTED"
+            assert all(x not in r.stdout for x in (poison, marker, str(root), "/data", "/private","user.","1000","0:0","SYNTHETIC"))
+            assert all(re.fullmatch("[A-Z0-9_+= ]+",x) for x in lines)
+            assert result == str(code)
+            for expected in want:
+                assert any(expected in ln for ln in lines)
+            if kind=="pair" and "M03_SOURCE" not in want:
+                assert "D00_DROP_OK" in lines and "M00_READ_ONLY_OK" in lines
             assert unchanged() and snap() == before
-            print("PASS", want, "metadata unchanged, no sentinel access", flush=True)
+            print("PASS", ",".join(want), "exit",code,"metadata unchanged; no sentinel access", flush=True)
         finally:
             run(*dc, "down")
 
-    test("identity", "R01_MOUNTS_UNTESTED")
-    test("identity", "P05_CAP_SET", True, lambda x:x.replace(", SETPCAP", ""))
-    test("pair", "", missing=True)
-    sudo("install", "-d", "-m", "0755", data, private)
-
-    test("pair",["A_OUT NEW EMPTY NONE","A_IN ABSENT","B_OUT NEW EMPTY NONE","B_IN ABSENT","D00_DROP_OK"])
+    def apply(*args):
+        sudo("python3","-I","-c", """
+import os,sys,struct
+a,b,name,token,op=sys.argv[1:]
+def posix(default, other):
+    return struct.pack('<I',2)+b''.join(struct.pack('<HHI',k,v,0xffffffff) for k,v in [(1,7),(4,5),(32,other)])
+if op=='mix':
+    os.setxattr(a,'system.posix_acl_default',posix(True,5))
+    for k in ['user.rsync.%aacl','user.rsync.%stat','user.data_check.status','user.SAMBA_PAI','user.DosAttrib','user.'+token+'acl','user.'+token]:
+        os.setxattr(a,k,token.encode())
+    for k in ['user.rsync.%dacl','user.no_permission_hide.status','user.DOSATTRIB','user.NTACL','user.ug.'+token]:
+        os.setxattr(b,k,token.encode())
+elif op=='clear':
+    for p in (a,b):
+        for k in os.listxattr(p):
+            if k.startswith('user.') or k=='system.posix_acl_default':os.removexattr(p,k)
+elif op=='unsafe':
+    os.setxattr(b,'system.posix_acl_default',posix(True,7))
+elif op=='traverse':
+    os.setxattr(a,'system.posix_acl_access',struct.pack('<I',2)+b''.join(struct.pack('<HHI',k,v,i) for k,v,i in [(1,7,0xffffffff),(2,0,1000),(4,5,0xffffffff),(16,5,0xffffffff),(32,5,0xffffffff)]))
+elif op=='reset-access':
+    os.removexattr(a,'system.posix_acl_access')
+""",data,private,child,poison,*args)
     child=".layolink-store"
-    sudo("python3","-I","-c","""
-import os,struct,sys
-a,b,name,token=sys.argv[1:]
-acl=struct.pack('<I',2)+b''.join(struct.pack('<HHI',k,v,0xffffffff) for k,v in [(1,7),(4,5),(32,5)])
-os.setxattr(a,'system.posix_acl_default',acl)
-os.setxattr(a,'user.'+token+'acl',token.encode())
-os.setxattr(b,'user.'+token,token.encode())
-os.mkdir(a+'/'+name,0o700)
-os.setxattr(a+'/'+name,'user.ugreen_acl',token.encode())
-""",data,private,child,poison)
-    outer="A_OUT NEW CHILD_ONLY POSIX_DEFAULT+USER_ACL_OTHER"
-    test("pair",[outer,"A_IN MODE EMPTY POSIX_DEFAULT+USER_VENDOR_ACL","B_OUT NEW EMPTY USER_OTHER","B_IN ABSENT","D00_DROP_OK"])
-    sudo("chown","1000:1000",data/child)
+    test("identity", ["R01_MOUNTS_UNTESTED"])
+    test("identity", ["P05_CAP_SET"], 2, lambda x:x.replace(", SETPCAP", ""))
+    test("pair", [], missing=True)
+    sudo("install", "-d", "-m", "0755", data)
+    test("pair", [], missing=True)
+    sudo("install", "-d", "-m", "0755", private)
+    test("pair", ["A NEW_EMPTY","B NEW_EMPTY","A_OUT OPEN_OK","B_OUT OPEN_OK","A_IN ABSENT OPEN_UNTESTED","B_IN ABSENT OPEN_UNTESTED","UNKNOWN_NO","POSIX_NOT_LISTED","UG_SELF=","UG_INHERIT=","UG_PSEUDO=","R11_NO_OBSERVED_CONFLICT"])
+    apply("mix")
+    test("pair",["OBS_CHECK","OBS_HIDE","RS_ACCESS","RS_DEFAULT","RS_STAT","SMB_PAI","SMB_DOS3","SMB_USER_ACL","X_USER_ACL","X_USER","UNKNOWN_YES","POSIX_RULES_OK","R13_REVIEW_REQUIRED"],3)
+    apply("clear")
+    apply("unsafe")
+    test("pair",["B_PRE PX_DEFAULT UNKNOWN_NO POSIX_STOP","R12_VISIBLE_STOP"],2)
+    apply("clear")
+    apply("traverse")
+    test("pair",["A_PRE PX_ACCESS UNKNOWN_NO POSIX_STOP","A_OUT OPEN_FAILED","B_OUT OPEN_OK","R12_PAIR_CONFLICT"],2)
+    apply("reset-access")
+    sudo("install","-d","-o","1000","-g","1000","-m","0700",data/child)
+    test("pair",["A NEW_CHILD_ONLY","A INCOMPLETE","B NEW_EMPTY","R12_PAIR_CONFLICT"],2)
     sudo("install","-d","-o","1000","-g","1000","-m","0700",private/child)
-    sudo("ln",sentinel,data/child/marker)
-    sudo("ln",sentinel,private/child/poison)
+    for p in (data,private):
+        sudo("install","-d","-o","1000","-g","1000","-m","0700",p/child/marker)
+        sudo("ln",sentinel,p/child/poison)
     assert not unchanged()
-    inner="A_IN OWNED NONEMPTY POSIX_DEFAULT+USER_VENDOR_ACL"
-    test("pair",[outer,"B_OUT NEW CHILD_ONLY USER_OTHER","D00_DROP_OK",inner,"B_IN OWNED NONEMPTY NONE"])
+    test("pair",["A_IN OPEN_OK","B_IN OPEN_OK","L01_TAG_SHAPE_MATCH CORE_BINDING_UNTESTED","R11_NO_OBSERVED_CONFLICT"])
+    sudo("mv",private/child/marker,private/child/(".layolink-new-"+secrets.token_hex(16)))
+    test("pair",["R12_PAIR_CONFLICT"],2)
     sudo("mv",private/child,root/"held")
     sudo("ln","-s",str(sentinel),private/child)
-    test("pair",[outer,"B_OUT NEW CHILD_ONLY USER_OTHER","B_IN NOT_DIRECTORY","D00_DROP_OK",inner])
-    print("PASS isolated Compose privacy, shell-free, mixed classes, partial, link and both owners")
+    test("pair",["B CHILD_UNSAFE","R12_PAIR_CONFLICT"],2)
+    sudo("install","-d","-m","0755",root/"elsewhere")
+    test("pair",["M03_SOURCE"],2,lambda x:x.replace("./private","./elsewhere"))
+    print("PASS exact metadata, mixed classes, POSIX, service access, partial, mismatch, link, mount source, immutable root, no ports/network/healthcheck/restart")
 
 if __name__ == "__main__":
     try:

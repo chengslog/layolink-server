@@ -1,15 +1,15 @@
-name: Isolated read-only diagnostic
+name: Exact read-only UG metadata preflight
 on:
   push:
-    branches: [chengslog/attr-diag-9b3865a]
+    branches: [chengslog/ug-precise-9b3865a]
     paths: ["diagnostic/**", ".github/workflows/readonly-diagnostic.yml"]
 permissions: {}
 concurrency:
-  group: attr-diag-9b3865a
+  group: ug-precise-9b3865a
   cancel-in-progress: false
 jobs:
   isolated:
-    if: github.repository == 'chengslog/layolink-server' && github.repository_id == '1506773267' && github.event_name == 'push' && github.ref == 'refs/heads/chengslog/attr-diag-9b3865a'
+    if: github.repository == 'chengslog/layolink-server' && github.repository_id == '1506773267' && github.event_name == 'push' && github.ref == 'refs/heads/chengslog/ug-precise-9b3865a'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
