@@ -50,4 +50,4 @@ jobs:
           export SIMULATED_UG_IMAGE=local/layolink-namespace-fixture:$GITHUB_SHA
           docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$LAYOLINK_IMAGE")" = linux/amd64
-          python3 -B -u ci/managed_routes.py
+          bash ci/test-managed.sh

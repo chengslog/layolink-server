@@ -386,6 +386,11 @@ func (c *certificates) cycle(ctx context.Context, cfg dnsSettings) (ok bool) {
 		return c.failure("AliDNS 初始化", "请重新填写专用 RAM 凭据。", err)
 	}
 	clean := c.cleanup(cli)
+	// Never start a new order if this route's protected journal could
+	// not be checked, or a previously recorded challenge is still pending.
+	if !clean && c.v.journal != nil {
+		return c.failure("挑战清理", "请核对原证书目录和解析权限，已暂停本次签发。", nil)
+	}
 	if c.active.Load() == nil && c.legacyTLS != "" {
 		raw, err := os.ReadFile(filepath.Join(c.legacyTLS, "bundle.json"))
 		var b bundle

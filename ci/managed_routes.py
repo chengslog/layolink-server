@@ -15,6 +15,7 @@ import tempfile
 
 from container import Stack, SOURCE, PROJECT, IMAGE, bridge, docker, sudo, eventually
 from managed_legacy import PREVIOUS, verify_previous, admin_upload, sync_fixture, verify_backup
+from managed_route_guards import guards, live_changes, metadata_only, probe
 
 
 OLD = "ghcr.io/chengslog/layolink-server@sha256:d073a4d61f050063c48a17f39616f3ccc773b877204696e19d0a626518213891"
@@ -65,7 +66,7 @@ class RouteStack(Stack):
             raw = subprocess.check_output(["docker", "logs", self.id], stderr=subprocess.STDOUT, text=True)
             stages = re.findall(r"^(?:AUX (?:APPS|BACKUPS) [A-Z_]+|STORAGE [A-Z_0-9]+)$", raw, re.M)
             assert stages == failure, stages
-            assert "一次性认领码" not in raw and "SHA-256 " not in raw
+            assert all(k not in raw for k in ("一次性认领码", "SHA-256 ", "LAB_FORBIDDEN", "user.lab.", "PRIVATE KEY", "dav.example.test", "not-readable-by-service", str(self.tmp)))
             print("PASS refused before listening", "with legacy port" if independent else "shared only", *stages, "exit=1", flush=True)
             self.dc("down")
             return
@@ -81,7 +82,8 @@ class RouteStack(Stack):
         self.fp = fp
         eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", self.id) == "healthy")
         info = self.admin("session", method="GET")
-        assert info["release"] == ("v1.3.23" if image == PREVIOUS else os.environ["RELEASE_VERSION"])
+        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24"}.get(image, os.environ.get("RELEASE_VERSION"))
+        assert info["release"] == expect
         assert info["claimed"] == (not fresh)
         status = sudo("cat", f"/proc/{d['State']['Pid']}/status")
         fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
@@ -108,10 +110,15 @@ class RouteStack(Stack):
         rule, = [r for r in self.admin("status")["services"]["rules"] if r["spec"]["domain"] == label + ".example.test"]
         return rule["ready"] and not rule["certificate"]["busy"] and rule["certificate"]["stage"] != "等待检查"
 
-    def add(self, label):
+    def add(self, label, check_pending=False):
         p = self.action("inspect", name="test", subdomain=label, kind="webdav", scheme="https", ip=self.gateway, port=5006)
         assert p["dns"] == "add" and p["public"] == label + ".example.test:18443"
         assert self.action("apply", ticket=p["ticket"], confirmed=True)["ok"]
+        if check_pending:
+            eventually(lambda: any(r["spec"]["domain"] == label + ".example.test" and
+                                   r["certificate"]["stage"] == "等待 DNS 传播"
+                                   for r in self.admin("status")["services"]["rules"]), 20)
+            probe(self, True)
         eventually(lambda: self.ready(label), 90)
 
     def shared(self, label, method="GET", payload=None):
@@ -134,7 +141,7 @@ class RouteStack(Stack):
                 c.close()
 
 
-def reproduce(tmp, gateway, ca, baseline):
+def reproduce(tmp, gateway, ca, baseline, ready_outputs):
     s = RouteStack.__new__(RouteStack)
     s.tmp = tmp / "four"
     s.tmp.mkdir()
@@ -145,8 +152,9 @@ def reproduce(tmp, gateway, ca, baseline):
     data, vault = data / ".layolink-store", private / ".layolink-store/layolink"
     (tmp / "mode").write_text("normal")
     try:
-        s.launch(PREVIOUS, fresh=True, independent=True)
-        assert all(sudo("stat", "-c", "%u:%g:%a", p) == "0:0:755" and not list(p.iterdir()) for p in (apps, backups))
+        s.launch(OLD if ready_outputs else PREVIOUS, fresh=True, independent=not ready_outputs)
+        expected_owner = "1000:0:755" if ready_outputs else "0:0:755"
+        assert all(sudo("stat", "-c", "%u:%g:%a", p) == expected_owner and not list(p.iterdir()) for p in (apps, backups))
         sudo("install", "-m", "0600", "-o", "1000", "-g", "1000", ca, data / "lab-ca.pem")
         code = re.search(r"一次性认领码 ([0-9A-F]{24})", s.logs()).group(1)
         s.csrf = s.admin("claim", {"code": code, "password": s.password})["csrf"]
@@ -158,7 +166,7 @@ def reproduce(tmp, gateway, ca, baseline):
         eventually(lambda: s.admin("status")["certificate"]["stage"] == "证书已加载", 90)
         with s.connect() as sock:
             sync = hashlib.sha256(sock.getpeercert(True)).digest()
-        print("PASS v1.3.23 short binds, real claim and sync TLS via isolated CA and DNS", flush=True)
+        print("PASS", "v1.3.24" if ready_outputs else "v1.3.23", "short binds, real claim and sync TLS via isolated CA and DNS", flush=True)
         epoch, packet = sync_fixture(s, phone, token)
         if not baseline:
             # Issue the original route certificate in its renewal window.
@@ -175,6 +183,15 @@ def reproduce(tmp, gateway, ca, baseline):
         stable += [data / ".layolink-volume", service / "current", service / "schedule"]
         saved = sudo("sha256sum", *stable)
         before = sudo("sha256sum", data / "sync.db")
+        if ready_outputs:
+            s.launch(OLD, failure=["STORAGE B_TREE"])
+            assert before == sudo("sha256sum", data / "sync.db")
+            s.launch(IMAGE)
+            assert "AUX " not in s.logs() and saved == sudo("sha256sum", *stable)
+            assert s.shared("dav") == original and s.rpc("init", phone)["view"]["packet"] == packet
+            s.stop()
+            print("PASS v1.3.24 created route, already-writable outputs, B_TREE alone, successful same-directory upgrade", flush=True)
+            return
         for image, independent in ((PREVIOUS, False), (OLD, True), (OLD, False)):
             failure = [] if image == PREVIOUS else ["AUX APPS PAIR_REVIEW", "AUX BACKUPS PAIR_REVIEW"]
             s.launch(image, independent=independent, failure=failure + ["STORAGE B_TREE"])
@@ -183,6 +200,7 @@ def reproduce(tmp, gateway, ca, baseline):
         print("PASS original exit=0, then v1.3.23 and v1.3.24 refusal; retained DB, account, pair, credentials and output roots", flush=True)
         if baseline:
             return
+        guards(s, data, service, stable)
         protected = stable[:-2]
         before = sudo("sha256sum", *protected)
         s.launch(IMAGE)
@@ -191,6 +209,8 @@ def reproduce(tmp, gateway, ca, baseline):
             assert "AUX " + label + " OWNER_READY" in s.logs()
         assert saved == sudo("sha256sum", *stable) and s.shared("dav") == original
         assert s.admin("status")["services"]["rules"][0]["ready"]
+        metadata_only(s, [vault / "master", vault / "admin", vault / "forwarding", vault / "account",
+                          vault / "current", service / "current", service / "schedule"])
         print("PASS shared HTTPS upgrade, original password, pair, route certificate, settings and keys unchanged; both outputs ready", flush=True)
 
         def retained():
@@ -232,17 +252,30 @@ def reproduce(tmp, gateway, ca, baseline):
         assert all(sudo("stat", "-c", "%u:%g:%a:%h", service / k) == "1000:1000:600:1"
                    for k in ("current", "previous", "schedule"))
         print("PASS actual service journal renewal with new leaf, previous, encrypted schedule and TXT cleanup", flush=True)
-        s.add("archive")
+        # Simulate a failed TXT cleanup after issuance. A disabled
+        # route must recover exactly its own journal on the next boot.
+        (tmp / "mode").write_text("delete")
+        s.add("archive", check_pending=True)
+        (tmp / "mode").write_text("normal")
         other = s.shared("archive")
         assert other != renewed and s.shared("dav") == renewed
         archive = vault / ("service-" + hashlib.sha256(b"archive.example.test").hexdigest())
         logs = [service / n for n in ("current", "previous", "schedule")] + [archive / n for n in ("current", "schedule")]
-        sealed = sudo("sha256sum", *logs)
+        prior = sudo("sha256sum", *logs)
         assert s.action("disable", domain="archive.example.test", confirmed=True)["ok"]
         s.stop()
         s.launch(IMAGE)
         assert len(s.admin("status")["services"]["rules"]) == 2 and not s.ready("archive")
-        assert s.shared("dav") == renewed
+        assert s.shared("dav") == renewed and sudo("sha256sum", *logs) == prior
+
+        def disabled():
+            item, = [r for r in s.admin("status")["services"]["rules"] if not r["spec"]["enabled"]]
+            return item
+        assert disabled()["cleanup"]
+        assert s.action("renew", domain="archive.example.test")["ok"]
+        eventually(lambda: not disabled()["cleanup"] and not disabled()["certificate"]["busy"], 20)
+        sealed = sudo("sha256sum", *logs)
+        print("PASS managed route pending TXT remained healthy, reopened disabled, retried only the pending cleanup", flush=True)
         try:
             s.shared("archive")
         except ssl.SSLError:
@@ -257,8 +290,48 @@ def reproduce(tmp, gateway, ca, baseline):
         s.verify_app(phone, latest, ipa, rotate=False)
         assert sudo("sha256sum", backup) == encrypted and completed() == name
         s.ensure_safe_logs(phone, token, plan["pass"])
+        try:
+            s.shared("archive")
+        except ssl.SSLError:
+            pass
+        else:
+            raise AssertionError("removed SNI served")
         print("PASS managed route multiple domains, disabled SNI denied, deleted rule retained its encrypted orphan without serving it", flush=True)
+        live_changes(s, service)
         s.stop()
+        assert sudo("sha256sum", *logs) == sealed
+        if sim := os.environ.get("SIMULATED_UG_IMAGE"):
+            s.launch(sim)
+            assert s.shared("dav") == renewed
+            probe(s, True)
+            before = sudo("sha256sum", service / "schedule")
+            assert s.action("renew", domain="dav.example.test")["ok"]
+            eventually(lambda: s.ready("dav") and sudo("sha256sum", service / "schedule") != before)
+            assert s.shared("dav") == renewed
+            probe(s, True)
+            output = s.logs()
+            assert "LAB_FORBIDDEN" not in output and "LAB_CALL SAVE ACCESS" in output
+            assert all("LAB_CALL " + stage in output for stage in ("START", "REOPEN", "SERVICE", "SAVE"))
+            print("PASS managed route synthetic provider, live service, probe and real renewal schedule update, inheritance/default/archive calls=0", flush=True)
+            s.stop()
+        s.launch(IMAGE)
+        probe(s, True)
+        assert s.shared("dav") == renewed and s.rpc("init", phone)["view"]["packet"] == packet
+        assert sudo("sha256sum", backup) == encrypted
+        book = vault / "forwarding"
+        held = s.tmp / "book"
+        sudo("mv", book, held)
+        try:
+            sudo("cp", "-a", held, book)
+            probe(s, False)
+            sudo("mv", book, s.tmp / "copy-book")
+        finally:
+            sudo("mv", held, book)
+        s.stop()
+        s.launch(IMAGE)
+        assert s.shared("dav") == renewed
+        s.stop()
+        print("PASS shared HTTPS final native reopen after restored fixture and renewal, independent password accepted", flush=True)
     finally:
         s.dc("down")
         sudo("chown", "-R", "--no-dereference", f"{os.getuid()}:{os.getgid()}", s.tmp)
@@ -271,7 +344,8 @@ if __name__ == "__main__":
     assert prev["Config"]["Labels"]["org.opencontainers.image.revision"] == "d15cb33905af22a1a28013987dbc50a1cfdb89fb"
     assert prev["Config"]["Labels"]["org.opencontainers.image.version"] == "v1.3.24"
     print("PASS pinned v1.3.24 linux/amd64 OCI revision and digest", OLD, flush=True)
-    baseline = sys.argv[1:] == ["--baseline"]
+    assert sys.argv[1:] in ([], ["--baseline"], ["--ready-outputs"])
+    baseline = bool(sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="forward-") as work:
         with bridge(Path(work), routes="baseline" if baseline else "upgrade") as (gateway, root):
-            reproduce(Path(work), gateway, root, baseline)
+            reproduce(Path(work), gateway, root, baseline, sys.argv[1:] == ["--ready-outputs"])

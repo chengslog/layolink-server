@@ -46,6 +46,7 @@ func managedVaultTree(home string) {
 type routeSet struct {
 	mu   sync.Mutex
 	home phaseObject
+	book phaseObject
 	box  cipher.AEAD
 	dirs map[string]*managedJournal
 }
@@ -85,15 +86,26 @@ func openRouteStorage(v vault, mode storeOpenMode) routeStorage {
 			require(validRouteRecord(v.box, r.name, path.Base(p), b))
 			r.files[path.Base(p)] = obj
 		}
+		storageCode = "B_ROUTE_RECORD"
+		hasRecords := false
+		for _, j := range roots.dirs {
+			_, previous := j.files["previous"]
+			_, current := j.files["current"]
+			require(!previous || current)
+			hasRecords = hasRecords || len(j.files) != 0
+		}
 		// Restore must never auto-create a missing directory. A rule can
 		// legitimately precede its first certificate. A removed rule can
 		// leave a complete or empty journal; never delete it or use it as
 		// authorization to serve a host.
-		if v.exists(serviceFile) {
-			storageCode = "B_ROUTE_BOOK"
+		storageCode = "B_ROUTE_BOOK"
+		if !v.exists(serviceFile) {
+			require(!hasRecords)
+		} else {
 			var book forwardBook
 			known, ok := inventory[path.Join(v.dir, serviceFile)]
 			require(ok && known.Size <= maxRouteRecord)
+			roots.book = known
 			must(v.load(serviceFile, &book))
 			require(book.Revision != "" && len(book.Rules) <= maxForwards)
 			seen := map[string]bool{}
@@ -159,6 +171,12 @@ func (s *routeSet) parent(fn func(int)) {
 		require(sameRouteDir(routeDir(home), s.home))
 		obj, ok := objectAt(child, "layolink", true, false)
 		require(ok && obj.dev == s.home.Node.Device && obj.ino == s.home.Node.Inode)
+		if s.book.Node.Inode != 0 {
+			verifyRouteFile(home, serviceFile, s.book, nil)
+		} else {
+			var unused unix.Stat_t
+			require(unix.Fstatat(home, serviceFile, &unused, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT)
+		}
 	}
 	verify()
 	fn(home)
@@ -248,12 +266,18 @@ func (j *managedJournal) visit(home int, action func(int)) {
 func (j *managedJournal) record(dir int, name string, action func(int)) {
 	known, ok := j.files[name]
 	require(ok && routeRecord(name))
+	verifyRouteFile(dir, name, known, action)
+}
+
+func verifyRouteFile(dir int, name string, known phaseObject, action func(int)) {
 	var st unix.Stat_t
 	must(unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW))
 	require(st.Mode == unix.S_IFREG|0600 && st.Nlink == 1 && phaseStat(st) == known.Node && st.Size == known.Size)
 	fd, e := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	must(e)
 	defer unix.Close(fd)
+	id := mountID(dir)
+	require(id != "" && id == mountID(fd))
 	require(managedOutputAt(dir, name, fd) == known)
 	if action != nil {
 		action(fd)
@@ -261,16 +285,44 @@ func (j *managedJournal) record(dir int, name string, action func(int)) {
 	}
 }
 
-func (j *managedJournal) access(action func(int)) (err error) {
-	j.set.mu.Lock()
-	defer j.set.mu.Unlock()
+func (s *routeSet) access(action func(int)) (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer func() {
 		if recover() != nil {
 			err = unix.EACCES
 		}
 	}()
-	j.set.parent(func(home int) { j.visit(home, action) })
+	s.parent(action)
 	return nil
+}
+
+func routeRead(fd int, size int64) []byte {
+	require(size > 0 && size <= maxRouteRecord)
+	data := make([]byte, size)
+	n, e := unix.Pread(fd, data, 0)
+	must(e)
+	require(n == len(data))
+	return data
+}
+
+func (s *routeSet) readBook() (data []byte, err error) {
+	err = s.access(func(home int) {
+		verifyRouteFile(home, serviceFile, s.book, func(fd int) {
+			data = routeRead(fd, s.book.Size)
+		})
+	})
+	return
+}
+
+func (s *routeSet) writeBook(data []byte) error {
+	return s.access(func(home int) {
+		s.book = publishRouteFile(home, s.home, serviceFile, data, s.book)
+	})
+}
+
+func (j *managedJournal) access(action func(int)) error {
+	return j.set.access(func(home int) { j.visit(home, action) })
 }
 
 func (j *managedJournal) names() (list []string, err error) {
@@ -285,10 +337,8 @@ func (j *managedJournal) names() (list []string, err error) {
 func (j *managedJournal) read(name string) (data []byte, err error) {
 	err = j.access(func(dir int) {
 		j.record(dir, name, func(fd int) {
-			b := make([]byte, j.files[name].Size)
-			n, e := unix.Pread(fd, b, 0)
-			must(e)
-			require(n == len(b) && validRouteRecord(j.set.box, j.name, name, b))
+			b := routeRead(fd, j.files[name].Size)
+			require(validRouteRecord(j.set.box, j.name, name, b))
 			data = b
 		})
 	})
@@ -298,44 +348,52 @@ func (j *managedJournal) read(name string) (data []byte, err error) {
 func (j *managedJournal) write(name string, data []byte) error {
 	return j.access(func(dir int) {
 		require(validRouteRecord(j.set.box, j.name, name, data))
-		temp := ".new-" + secret(16)
-		fd, e := unix.Openat(dir, temp, unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_RDWR, 0600)
-		must(e)
-		defer unix.Close(fd)
-		committed := false
-		defer func() {
-			if !committed {
-				// Remove only the still-linked staging inode created by us.
-				var st unix.Stat_t
-				must(unix.Fstat(fd, &st))
-				confirmAt(dir, temp, fd, st)
-				must(unix.Unlinkat(dir, temp, 0))
-			}
-		}()
-		before := managedOutputAt(dir, temp, fd)
-		n, e := unix.Write(fd, data)
-		must(e)
-		if n != len(data) {
-			panic(io.ErrShortWrite)
-		}
-		must(unix.Fsync(fd))
-		flags := uint(unix.RENAME_NOREPLACE)
-		if _, exists := j.files[name]; exists {
-			// A fresh challenge ID can never replace an outstanding journal.
-			require(!pendingName(name))
-			j.record(dir, name, nil)
-			flags = 0
-		}
-		require(sameRouteDir(routeDir(dir), j.dir))
-		saved := managedOutputAt(dir, temp, fd)
-		require(before.Policy == saved.Policy && saved.Size == int64(len(data)))
-		must(unix.Renameat2(dir, temp, dir, name, flags))
-		committed = true
-		must(unix.Fsync(dir))
-		after := managedOutputAt(dir, name, fd)
-		require(after.Policy == saved.Policy && after.Size == saved.Size)
-		j.files[name] = after
+		j.files[name] = publishRouteFile(dir, j.dir, name, data, j.files[name])
 	})
+}
+
+// Publish only to the checked directory and the revalidated destination.
+// New names (including first issuance) use no-replace. Keep the temporary
+// descriptor open through fsync, rename and final direct-access checks.
+func publishRouteFile(dir int, parent phaseObject, name string, data []byte, original phaseObject) phaseObject {
+	require(len(data) > 0 && len(data) <= maxRouteRecord)
+	temp := ".new-" + secret(16)
+	fd, e := unix.Openat(dir, temp, unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_RDWR, 0600)
+	must(e)
+	defer unix.Close(fd)
+	committed := false
+	defer func() {
+		if !committed {
+			// Remove only the still-linked staging inode created by us.
+			var st unix.Stat_t
+			must(unix.Fstat(fd, &st))
+			confirmAt(dir, temp, fd, st)
+			must(unix.Unlinkat(dir, temp, 0))
+		}
+	}()
+	before := managedOutputAt(dir, temp, fd)
+	n, e := unix.Write(fd, data)
+	must(e)
+	if n != len(data) {
+		panic(io.ErrShortWrite)
+	}
+	must(unix.Fsync(fd))
+	flags := uint(unix.RENAME_NOREPLACE)
+	if original.Node.Inode != 0 {
+		// A fresh challenge ID can never replace an outstanding journal.
+		require(!pendingName(name))
+		verifyRouteFile(dir, name, original, nil)
+		flags = 0
+	}
+	require(sameRouteDir(routeDir(dir), parent))
+	saved := managedOutputAt(dir, temp, fd)
+	require(before.Policy == saved.Policy && saved.Size == int64(len(data)))
+	must(unix.Renameat2(dir, temp, dir, name, flags))
+	committed = true
+	must(unix.Fsync(dir))
+	after := managedOutputAt(dir, name, fd)
+	require(after.Policy == saved.Policy && after.Size == saved.Size)
+	return after
 }
 
 func (j *managedJournal) remove(name string) error {

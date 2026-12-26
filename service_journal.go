@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/cipher"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 // fallback, no DNS credentials and no independent ACME account.
 type routeStorage interface {
 	open(domain string, create bool) routeJournal
+	readBook() ([]byte, error)
+	writeBook([]byte) error
 	healthy() bool
 }
 
@@ -93,6 +96,10 @@ func validRouteRecord(box cipher.AEAD, dir, name string, sealed []byte) bool {
 		k, rest := pem.Decode(key)
 		if k == nil || k.Type != "EC PRIVATE KEY" || len(rest) != 0 || len(k.Headers) != 0 ||
 			!bytes.Equal(key, pem.EncodeToMemory(k)) {
+			return false
+		}
+		private, e := x509.ParseECPrivateKey(k.Bytes)
+		if e != nil || private.Curve != elliptic.P256() {
 			return false
 		}
 		pair, e := tls.X509KeyPair(certs, key)

@@ -167,6 +167,9 @@ func (v vault) save(name string, value any) error {
 	if v.journal != nil {
 		return v.journal.write(name, sealed)
 	}
+	if name == serviceFile && v.routes != nil {
+		return v.routes.writeBook(sealed)
+	}
 	return atomicFile(filepath.Join(v.dir, name), sealed)
 }
 func (v vault) load(name string, value any) error {
@@ -174,6 +177,8 @@ func (v vault) load(name string, value any) error {
 	var err error
 	if v.journal != nil {
 		data, err = v.journal.read(name)
+	} else if name == serviceFile && v.routes != nil {
+		data, err = v.routes.readBook()
 	} else {
 		data, err = bootstrapRead(filepath.Join(v.dir, name))
 	}

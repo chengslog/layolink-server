@@ -436,7 +436,7 @@ func (c *console) serviceAction(r *http.Request, b M) M {
 	owner := c.authorize(r, true)
 	check(h.op.TryLock(), 409, "route_busy")
 	defer h.op.Unlock()
-	check(!h.broken, 409, "route_storage")
+	check(!h.broken && (h.v.routes == nil || h.v.routes.healthy()), 409, "route_storage")
 	snap := h.active.Load()
 	revision, ok := b["revision"].(string)
 	check(ok && revision == snap.book.Revision, 409, "route_stale")
