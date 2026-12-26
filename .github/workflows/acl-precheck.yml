@@ -1,0 +1,48 @@
+name: Isolated storage checks only
+on:
+  push:
+    branches: [chengslog/attr-gate-9b3865a]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git checkout --detach 20a6055cc6fe85be9820ab80447d9c6eaa0a5398
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify immutable historical images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/storage-fixtures.sh
+      - name: Build and exercise isolated Linux Docker and Compose
+        run: |
+          set -euo pipefail
+          export GITHUB_SHA=$(git rev-parse HEAD)
+          export RELEASE_VERSION=$(python3 ci/version.py)
+          export LAYOLINK_IMAGE=ghcr.io/chengslog/layolink-server:go-sha-$GITHUB_SHA
+          echo "$GITHUB_SHA $RELEASE_VERSION"
+          go mod verify
+          test -z "$(gofmt -l *.go)"
+          go vet .
+          go test -race -count=1 -v -run 'TestPOSIXACL|TestStorageGuards|TestServiceIdentity' .
+          pkg=$(go list -m)
+          export GO_SERVER=$RUNNER_TEMP/adapter
+          CGO_ENABLED=0 go test -c -ldflags="-X $pkg.revision=$GITHUB_SHA -X $pkg.releaseVersion=$RELEASE_VERSION" -o "$GO_SERVER" .
+          sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
+          docker build --platform linux/amd64 --provenance=false --build-arg "REVISION=$GITHUB_SHA" --build-arg "RELEASE_VERSION=$RELEASE_VERSION" -t "$LAYOLINK_IMAGE" .
+          mkdir "$RUNNER_TEMP/prior"
+          git archive bc8dcb73b59f3f79e6e720c05138f62905a73018 -- server.mjs exchange.mjs handoff.mjs tls.mjs | tar -x -C "$RUNNER_TEMP/prior"
+          export PRIOR_SERVER=$RUNNER_TEMP/prior/server.mjs
+          python3 -u ci/container.py
