@@ -665,37 +665,69 @@ class Stack:
         self.dc("down", "-v", "--remove-orphans", check=False)
 
 
-def bind_cases(tmp, gateway, ca):
-    base = tmp / "bind"
+def bind_cases(tmp, gateway, ca, mode):
+    base = tmp / mode
     base.mkdir()
     s = Stack(base, gateway, ca, False)
-    text = (SOURCE / "compose.bind.yaml").read_text()
-    s.file.write_text(text)
-    config = json.loads(docker("compose", "-p", PROJECT, "-f", s.file, "config", "--format", "json"))
-    spec = config["services"]["layolink"]
-    assert spec["logging"]["options"] == {"max-size": "2m", "max-file": "2"}
-    assert "driver" not in spec["logging"] and not config.get("volumes")
-    assert {p["target"] for p in spec["ports"]} == {18444, 8443, 8445}
-    assert all(x["pull_policy"] == "always" for x in config["services"].values())
-    # Only the candidate image and fixture networking differ from the GUI file.
-    s.file.write_text(text.replace("ghcr.io/chengslog/layolink-server:latest", IMAGE)
-                      .replace("pull_policy: always", "pull_policy: never"))
+    single = mode == "single"
+    image = os.environ["UPGRADE_IMAGE"] if mode == "upgrade" else IMAGE
+
+    def configure():
+        text = (SOURCE / ("compose.single.yaml" if single else "compose.bind.yaml")).read_text()
+        s.file.write_text(text)
+        config = json.loads(docker("compose", "-p", PROJECT, "-f", s.file, "config", "--format", "json"))
+        spec = config["services"]["layolink"]
+        assert spec["logging"]["options"] == {"max-size": "2m", "max-file": "2"}
+        assert "driver" not in spec["logging"] and not config.get("volumes")
+        assert {p["target"] for p in spec["ports"]} == {18444, 8443, 8445}
+        assert all(x["pull_policy"] == "always" for x in config["services"].values())
+        if single:
+            assert set(config["services"]) == {"layolink"} and not spec.get("depends_on")
+        s.file.write_text(text.replace("ghcr.io/chengslog/layolink-server:latest", image)
+                          .replace("pull_policy: always", "pull_policy: never"))
+
+    configure()
     data, private = base / "data", base / "private"
     vault = private / "layolink"
     for folder in [base / "Apps", base / "backups"]:
         folder.mkdir()
         (folder / "existing").write_text("kept")
 
-    def start(fresh=False):
+    def runtime_identity(pid):
+        tasks = sudo("ls", f"/proc/{pid}/task").split()
+        assert tasks
+        for tid in tasks:
+            status = sudo("cat", f"/proc/{pid}/task/{tid}/status")
+            fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+            assert all(fields[k].split() == ["1000"] * 4 for k in ("Uid", "Gid"))
+            assert not fields["Groups"].split() and fields["NoNewPrivs"].strip() == "1"
+            assert all(int(fields[k], 16) == 0 for k in ("CapEff", "CapPrm", "CapBnd", "CapAmb", "CapInh"))
+
+    def graceful():
+        s.dc("stop", "layolink")
+        state = json.loads(docker("inspect", s.id))[0]["State"]
+        assert state["Status"] == "exited" and state["ExitCode"] == 0 and not state["OOMKilled"]
+
+    def start(fresh=False, restart=False):
         s.cookie = s.csrf = ""
-        s.dc("up", "-d", "--no-build", "--pull", "never", "--force-recreate")
+        if restart:
+            graceful()
+            docker("start", s.id)
+        else:
+            s.dc("up", "-d", "--no-build", "--pull", "never", "--force-recreate")
         s.id = s.dc("ps", "-aq", "layolink")
         detail = json.loads(docker("inspect", s.id))[0]
-        init = json.loads(docker("inspect", s.dc("ps", "-aq", "storage-init")))[0]
-        assert init["State"]["ExitCode"] == 0 and init["State"]["FinishedAt"] <= detail["State"]["StartedAt"]
-        assert init["Image"] == detail["Image"] and init["HostConfig"]["NetworkMode"] == "none"
-        assert {m["Destination"] for m in init["Mounts"]} == {"/private", "/data"}
-        assert detail["Config"]["User"] == "1000:1000" and detail["HostConfig"]["ReadonlyRootfs"]
+        assert detail["Image"] == docker("image", "inspect", "--format", "{{.Id}}", image)
+        assert detail["HostConfig"]["ReadonlyRootfs"]
+        if single:
+            assert s.dc("ps", "-aq").splitlines() == [s.id]
+            assert detail["Config"]["User"] == "0:0" and not detail["HostConfig"]["Privileged"]
+        else:
+            init = json.loads(docker("inspect", s.dc("ps", "-aq", "storage-init")))[0]
+            assert init["State"]["ExitCode"] == 0 and init["State"]["FinishedAt"] <= detail["State"]["StartedAt"]
+            assert init["Image"] == detail["Image"] and init["HostConfig"]["NetworkMode"] == "none"
+            assert {m["Destination"] for m in init["Mounts"]} == {"/private", "/data"}
+            assert detail["Config"]["User"] == "1000:1000"
         binds = {m["Destination"]: m["Source"] for m in detail["Mounts"] if m["Type"] == "bind"}
         for name in ("data", "private", "Apps", "backups"):
             assert binds["/" + name.lower()] == str(base / name)
@@ -703,9 +735,14 @@ def bind_cases(tmp, gateway, ca):
         fp = eventually(lambda: re.search(r"SHA-256 ([0-9A-F]{64})", s.logs()), 20).group(1)
         assert not s.fp or fp == s.fp
         s.fp = fp
+        if single:
+            if restart:
+                eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", s.id) == "healthy")
+            runtime_identity(detail["State"]["Pid"])
         docker("exec", s.id, "/layolink", "probe")
         session = s.admin("session", method="GET")
-        assert session["release"] == os.environ["RELEASE_VERSION"] and session["claimed"] == (not fresh)
+        assert session["release"] == ("v1.3.19" if image != IMAGE else os.environ["RELEASE_VERSION"])
+        assert session["claimed"] == (not fresh)
         s.admin("status", expected=401)
         if not fresh:
             assert "一次性认领码" not in s.logs()
@@ -717,11 +754,24 @@ def bind_cases(tmp, gateway, ca):
 
     def guard():
         result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", s.file, "run",
-                                 "--rm", "--no-deps", "storage-init"], capture_output=True, timeout=40)
-        assert result.returncode != 0 and "初始化失败".encode() in result.stdout + result.stderr
+                                 "--rm", "--no-deps", "layolink" if single else "storage-init"],
+                                capture_output=True, timeout=40)
+        out = result.stdout + result.stderr
+        assert result.returncode != 0 and any(x.encode() in out for x in ("初始化失败", "实际目录未初始化"))
+        assert "认领码".encode() not in out and b"SHA-256" not in out
 
     try:
         sudo("install", "-d", "-m", "0755", data, private)
+        if single:
+            denied = subprocess.run([
+                "docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+                "--user=0:0", "--security-opt=no-new-privileges:true", "--cap-drop=ALL",
+                "--cap-add=CHOWN", "--cap-add=SETUID", "--cap-add=SETGID",
+                "-v", f"{data}:/data", "-v", f"{private}:/private", "-e", f"ADMIN_IP={gateway}",
+                IMAGE, "start-storage"], capture_output=True, timeout=20)
+            assert denied.returncode == 1 and "启动身份".encode() in denied.stderr
+            assert not list(data.iterdir()) and not list(private.iterdir())
+            print("PASS no SETPCAP: refused before directory initialization or listening")
         sudo("touch", private / ".existing")
         guard()
         assert sudo("stat", "-c", "%u:%g:%a", data) == "0:0:755"
@@ -740,12 +790,29 @@ def bind_cases(tmp, gateway, ca):
         protected = [vault / name for name in ("master", "console", "volumes")]
         def digest(paths):
             return sudo("sha256sum", *paths)
+        def device_digest():
+            return sudo("python3", "-I", "-c", """
+import hashlib, pathlib, sqlite3, sys
+db = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + '?immutable=1', uri=True)
+row, = db.execute("SELECT id,token,role FROM devices").fetchall()
+assert row[0] == 'persistent-device' and row[1] and row[2] == 'editor'
+print(hashlib.sha256(repr(row).encode()).hexdigest())
+""", data / "sync.db")
         keys = digest(protected)
         before = digest([vault / "admin"])
+        graceful()
         s.dc("down")
+        device = device_digest()
+        if mode == "upgrade":
+            single, image = True, IMAGE
+            configure()
         start()
         assert before == digest([vault / "admin"])
         login(s.password)
+        if single:
+            start(restart=True)
+            login(s.password)
+            print("PASS", mode, "single PID 1, all threads 1000:1000, no groups/caps, Docker health and graceful restart")
         s.cookie = s.csrf = ""
         new = secrets.token_urlsafe(27)
         s.admin("reset", {"code": claim["recovery"], "password": new})
@@ -754,6 +821,7 @@ def bind_cases(tmp, gateway, ca):
         s.admin("login", {"password": s.password}, expected=401)
         login(new)
         s.dc("down")
+        assert device == device_digest()
         assert keys == digest(protected)
         for folder in [base / "Apps", base / "backups"]:
             assert (folder / "existing").read_text() == "kept"
@@ -773,7 +841,7 @@ def bind_cases(tmp, gateway, ca):
         guard()
         sudo("chmod", "0700", private)
         assert keys == digest(protected) and prior == digest([admin, db])
-        print("PASS bind Compose fresh, re-claim window, independent login after rebuild, recovery reset, "
+        print("PASS", mode, "bind Compose fresh, re-claim window, independent login after rebuild, recovery reset, "
               "new login after rebuild, device and keys retained, missing/mixed/unsafe pair rejected", flush=True)
     finally:
         s.teardown()
@@ -787,7 +855,8 @@ if __name__ == "__main__":
         directory_cases(directory)
         sudo("install", "-d", "-m", "0755", directory / "Apps")
         with bridge(directory) as (gateway, ca):
-            bind_cases(directory, gateway, ca)
+            for mode in ("single", "upgrade", "compat"):
+                bind_cases(directory, gateway, ca, mode)
             fresh = Stack(directory, gateway, ca, False)
             try:
                 fresh.first_launch()

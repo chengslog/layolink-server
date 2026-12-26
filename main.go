@@ -123,13 +123,15 @@ func main() {
 	if len(os.Args) > 1 && directoryCommand(os.Args[1:]) {
 		return
 	}
-	stage := "环境配置，请检查 ADMIN_IP 是否为局域网 IPv4，端口是否正确"
+	stage := "启动身份或目录初始化失败，请核对启动权限及原配对目录 data、private，勿删除数据"
 	defer func() {
 		if recover() != nil {
 			fmt.Fprintln(os.Stderr, "启动失败 · "+stage+"。未降级为明文服务。")
 			os.Exit(1)
 		}
 	}()
+	serviceEntry()
+	stage = "环境配置，请检查 ADMIN_IP 是否为局域网 IPv4，端口是否正确"
 	ip := os.Getenv("ADMIN_IP")
 	port := env("ADMIN_PORT", "18444")
 	p, e := strconv.Atoi(port)

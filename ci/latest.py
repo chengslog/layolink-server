@@ -150,20 +150,21 @@ def verify():
             compose("down", "-v")
             with tempfile.TemporaryDirectory() as folder:
                 override = Path(folder) / "isolated.yaml"
-                override.write_text(Path("ci/latest.yaml").read_text().replace("directory-init:", "storage-init:"))
+                override.write_text("services:\n  layolink:" + Path("ci/latest.yaml").read_text().split("  layolink:", 1)[1])
                 def bound(*args):
                     return docker("compose", "--project-directory", folder, "-p", PROJECT,
-                                  "-f", str(Path("compose.bind.yaml").resolve()), "-f", str(override), *args)
+                                  "-f", str(Path("compose.single.yaml").resolve()), "-f", str(override), *args)
                 try:
                     bound("up", "-d", "--no-build", "--pull", "never")
                     cid = bound("ps", "-aq", "layolink")
+                    assert bound("ps", "-aq").splitlines() == [cid]
                     detail = json.loads(docker("inspect", cid))[0]
                     assert detail["Image"] == docker("image", "inspect", "--format", "{{.Id}}", IMAGE)
                     assert not detail["HostConfig"]["PortBindings"]
                     assert {m["Source"] for m in detail["Mounts"]} == {
                         str(Path(folder) / key) for key in ("Apps", "backups", "data", "private")}
                     console_check(cid, mapped_dav=True)
-                    print("PASS fresh bind template :latest with embedded overview version")
+                    print("PASS fresh single-service bind template :latest with embedded overview version")
                 finally:
                     bound("down")
                     subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", folder], check=True)

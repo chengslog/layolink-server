@@ -1,0 +1,34 @@
+services:
+  layolink:
+    image: ghcr.io/chengslog/layolink-server:latest
+    command: ["start-storage"]
+    platform: linux/amd64
+    user: "0:0"
+    restart: unless-stopped
+    stop_grace_period: 35s
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, SETPCAP]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1536m
+    tmpfs: ["/tmp:mode=1777,noexec,nosuid,nodev,size=64m"]
+    pull_policy: always
+    environment:
+      ADMIN_IP: "192.168.1.20"
+      HTTPS_PORT: "18443"
+      WEBDAV_PORT: "18445"
+      WEBDAV_NAS_PORT: "5006"
+    ports:
+      - "192.168.1.20:18444:18444/tcp"
+      - "[::]:18443:8443/tcp"
+      - "[::]:18445:8445/tcp"
+    volumes:
+      - ./data:/data
+      - ./private:/private
+      - ./backups:/backups
+      - ./Apps:/apps
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"

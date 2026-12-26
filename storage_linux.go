@@ -28,6 +28,18 @@ func storageInit() {
 		}
 	}()
 	require(os.Geteuid() == 0 && os.Getegid() == 0 && initPrivileges())
+	mode := "check-storage"
+	if prepareStorage() {
+		mode = "mark-storage"
+	}
+	cmd := exec.Command("/layolink", mode)
+	cmd.Env = []string{}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
+	must(cmd.Run())
+	fmt.Println("data + private · UID 1000 可写，配对检查通过")
+}
+
+func prepareStorage() bool {
 	checkSiblings()
 	dirs := []*os.File{}
 	var before []unix.Stat_t
@@ -54,7 +66,6 @@ func storageInit() {
 		}
 	}
 	require(len(dirs) == 0 || len(dirs) == 2)
-	mode := "check-storage"
 	if len(dirs) == 2 {
 		for i, d := range dirs {
 			now, ok := inspectDirectory(d, path.Base(d.Name()), 0)
@@ -64,13 +75,8 @@ func storageInit() {
 			must(d.Chmod(0700))
 			must(d.Chown(1000, 1000))
 		}
-		mode = "mark-storage"
 	}
-	cmd := exec.Command("/layolink", mode)
-	cmd.Env = []string{}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
-	must(cmd.Run())
-	fmt.Println("data + private · UID 1000 可写，配对检查通过")
+	return len(dirs) == 2
 }
 
 func storageChild(create bool) {

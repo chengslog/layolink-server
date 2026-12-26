@@ -44,7 +44,11 @@ func directoryCommand(args []string) bool {
 
 const denied = 42
 
-func initPrivileges() bool {
+const directoryCaps = 1<<unix.CAP_CHOWN | 1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID
+
+func initPrivileges() bool { return exactPrivileges(directoryCaps) }
+
+func exactPrivileges(allowed uint32) bool {
 	for _, file := range []string{"/proc/self/uid_map", "/proc/self/gid_map"} {
 		data, err := os.ReadFile(file)
 		if err != nil || strings.Join(strings.Fields(string(data)), " ") != "0 0 4294967295" {
@@ -54,10 +58,9 @@ func initPrivileges() bool {
 	var hdr unix.CapUserHeader
 	hdr.Version = unix.LINUX_CAPABILITY_VERSION_3
 	var caps [2]unix.CapUserData
-	const allowed = 1<<unix.CAP_CHOWN | 1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID
 	nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
 	return err == nil && nnp == 1 && unix.Capget(&hdr, &caps[0]) == nil &&
-		caps[0].Effective == allowed && caps[0].Permitted == allowed && caps[1] == (unix.CapUserData{})
+		caps[0].Effective == allowed && caps[0].Permitted == allowed && caps[0].Inheritable == 0 && caps[1] == (unix.CapUserData{})
 }
 
 // Executed with only the pinned directory on fd 3, after dropping groups
