@@ -41,7 +41,7 @@ function scheduleCard(){
  const s=state.schedule, working=s.running||s.queued
  const bad=s.issue&&!working
  const label=working?'备份中':bad?'待处理':s.enabled?'已启用':s.mounted?'未启用':'未挂载'
- const status=badge(label,bad?'warn':s.enabled&&!working?'good':'')
+ const status=badge(label,working?'blue':bad?'warn':s.enabled?'good':'')
  let body=''
  if(bad&&(s.issue!=='schedule_folder'||s.failure))body+=info(s.issue==='schedule_cleanup'?'备份清理提醒':'定时备份异常',esc(backupMessage(s.issue,s.failure)),'warn')
  if(!s.mounted&&!s.failure)body+=mountGuide()

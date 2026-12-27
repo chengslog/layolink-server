@@ -47,8 +47,8 @@ function portView(){
  const connection=block(`<div class="line static router-head">${tile('router')}<div class="grow"><b>小米 AX9000</b>
  <small>${book.checked?'上次核对 '+shortTime(book.checked):esc(gateway)+' · 尚未验证'}</small></div>${verify}</div>`)
  const warning=book.pending?info('上次变更待核对','请重新读取路由器状态。核对前暂停所有开关。','warn'):rules.some(r=>r.state==='partial')?info('存在未完成的规则','请先撤销残留，再决定是否重新放行。','warn'):''
- const shared=`<div class="line static">${tile('security','neutral')}<span class="grow"><b>共享 HTTPS 入口</b><small>TCP ${esc(state.port)}</small></span>${badge('受保护')}</div>`
- const list=rules.length?`<ul class="port-list">${rules.map((r,i)=>portRow(r,i,book.pending)).join('')}</ul>`:bound?'<p>暂无独立端口规则。</p>':''
+ const shared=`<div class="line static">${tile('security','neutral')}<span class="grow"><b>共享 HTTPS 入口</b><small class="mono">TCP ${esc(state.port)}</small></span>${badge('受保护','readonly')}</div>`
+ const list=rules.length?`<ul class="port-list">${rules.map((r,i)=>portRow(r,i,book.pending)).join('')}</ul>`:bound?empty('暂无独立端口规则','共享 HTTPS 端口已承载常规服务。如需放行独立 TCP 或 UDP 端口，请点击右上角「添加端口」。','ports'):''
  const count=bound?'独立放行 '+rules.filter(r=>r.state==='open').length+' 个':''
  return connection+warning+card(caption('IPv6 入站规则',count),shared+list,portHeader())+
  help('放行范围与 SSH 验证',dl([['目标 NAS',esc(nas)],['路由器',esc(gateway)],['入站方向','公网 IPv6 → LAN1']])+
@@ -79,7 +79,8 @@ function portDialog(type,index){
   fields+=`<label class="check"><input type="checkbox" required name="confirmed"><span>${esc(desc)}</span></label>`
  }
  if(!forget)fields+=field('路由器 SSH 密码','sshPassword','password','autocomplete="off" required maxlength="256" data-1p-ignore data-lpignore="true"','仅本次连接 root@'+esc(gateway)+' 使用，后台不保存。')
- dialog(title,`<form data-form="ports" autocomplete="off">${fields}${primary(submit)}</form>`)
+ const mode=verify||type==='port-add'?'drawer':(forget||op==='close')?'danger':'verify'
+ dialog(title,`<form data-form="ports" autocomplete="off">${fields}${primary(submit)}</form>`,mode)
  if(open){
   const f=modal.querySelector('form'), controls=f.elements
   const confirmation=f.querySelector('.check span')

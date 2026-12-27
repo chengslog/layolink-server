@@ -25,7 +25,7 @@ const templateName=k=>k==='webdav'?'绿联 WebDAV':'通用 Web 服务'
 function routeState(r){
  if(!r.spec.enabled)return r.cleanup?badge('待清理','warn'):badge('已停用')
  if(r.problem)return badge('需检查','warn')
- if(r.certificate.failed)return badge(r.ready?'续签需检查':'签发失败','warn')
+ if(r.certificate.failed)return badge(r.ready?'续签需检查':'签发失败',r.ready?'warn':'bad')
  if(r.ready)return badge('已启用','good')
  return badge(r.certificate.busy?'签发中':'待签发','blue')
 }
@@ -42,11 +42,11 @@ function services(){
  const c=state.certificate, w=state.webdav, rules=serviceList()
  const ready=certified(c)
  const alias=state.port
- let rows=serviceRow({action:'cert-main',ic:'handoff',title:'叠应同步',address:syncName()?syncName()+':'+alias:'尚未设置同步域名',target:'内置服务',scheme:'共享端口 · 受保护',tag:badge('内置'),status:ready?badge('已启用','good'):badge(c.busy?'签发中':'待配置','warn'),copy:ready?'copy-url':''})
+ let rows=serviceRow({action:'cert-main',ic:'handoff',title:'叠应同步',address:syncName()?syncName()+':'+alias:'尚未设置同步域名',target:'内置服务',scheme:'共享端口 · 受保护',tag:tag('内置'),status:ready?badge('已启用','good'):badge(c.busy?'签发中':'待配置','warn'),copy:ready?'copy-url':''})
  rows+=rules.map((r,i)=>serviceRow({action:'route:'+i,ic:r.spec.kind,title:r.spec.name,address:r.public,target:r.spec.ip+':'+r.spec.port,scheme:r.spec.scheme.toUpperCase()+(r.spec.websocket?' · WebSocket':''),status:routeState(r),copy:'service-copy:'+i,op:r.spec.enabled?{label:'停用',key:'service-off:'+i}:{label:'启用',key:'service-on:'+i}})).join('')
  let legacyRow=''
  if(useLegacy()){
-  legacyRow=serviceRow({action:'legacy',ic:'webdav',title:'WebDAV 独立端口',address:w.public||'独立端口 '+w.port,target:w.target||'待核对',scheme:'HTTPS · 独立端口',tag:badge('旧入口'),tone:'neutral',status:w.issue||w.problem?badge('需检查','warn'):w.ready?badge('已启用','good'):badge('未启用'),copy:w.public?'dav-copy':''})
+  legacyRow=serviceRow({action:'legacy',ic:'webdav',title:'WebDAV 独立端口',address:w.public||'独立端口 '+w.port,target:w.target||'待核对',scheme:'HTTPS · 独立端口',tag:tag('旧入口'),tone:'neutral',status:w.issue||w.problem?badge('需检查','warn'):w.ready?badge('已启用','good'):badge('未启用'),copy:w.public?'dav-copy':''})
  }
  const shared=caption('服务转发','HTTPS · '+alias)
  const create=ready&&!state.services.broken?button('添加服务','template','plus','primary'):''
@@ -88,10 +88,10 @@ function editService(){
  return stack(`<form data-form="service" data-draft class="service-form">
  ${card('公网入口',`${field('服务名称','name','text',`value="${esc(s.name)}" required maxlength="40" autocomplete="off" placeholder="例如，家庭相册"`)}
  <label>子域名<span class="suffix"><input type="text" name="subdomain" ${hostAttrs} value="${esc(prefix)}" placeholder="photos" ${rule?'readonly':''}><span>.${esc(c.zone)}</span></span></label>
- <output id="full-url" aria-live="polite"></output>`,badge('HTTPS · '+state.port,'blue'))}
+ <output id="full-url" aria-live="polite"></output>`,tag('HTTPS · '+state.port,'blue'))}
  ${card('内网目标',`<div class="host-pair">${field('IPv4 地址','ip','text',`value="${esc(s.ip)}" maxlength="15" placeholder="192.168.31.131" autocomplete="off" required`)}
  ${field('端口','port','number',`value="${esc(s.port)}" min="1" max="65535" required inputmode="numeric" placeholder="8080"`)}</div>
- ${dav?'<p>请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。</p>':`<label>内网协议<select name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></label><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,badge(templateName(current.kind)))}
+ ${dav?'<p>请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。</p>':`<label>内网协议<select name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></label><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,tag(templateName(current.kind)))}
  ${card('域名解析',`<label><span class="sr">解析方式</span><select name="manualDNS"><option value="auto" ${s.manualDNS?'':'selected'}>自动添加或沿用 CNAME</option><option value="manual" ${s.manualDNS?'selected':''}>手动添加 CNAME</option></select></label><p id="dns-hint"></p>`)}
  <div class="submit-row">${errorBox}<button class="primary" type="submit">检查并预览${icon('arrow',17)}</button></div></form>`)
 }
@@ -114,7 +114,7 @@ function confirmService(){
  ${dl([['本地检查',s.kind==='webdav'?'要求绿联登录':'HTTP '+p.status],['域名解析',dns+' → '+esc(p.base)],['公网证书','自动申请与续签']])}`,badge('本地检查通过','good'))}
  ${secure?card('核对内网证书',`<p>请在可信局域网核对目标服务的 SHA-256 指纹。有效至 ${date(s.expires)}。</p><code class="fingerprint">${esc(s.fingerprint)}</code>`):
  info('内网一段使用 HTTP','容器到目标的连接未加密。仅在可信局域网中使用。','warn')}
- <div class="submit-row">${s.kind==='web'?'<p>检查仅确认服务响应。请确保应用要求登录，并且只授予必要的访问权限。</p>':''}<label class="check"><input type="checkbox" name="confirmed" required><span>${secure?'已核对指纹和服务登录保护':'已确认明文风险和服务登录保护'}，允许通过此域名公开访问，并同意申请公开证书。</span></label>
+ <div class="submit-row">${s.kind==='web'?'<p>检查仅确认服务响应。请确保应用要求登录，并且只授予必要的访问权限。</p>':''}<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>${secure?'已核对指纹和服务登录保护':'已确认明文风险和服务登录保护'}，允许通过此域名公开访问，并同意申请公开证书。</span></label>
  ${primary('确认并启用')}</div></form>`)
 }
 

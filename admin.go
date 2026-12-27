@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/app-icon.png web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/tokens.css web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/app-icon.png web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
@@ -89,7 +89,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
 			c.s.serveHealth(w)
-		case "/", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		case "/", "/tokens.css", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/logo-horizontal.svg", "/logo-vertical.svg":
 			name := r.URL.Path
 			if name == "/" {
 				name = "/index.html"

@@ -13,7 +13,7 @@ const tabs={overview:'概览',devices:'同步',services:'外网访问',system:'�
 const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','apps','diagnostics','backup','schedule','restore','security','change','about']}
 const groupOf=k=>Object.entries(groups).find(([,set])=>set.includes(k))?.[0]||'overview'
 const paths={
- apps:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ apps:'M12 3 3 7.5 12 12l9-4.5zM3 7.5v9L12 21l9-4.5v-9M12 12v9',
  services:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
  system:'M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2M12 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  next:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',
@@ -27,7 +27,7 @@ const paths={
  ports:'M3 7h13m-5-4 5 4-5 4M21 17H8m5 4-5-4 5-4M3 14v6m18-16v6',
  router:'M4 13h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 13V6M18 13V6M6 17h.2M10 17h.2M14 17h4M9 5a5 5 0 0 1 6 0M11 8a2 2 0 0 1 2 0',
  trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6',
- overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ overview:'M3 3h8v9H3zM14 3h7v5h-7zM14 11h7v10h-7zM3 15h8v6H3z',
  cert:'M12 2 3 6v6q1 7 9 10 8-3 9-10V6zM8 12l3 3 5-6',
  devices:'M15 14H4a1 1 0 0 1-1-1V5q0-1 1-1h15q1 0 1 1v3M8 18h5m-3-4v4M16 10h6v11h-6zM19 18v.2',
  diagnostics:'M2 12h5l3-9 4 18 3-9h5',
@@ -40,8 +40,12 @@ const paths={
  check:'m4 12 5 5 11-11',clock:'M21 12A9 9 0 1 1 3 12a9 9 0 1 1 18 0M12 7v5l3 2',
  data:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
  phone:'M6 2h12v20H6zM11 18h2',
- desktop:'M2 4h20v13H2zM8 21h8M12 17v4',alert:'M12 3 2 21h20zM12 9v4m0 4v.2',upload:'M12 16V3M7 8l5-5 5 5M4 15v5h16v-5'
+ desktop:'M2 4h20v13H2zM8 21h8M12 17v4',alert:'M12 3 2 21h20zM12 9v4m0 4v.2',upload:'M12 16V3M7 8l5-5 5 5M4 15v5h16v-5',
+ theme:'M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
 }
+const desktopRoots=new Set(['overview','devices','handoff','services','cert','ports','apps','diagnostics','backup','security','about'])
+const themeMode=()=>document.documentElement.dataset.theme==='dark'?'dark':'light'
+const themeLabel=()=>themeMode()==='dark'?'深色':'浅色'
 const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const fmt=(t,seconds=false)=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined}):'暂无记录'
@@ -106,6 +110,7 @@ const button=(label,action,ico='',cls='',checking=false)=>{
  return `<button type="button" class="control ${cls}${risk?' danger':''}" data-do="${action}"${checking?' disabled aria-busy="true"':''}>${glyph?icon(glyph,17):''}<span class="control-label">${label}</span></button>`
 }
 const badge=(text,kind='')=>`<span class="badge ${kind}">${esc(text)}</span>`
+const tag=(text,kind='')=>`<span class="badge tag ${kind}">${esc(text)}</span>`
 const primary=label=>`${errorBox}<button type="submit" class="primary control">${label}</button>`
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
 const releaseText=()=>'叠应同步 '+release
@@ -119,24 +124,31 @@ function auth(mode){
  ${primary(claim?'认领并登录':reset?'重置并登录':'登录')}
  ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','text')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
 }
-function closeModal(){clearTimeout(secretTimer);if(modal.open)modal.close();modal.replaceChildren()}
+function closeModal(){clearTimeout(secretTimer);if(modal.open)modal.close();modal.className='';modal.replaceChildren()}
 modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
-function dialog(title,content){
+function dialog(title,content,mode='center'){
  closeModal()
- modal.innerHTML=`<div class="top"><h2>${title}</h2>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
+ const cls=mode==='drawer'?'drawer':mode==='danger'?'modal-danger':mode==='verify'?'modal-verify':''
+ modal.className=cls
+ const headBadge=(mode==='danger'||mode==='verify')?`<span class="dialog-risk-dot" aria-hidden="true">${icon(mode==='danger'?'alert':'cert',16)}</span>`:''
+ modal.innerHTML=`<div class="top"><div class="dialog-risk-head">${headBadge}<h2 tabindex="-1">${title}</h2></div>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
  const form=modal.querySelector('form')
  if(form){
   const submit=form.querySelector('[type=submit]')
   const op=form.elements.namedItem('operation')?.value
   const destructive=['delete','remove','disable','rotate','close','forget'].includes(op)||
    ['revoke','abandon','freeze'].includes(form.dataset.form)||(form.dataset.form==='apps'&&op==='publisher'&&state.apps.publishing)
-  if(destructive)submit.classList.add('destructive')
+  if(destructive){
+   submit.classList.add('destructive')
+   if(!modal.className)modal.className='modal-danger'
+  }
   submit.insertAdjacentHTML('beforebegin',`<div class="dialog-actions">${button('取消','dismiss')}</div>`)
   submit.previousElementSibling.append(submit)
  }
  modal.setAttribute('aria-label',title)
  modal.showModal()
  modal.scrollTop=0
+ modal.querySelector('h2')?.focus({preventScroll:true})
 }
 function reveal(value,recovery=false){
  dialog(recovery?'保存管理员恢复码':'复制设备令牌',`<p>${recovery?'请将恢复码保存到密码管理器。忘记管理密码时可用它重置，使用一次后失效。':'请通过安全通道交给对应设备，勿替换已有的 CX1 配对密钥。令牌无法再次查看。'}</p>
@@ -144,14 +156,15 @@ function reveal(value,recovery=false){
  <small>2 分钟后自动关闭，请勿截图或转发。</small><div class="actions">${button('已保存','cancel','','primary')}</div>`)
  secretTimer=setTimeout(closeModal,120000)
 }
-function confirmAction(cmd,title,desc,label,inputs=''){
- dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label)}</form>`)
+function confirmAction(cmd,title,desc,label,inputs='',mode='center'){
+ const risk=mode==='center'&&(['revoke','abandon','freeze'].includes(cmd)||/value="(?:delete|remove|disable|rotate|close|forget)"/.test(inputs))?'danger':mode
+ dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label)}</form>`,risk)
 }
 const active=()=>state.devices.filter(d=>!d.revoked)
 const endpoint=()=>`https://${state.certificate.serving||state.certificate.domain}:${state.port}`
 const dl=rows=>`<dl>${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`
 const card=(t,body,action='',cls='')=>`<section class="card ${cls}"><div class="top"><h2>${t}</h2>${action}</div>${body}</section>`
-const empty=(t,desc,ico)=>`<div class="empty">${icon(ico,31)}<strong>${t}</strong><p>${desc}</p></div>`
+const empty=(t,desc,ico,action='')=>`<div class="empty"><span class="empty-ico" aria-hidden="true">${icon(ico,22)}</span><strong>${t}</strong><p>${desc}</p>${action}</div>`
 // Browser history stores only opaque entry IDs. Drafts are in-memory and
 // scoped to a single session. Never capture passwords, file inputs or tokens.
 const frame=(key,arg='')=>({key,arg,id:++entryID,y:0})
@@ -228,6 +241,7 @@ const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
 function shell(){
  const n=(key,label,ic=key)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem">${icon(ic,19)}<span>${label}</span></button>`
+ const t=(key,label)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem"><span class="tab-ico">${icon(key,20)}</span><span>${label}</span></button>`
  app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航">
  ${n('overview','概览')}
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
@@ -235,9 +249,16 @@ function shell(){
  <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
  </nav><div class="foot">${icon('security',17)}<div class="grow"><span>局域网管理</span>${releaseLabel()}</div>${iconBtn('退出登录','logout','logout')}</div></aside>
  <div class="main"><header><div class="headerInner">
- <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('刷新状态','refresh','refresh')}</div>
- </div></header><div class="content"><div id="view"></div></div></div>
- <nav class="tabbar" aria-label="底部导航">${Object.entries(tabs).map(([k,v])=>n(k,v)).join('')}</nav></div>`
+ <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('切换外观模式','theme','theme','theme-desktop')}${iconBtn('刷新状态','refresh','refresh')}</div>
+ </div></header><div class="content"><div id="stale-banner" hidden></div><div id="view"></div></div></div>
+ <nav class="tabbar" aria-label="底部导航">${Object.entries(tabs).map(([k,v])=>t(k,v)).join('')}</nav></div>`
+}
+function renderStaleBanner(){
+ const slot=document.querySelector('#stale-banner')
+ if(!slot)return
+ if(!statusStale){slot.hidden=true;slot.replaceChildren();return}
+ slot.hidden=false
+ slot.innerHTML=`<div class="retry-banner" role="status"><div class="retry-banner-main">${icon('alert',18)}<div><strong>与管理服务连接已中断</strong><span>${lastCheck?'上次更新 '+shortTime(lastCheck)+' · 当前展示为本地快照':'状态暂不可用，请检查局域网连接后重试'}</span></div></div>${button('立即重试','refresh','refresh')}</div>`
 }
 function paint(){
  if(!app.querySelector('.layout'))shell()
@@ -249,10 +270,13 @@ function paint(){
  })
  const title=page==='editService'&&current.editing?'编辑服务':titles[page]
  document.title=title+' · 叠应同步'
- app.querySelector('.layout').classList.toggle('subpage',!root)
+ const layout=app.querySelector('.layout')
+ layout.classList.toggle('subpage',!root)
+ layout.dataset.desktopRoot=desktopRoots.has(page)?'true':'false'
  const trailLabel=trail.at(-1)?.key||group
  document.querySelector('#crumb').innerHTML=root?(page==='overview'?brand.replace('class="brand"','class="small-brand"'):''):button(`<span><span class="sr">返回</span>${titles[trailLabel]}</span>`,'back','back','back')
  document.querySelector('#title').textContent=title
+ renderStaleBanner()
  document.querySelector('#view').innerHTML=renderers[page]()
  if(page==='editService')updateServiceForm()
 }
@@ -356,8 +380,9 @@ function pair(){
 }
 function handoff(){
  const p=state.pending,held=state.held
- return stack(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',p?.rev||held?.rev||'无'],['当前版本',state.rev],['已确认版本',state.confirmed],['待核对原生变更',state.origins],['预约到期',held?fmt(held.expires):'无']])+
- (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''))+
+ const status=badge(p?(p.frozen?'已冻结':'待确认'):held?'已预约':'可用',p?(p.frozen?'bad':'warn'):held?'blue':'good')
+ return stack(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',`<span class="mono">${esc(p?.rev||held?.rev||'无')}</span>`],['当前版本',`<span class="mono">${esc(state.rev)}</span>`],['已确认版本',`<span class="mono">${esc(state.confirmed)}</span>`],['待核对原生变更',`<span class="mono">${esc(state.origins)}</span>`],['预约到期',held?fmt(held.expires):'无']])+
+ (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''),status)+
  block(line('diagnostics','查看同步日志','','filter-sync')))
 }
 const categories={all:'全部',sync:'同步',service:'转发',cert:'证书',ports:'防火墙',system:'系统'}
@@ -421,12 +446,12 @@ function feedSummary(s,versions){
  }else if(s.Checked)build='暂无可确认构建'
  const review=pending&&result==='等待管理员确认此构建'
  if(checking){label='检查中';tone='blue'}
- else if(result.includes('内容不同')){label='冲突暂停';tone='warn';reason=result}
+ else if(result.includes('内容不同')){label='冲突暂停';tone='bad';reason=result}
  else if(review){label='待批准';tone='warn'}
  else if(result==='已确认，等待拉取'){label='已批准，待拉取';tone='blue'}
  else if(result.startsWith('没有匹配'))label='无匹配构建'
  else if(result&&result!=='未发现新的获准发布构建'&&!result.startsWith('已发布 ')&&!result.startsWith('已自动发布 ')&&!result.includes('跳过重复')){
-  label='检查异常';tone='warn';reason=result
+  label='检查异常';tone='bad';reason=result
  }else if(latest.Stage==='unsigned'){label='未获授权';tone='warn'}
  else if(latest.Stage==='listed'){label='已发现';tone='blue'}
  else if(result.includes('跳过重复'))label='已跳过重复包'
@@ -434,7 +459,7 @@ function feedSummary(s,versions){
  else if(s.Checked)label='无新发布'
  const id=esc(s.ID)
  return `<article class="repo-row">
-  <div class="repo-head"><h3>${esc(s.Repo)}</h3><div class="repo-mode">${badge(s.Enabled?'启用':'停用',s.Enabled?'good':'')}${badge(s.Auto?'自动发布':'逐包确认',s.Auto?'blue':'')}</div></div>
+  <div class="repo-head"><h3>${esc(s.Repo)}</h3><div class="repo-mode">${badge(s.Enabled?'启用':'停用',s.Enabled?'good':'')}${tag(s.Auto?'自动发布':'逐包确认',s.Auto?'blue':'')}</div></div>
   <div class="repo-tools">
    ${review&&!checking?button('核对并批准','feed-approve:'+id,'','primary'):''}
    ${s.Enabled?button(checking?'检查中':'立即检查','feed-check:'+id,'','',checking):''}
@@ -443,7 +468,7 @@ function feedSummary(s,versions){
   <div class="repo-data">
    <div><small>本源最近发布</small><strong>${iosVersion(history[0])}</strong>${history.length?'<small>'+appDate(history[0].date)+'</small>':''}</div>
    <div><small>最近发现</small><strong>${build}</strong>${hint?'<small>'+esc(hint)+'</small>':''}</div>
-   <div><small>上次检查</small><strong class="repo-result ${tone}">${esc(label)}</strong><small>${appDate(s.Checked)}</small></div>
+   <div><small>上次检查</small>${badge(label,tone)}<small>${appDate(s.Checked)}</small></div>
   </div>
   ${reason?'<p class="repo-error">'+esc(reason)+'</p>':''}
  </article>`
@@ -452,7 +477,7 @@ function githubSources(a){
  const feeds=a.feeds
  if(feeds.broken)return info('无法读取 GitHub 来源','请检查私有目录和密钥，自动检查已暂停。','warn')
  const list=feeds.sources.map(s=>feedSummary(s,a.versions||[])).join('')
- return card('GitHub Actions',list||'<p>暂无来源。添加仓库后，可在这里查看检查结果和发布记录。</p>',
+ return card('GitHub Actions',list||empty('暂无 GitHub 来源','添加仓库后，可在这里查看检查结果、逐包核对或自动发布记录。','apps'),
  '<div class="repo-tools">'+iconBtn('打包与发布帮助','feed-help','about')+button('添加来源','feed-add','plus')+'</div>','repo-list')
 }
 async function feedOperation(type,id){
@@ -460,7 +485,7 @@ async function feedOperation(type,id){
  <p>启用后每 5 分钟检查一次。检查完成后本页自动刷新。最近发现仅表示已识别到运行，分支或产物名中的版本信息尚未经过 IPA 校验。</p>
  <p>逐包模式需要核对并批准。自动模式只接受可信用户首次手动触发且成功的 ios-check.yml 及对应的专用 GitHub 发布状态，普通测试不会发布。</p>
  <p>私仓分支格式为 daily-构建号-提交短码-随机码，产物为 LayoLink-版本号-构建号-unsigned。公开仓使用 daily-版本号-构建号 和 package 模式，产物为 LayoLink-unsigned。ZIP 根目录只放同名 IPA。</p>
- </div>`)
+ </div>`,'drawer')
  const s=state.apps.feeds.sources.find(item=>item.ID===id)||{}
  if(type!=='feed-add'&&!s.ID)return
  if(type==='feed-check'){
@@ -497,24 +522,24 @@ async function feedOperation(type,id){
  }
  if(type==='feed-add'||type==='feed-edit'){
   const details=s.ID?`<details><summary>检查详情</summary><p>上次成功处理 ${appDate(s.Success)}</p><p>${esc(s.Result||'暂无记录')}</p></details>`:''
-  return dialog(s.ID?'编辑来源':'添加来源',edit(s)+details)
+  return dialog(s.ID?'编辑来源':'添加来源',edit(s)+details,'drawer')
  }
- if(type==='feed-delete')return dialog('删除来源',form(s,'delete','<p>确认删除 '+esc(s.Repo)+'？已发布版本将保留。</p>','确认删除来源'))
+ if(type==='feed-delete')return dialog('删除来源',form(s,'delete','<p>确认删除 <code class="mono">'+esc(s.Repo)+'</code>？已发布版本将保留。</p>','确认删除来源'),'danger')
  if(type==='feed-approve'){
   const c=s.Candidate
   if(!c.Key||s.Approved||s.Checking)return
-  return dialog('核对并批准',form(s,'approve',`<p>${esc(s.Repo)} · 运行 #${esc(c.Run)} · ${esc(c.Name)}</p>
-    <code class="app-hash">提交 ${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code>
+  return dialog('核对并批准',form(s,'approve',`<div class="verify-box"><p class="mono">${esc(s.Repo)} · 运行 #${esc(c.Run)} · ${esc(c.Name)}</p>
+    <code class="app-hash">提交 ${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code></div>
     <input type="hidden" name="key" value="${esc(c.Key)}">`+
     field('用户更新说明（可选）','releaseNotes','text','maxlength="1000"','留空仅显示版本和构建号。')+
-    field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"')+
-    '<label class="check"><input type="checkbox" name="confirmed" required>我已核对打包用途、提交、摘要及说明，批准发布到私有源</label>','确认并拉取'))
+    field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"','请输入上方产物对应的整数构建号以防误批。')+
+    '<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>我已核对打包用途、提交、摘要及说明，批准发布到私有源</span></label>','确认并拉取'),'verify')
  }
 }
 function appHistory(a){
  const versions=a.versions||[]
  const history=versions.map(v=>`<details data-build="${esc(v.buildVersion)}"><summary><span class="history-label"><span>${iosVersion(v)} · ${databaseSize(v.size)}</span><time>${appDate(v.date)}</time></span></summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
- return card('版本历史',history||'<p>尚未发布版本</p>')
+ return card('版本历史',history||empty('尚未发布版本','上传 IPA 或通过 GitHub Actions 发布后，版本与校验摘要将记录在此。','clock'))
 }
 // Keep password fields, file inputs and open dialogs out of the refreshed DOM.
 function updateAppStatus(){
@@ -575,7 +600,7 @@ async function appOperation(op){
 
 function system(){
  return stack(block(line('apps','应用管理','叠应 · 私有更新源','apps')+line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
- block(line('security','管理安全','','security')+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost'))
+ block(line('security','管理安全','','security')+line('theme','外观模式','本次会话内切换浅色或深色','theme',tag(themeLabel()))+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost'))
 }
 function databaseSize(bytes){
  if(!Number.isFinite(bytes)||bytes<=0)return ''
@@ -598,7 +623,7 @@ function storageCard(){
  help('在绿联上如何找到数据？','<p>打开绿联 Docker，在叠应容器详情中查看存储挂载。默认查找 /data 和 /private 两行，对应的卷名通常带项目名前缀。实际位置以挂载信息为准。</p><p>更新时保留原项目和两个卷。网页导出的加密备份只包含数据库，完整备份需停服后同时备份两个卷。配置卷内含密钥，请勿共享。</p>')
 }
 function about(){
- return stack(card('叠应同步',dl([['服务版本',esc(release)],['源码提交',esc(version.slice(0,12))],['AGPL-3.0-only',/^[a-f0-9]{40}$/.test(version)?`<a href="https://github.com/chengslog/layolink-server/tree/${version}" rel="noreferrer" target="_blank">获取对应源码</a>`:'开发构建'],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',esc(state.port)]]))+storageCard())
+ return stack(card('叠应同步',dl([['服务版本',`<span class="mono">${esc(release)}</span>`],['源码提交',`<span class="mono">${esc(version.slice(0,12))}</span>`],['AGPL-3.0-only',/^[a-f0-9]{40}$/.test(version)?`<a href="https://github.com/chengslog/layolink-server/tree/${version}" rel="noreferrer" target="_blank">获取对应源码</a>`:'开发构建'],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',`<span class="mono">${esc(state.port)}</span>`]]))+storageCard())
 }
 function restore(){
  return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
@@ -618,6 +643,7 @@ const formPages=['apps','editService','confirmService','pair','config','schedule
 function setStale(){
  if(statusStale||!csrf||!state)return
  statusStale=true
+ renderStaleBanner()
  if(page==='apps')updateAppStatus()
  if(['overview','devices','device'].includes(page))repaint()
 }
@@ -634,6 +660,7 @@ async function refresh(touch=false,preserve=false){
  const changed=statusStale||JSON.stringify(data)!==JSON.stringify(state)
  lastCheck=Date.now()
  statusStale=false
+ renderStaleBanner()
  state=data
  if(!preserve){paint();return}
  if(page==='apps'){updateAppStatus();return}
@@ -675,10 +702,15 @@ if(!CSS.supports('field-sizing','content')){
   if(notes)fitNotes(notes)
  })
 }
+document.addEventListener('invalid',e=>{
+ if(e.target.matches('input,select,textarea'))e.target.setAttribute('aria-invalid','true')
+},true)
 document.addEventListener('input',e=>{
+ if(e.target.hasAttribute('aria-invalid'))e.target.removeAttribute('aria-invalid')
  if(e.target.closest('form[data-form=service]'))updateServiceForm()
 })
 document.addEventListener('change',e=>{
+ if(e.target.hasAttribute('aria-invalid'))e.target.removeAttribute('aria-invalid')
  if(e.target.matches('form[data-form=github] [name=auto]')){
   for(const group of e.target.form.querySelectorAll('[data-mode]')){
    group.hidden=group.disabled=(group.dataset.mode==='auto')!==e.target.checked
@@ -718,6 +750,13 @@ async function act(action){
  if(type.startsWith('dav-')){await davAct(type);return}
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
+ if(type==='reload'){boot();return}
+ if(type==='theme'){
+  document.documentElement.dataset.theme=themeMode()==='dark'?'light':'dark'
+  if(page==='system')paint()
+  notify('已切换为'+themeLabel()+'模式')
+  return
+ }
  if(type==='cancel'||type==='dismiss'){closeModal();return}
  if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
@@ -739,7 +778,7 @@ async function act(action){
  }
  if(type==='freeze'||type==='abandon'){
   const p=state.pending
-  confirmAction(type,type==='freeze'?'冻结写回':'解除未执行的写回',`设备「${esc(p.device)}」 · 第 ${p.rev} 版。解除已经落盘的写回会导致重复操作。`,'确认操作',`<input type="hidden" name="id" value="${p.rev}"><input type="hidden" name="request" value="${esc(p.request)}"><label class="check"><input name="confirmed" type="checkbox" required>${type==='freeze'?'已停止对应设备写回，等待人工核对。':'已核对两台桌面和原同步记录，确认该写回从未执行。'}</label>`)
+  confirmAction(type,type==='freeze'?'冻结写回':'解除未执行的写回',`设备「${esc(p.device)}」 · 第 ${p.rev} 版。解除已经落盘的写回会导致重复操作。`,'确认操作',`<input type="hidden" name="id" value="${p.rev}"><input type="hidden" name="request" value="${esc(p.request)}"><label class="check confirm-check"><input name="confirmed" type="checkbox" required><span>${type==='freeze'?'已停止对应设备写回，等待人工核对。':'已核对两台桌面和原同步记录，确认该写回从未执行。'}</span></label>`,'danger')
  }
 }
 document.addEventListener('click',async e=>{
@@ -838,7 +877,7 @@ async function boot(){
   const s=await api('session');version=(s.version||'').trim();release=serverVersion(s.release?.trim(),version);csrf=s.csrf
   if(csrf){window.history.replaceState({entry:current.id},'');await refresh(true)}
   else auth(s.claimed?'login':'claim')
- }catch(e){app.innerHTML=`<div class="empty"><h2>无法连接管理服务</h2><p>${esc(e.message)}</p><a href="/">重新连接</a></div>`}
+ }catch(e){app.innerHTML=`<section class="auth"><div class="authbox">${empty('无法连接管理服务',esc(e.message),'alert',button('重新连接','reload','refresh','primary'))}</div></section>`}
 }
 let polling=false
 async function poll(){
