@@ -496,3 +496,59 @@ form[data-form=app-upload] .primary{justify-self:end}
 form[data-form=github] fieldset{margin:0;padding:0;border:0;min-width:0}
 form[data-form=github] fieldset:not([hidden]){display:grid;gap:12px}
 form[data-form=github] legend{font-weight:600;padding:0 0 8px}
+
+/* iOS release and GitHub sources */
+.ios-release,.ios-links,.ios-meta,.repo-head,.repo-mode,.repo-tools{display:flex;align-items:center;flex-wrap:wrap}
+.ios-release{justify-content:space-between;gap:16px}
+.ios-main{min-width:0;overflow-wrap:anywhere}
+.ios-main h3{margin:10px 0 3px;font-size:20px}
+.ios-main .row{flex-wrap:wrap;gap:8px}
+.ios-number{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-weight:700;font-size:34px;line-height:1.25;letter-spacing:-.025em;margin:8px 0;font-variant-numeric:tabular-nums}
+.ios-number span{font-size:16px;letter-spacing:0;color:var(--muted);font-weight:500}
+.ios-meta{gap:4px 22px;font-size:13px;color:var(--muted)}
+.ios-meta b{font-weight:500;color:var(--text);margin-left:4px}
+.ios-links{gap:8px}
+.repo-list{padding-bottom:4px}
+.repo-list>.top{margin-bottom:6px}
+.repo-list>p{padding:8px 0 18px}
+.repo-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px 16px;padding:16px 0 18px;overflow-wrap:anywhere}
+.repo-row+.repo-row{border-top:1px solid var(--border)}
+.repo-head{gap:5px 12px;min-width:0}
+.repo-head h3{font-size:15px}
+.repo-mode,.repo-tools{gap:6px}
+.repo-tools{justify-content:flex-end}
+.repo-tools button{padding-inline:10px}
+.repo-tools button.text{padding-inline:6px}
+.repo-data{display:grid;grid-template-columns:1fr 1.3fr 1fr;grid-column:1/-1;gap:12px}
+.repo-data>div{min-width:0;display:grid;align-content:start;gap:2px}
+.repo-data strong{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.repo-result.good{color:var(--success)}
+.repo-result.blue{color:var(--link)}
+.repo-result.warn,.repo-error{color:var(--warning)}
+.repo-error{grid-column:1/-1}
+#apps-history summary{overflow-wrap:anywhere}
+@media(max-width:900px){
+ .repo-row{grid-template-columns:minmax(0,1fr);gap:12px;padding:15px 0 10px}
+ .repo-row>.repo-tools{grid-row:3;justify-content:flex-start}
+ .repo-row>.repo-tools button{padding-inline:6px}
+ .repo-row>.repo-tools .danger{margin-left:auto}
+ .repo-head{justify-content:space-between}
+ .repo-data{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .repo-data>div:last-child{grid-column:1/-1;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+ .repo-data>div:last-child small:last-child{margin-left:auto}
+ .ios-number{font-size:30px}
+ .ios-links{justify-content:space-between;width:100%}
+ .ios-links button.primary{padding-inline:10px}
+ .repo-list>.top h2{font-size:15px}
+ .repo-list>.top{flex-wrap:wrap;gap:4px}
+ .repo-tools button.icon{padding:0}
+ .repo-list>.top .repo-tools{gap:0}
+}
+@media(max-width:370px){
+ .repo-row>.repo-tools{gap:3px}
+ .repo-row>.repo-tools button{font-size:12px}
+ .repo-list>.top .repo-tools button:not(.icon){padding:6px}
+ .repo-list>.top .repo-tools button:not(.icon) svg{display:none}
+ .repo-data>div:last-child small:last-child{margin-left:0}
+ .ios-links button{font-size:12px}
+}

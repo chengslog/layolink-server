@@ -290,13 +290,14 @@ def exercise(browser, info, directory, screenshots):
                 create.locator(f'[name="{name}"]').fill(value)
             size(320, 640)
             create.locator('[type="submit"]').click()
-            expect(page.get_by_text("example/mobile · 停用", exact=True)).to_be_visible()
+            expect(page.get_by_text("example/mobile", exact=True)).to_be_visible()
             assert fake not in page.content()
-            page.get_by_text("编辑来源", exact=True).click()
+            button("编辑").click()
             expect(page.locator('[name="credential"]:visible')).to_have_value("")
-            page.get_by_text("删除来源", exact=True).click()
+            act("cancel")
+            button("删除").click()
             button("确认删除来源").click()
-            expect(page.get_by_text("example/mobile · 停用", exact=True)).to_have_count(0)
+            expect(page.get_by_text("example/mobile", exact=True)).to_have_count(0)
             field("ipa").set_input_files(directory / "demo.ipa")
             notes.fill(long_text)
             button("发布到私有源").click()
@@ -634,7 +635,7 @@ def exercise(browser, info, directory, screenshots):
     print("PASS browser: IPA upload, private source QR, session reuse, certificate, three devices, task + journal, reservation, revoke, scheduled and manual backup, restore, login, recovery, mobile, NAS port confirmation, shared TLS, DNS preview, WebDAV pin, IPv4 Web, independent firewall and history")
 
 
-def run():
+def run(exercise=exercise):
     target = os.getenv("SCREENSHOTS")
     shots = Path(target).resolve() if target else None
     if shots:

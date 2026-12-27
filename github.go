@@ -27,7 +27,11 @@ type githubFeeds struct {
 	broken    bool
 	transport http.RoundTripper
 }
+
+// Observation is transient display data, never a publication input or a vault field.
+type feedObservation struct{ Run, Version, Build, Stage, Name string }
 type githubFeed struct {
+	observation                                                 feedObservation
 	Auto                                                        bool
 	RepoID, ActorID                                             string
 	Since                                                       time.Time
@@ -53,13 +57,16 @@ func (f *githubFeeds) load(v vault) {
 func (f *githubFeeds) view() M {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	list := append([]githubFeed{}, f.sources...)
-	for i := range list {
-		list[i].Token = ""
-		list[i].Processed = nil
-		if list[i].Busy {
-			list[i].Result = "检查中，请稍后刷新"
-		}
+	type sourceView struct {
+		githubFeed
+		Checking bool
+		Latest   feedObservation
+	}
+	list := make([]sourceView, len(f.sources))
+	for i, s := range f.sources {
+		s.Token = ""
+		s.Processed = nil
+		list[i] = sourceView{s, s.Busy, s.observation}
 	}
 	return M{"broken": f.broken, "sources": list}
 }
@@ -192,6 +199,7 @@ func (c *console) startFeed(i int) {
 	}()
 }
 func (c *console) syncFeed(s *githubFeed) {
+	s.observation = feedObservation{}
 	defer func() {
 		if r := recover(); r != nil {
 			s.Result = "检查失败，请核对来源或存储空间"
@@ -225,6 +233,7 @@ func (c *console) syncFeed(s *githubFeed) {
 		return
 	}
 	candidate := api.discover()
+	s.observation = feedObservation{Run: candidate.Run, Name: candidate.Name, Stage: "artifact"}
 	if s.Approved == "" {
 		if candidate.Key == s.Last {
 			s.Candidate = ghCandidate{}

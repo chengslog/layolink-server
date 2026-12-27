@@ -180,6 +180,20 @@ func TestAppCatalog(t *testing.T) {
 	if !bytes.Equal(call(l.DownloadURL, "", nil, 200), first) || !bytes.Equal(call(app.Versions[0].Download, "", nil, 200), second) {
 		t.Fatal("download")
 	}
+	if c.apps.status()["packageReady"] != true {
+		t.Fatal("reopened legacy upload missing")
+	}
+	current := filepath.Join(dir, c.apps.app.Versions[0].Download)
+	must(os.Rename(current, current+".held"))
+	if c.apps.status()["packageReady"] != false {
+		t.Fatal("missing latest hidden by older version")
+	}
+	must(os.WriteFile(current, []byte("short"), 0600))
+	if c.apps.status()["packageReady"] != false {
+		t.Fatal("truncated latest")
+	}
+	must(os.Remove(current))
+	must(os.Rename(current+".held", current))
 	c.appAction("rotate")
 	c.appAction("disable")
 	restart()
