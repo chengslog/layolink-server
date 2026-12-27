@@ -18,6 +18,32 @@ from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
 
+def dav_navigation(browser):
+    base = "https://webdav.example.test:18443"
+    with browser.new_context(ignore_https_errors=True, http_credentials={
+        "origin": base, "username": "client", "password": "fixture-only",
+    }) as ctx:
+        page = ctx.new_page()
+        page.set_default_timeout(10000)
+        assert page.goto(base + "/").status == 200
+        for label, path in [("share", "/share/"), ("nested", "/share/%E4%B8%AD%E6%96%87%20%E7%A9%BA%E6%A0%BC/")]:
+            with page.expect_response(base + path) as nav:
+                page.get_by_role("link", name=label).click()
+            assert nav.value.status == 200
+            assert nav.value.request.header_value("sec-fetch-site") == "same-origin"
+            expect(page).to_have_title("Index")
+        assert page.goto(base + path).status == 200
+        page.route("https://outside.invalid/", lambda route: route.fulfill(
+            content_type="text/html", body=f'<a href="{base}/share/">external</a>'))
+        page.goto("https://outside.invalid/")
+        page.unroute("https://outside.invalid/")
+        with page.expect_response(base + "/share/") as blocked:
+            page.get_by_role("link", name="external").click()
+        assert blocked.value.request.header_value("sec-fetch-site") == "cross-site"
+        assert blocked.value.status == 403
+        print("PASS WebDAV authenticated directory clicks, Unicode, direct navigation and cross-site rejection")
+
+
 def exercise(browser, info, directory, screenshots):
     url = info["url"]
     password = secrets.token_urlsafe(22)
@@ -456,6 +482,7 @@ def exercise(browser, info, directory, screenshots):
     button("确认并启用").click()
     expect(page.locator("#title")).to_have_text("外网访问")
     expect(page.locator('[data-do="route:0"]')).to_contain_text("已启用",timeout=16000)
+    dav_navigation(browser)
     act("template")
     act("choose:web")
     field("name").fill("家庭相册")
@@ -655,7 +682,8 @@ def run():
             info = json.loads((path / "fixture.json").read_text())
             with sync_playwright() as p:
                 exe = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
-                with p.chromium.launch(executable_path=exe, args=["--disable-background-networking"]) as browser:
+                mapping = f"--host-resolver-rules=MAP webdav.example.test:18443 127.0.0.1:{info['port']}"
+                with p.chromium.launch(executable_path=exe, args=["--disable-background-networking", "--no-proxy-server", mapping]) as browser:
                     exercise(browser, info, path, shots)
         finally:
             (path / "stop").touch()

@@ -36,6 +36,17 @@ func fixtureWebDAV() http.Handler {
 			return
 		}
 		w.Header().Set("Set-Cookie", "upstream=private")
+		if r.Method == "GET" {
+			switch r.URL.Path {
+			case "/", "/share/", "/share/中文 空格/", "/file.html", "/download/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				if r.URL.Path == "/download/" {
+					w.Header().Set("Content-Disposition", "attachment")
+				}
+				io.WriteString(w, `<title>Index</title><a href="/share/">share</a><a href="/share/中文 空格/">nested</a><script>document.title="unsafe"</script>`)
+				return
+			}
+		}
 		h.ServeHTTP(w, r)
 	})
 }
@@ -189,6 +200,13 @@ func TestDAVRelay(t *testing.T) {
 		if method == "LOCK" && want == 200 {
 			lockToken = resp.Header.Get("Lock-Token")
 		}
+		policy := "default-src 'none'; frame-ancestors 'none'; sandbox"
+		if method == "GET" && want == 200 && in(path, "/", "/share/") {
+			policy += " allow-same-origin; base-uri 'none'"
+		}
+		if got := resp.Header.Values("Content-Security-Policy"); len(got) != 1 || got[0] != policy {
+			t.Fatalf("%s %s unexpected CSP %q", method, path, got)
+		}
 		return out
 	}
 	request("PUT", "/no-login", nil, map[string]string{"Authorization": ""}, 401)
@@ -199,6 +217,14 @@ func TestDAVRelay(t *testing.T) {
 	request("GET", "/api/session", nil, nil, 404)
 	request("GET", "/health", nil, nil, 404)
 	request("GET", "/x", nil, map[string]string{"Origin": "https://somewhere.invalid"}, 403)
+	request("GET", "/", nil, nil, 200)
+	request("GET", "/share/", nil, map[string]string{"Sec-Fetch-Site": "same-origin"}, 200)
+	request("GET", "/file.html", nil, nil, 200)
+	request("GET", "/download/", nil, nil, 200)
+	for _, method := range []string{"GET", "PUT", "DELETE", "PROPFIND"} {
+		request(method, "/share/", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}, 403)
+		request(method, "/share/", nil, map[string]string{"Origin": "null"}, 403)
+	}
 	request("MKCOL", "/files/", nil, nil, 201)
 	path := "/files/" + url.PathEscape("资料 100% #.txt")
 	blob := bytes.Repeat([]byte("transfer\x00 https://"+d.target+"/"), 70000)

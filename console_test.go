@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -349,7 +350,20 @@ func TestBrowserHost(t *testing.T) {
 	loopbackServices(admin.services, f, admin.dav.target, web.Listener.Addr().String())
 	pair, fp := localCertificate(v, "127.0.0.1")
 	srv := tlsService(admin, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, time.Minute)
-	syncSrv := tlsService(admin.services.handler(admin.withApps(s.syncHandler(log))), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, time.Minute)
+	shared := admin.services.handler(admin.withApps(s.syncHandler(log)))
+	// The browser creates the route through the console. Redirect its first
+	// dial to the same loopback NAS used for inspection, before any traffic.
+	var bindDAV sync.Once
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName == "webdav.example.test" {
+			bindDAV.Do(func() {
+				service := admin.services.active.Load().routes[r.TLS.ServerName]
+				service.dav.route.Load().transport.DialContext = loopDial(backend.Listener.Addr().String())
+			})
+		}
+		shared.ServeHTTP(w, r)
+	})
+	syncSrv := tlsService(handler, &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, time.Minute)
 	defer srv.Close()
 	defer syncSrv.Close()
 	go srv.ServeTLS(local, "", "")

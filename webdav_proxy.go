@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -174,10 +175,29 @@ func (a *davRoute) prepare(r *http.Request) bool {
 	return true
 }
 
+const davSandbox = "default-src 'none'; frame-ancestors 'none'; sandbox"
+
+// A sandbox with an opaque origin makes even an index's own links cross-site.
+// Preserve the origin only for HTML collection listings. Scripts, forms and
+// framing stay disabled, and files keep the opaque origin.
+type davIndexWriter struct{ http.ResponseWriter }
+
+func (w davIndexWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w davIndexWriter) WriteHeader(status int) {
+	h := w.Header()
+	if status == http.StatusOK && len(h.Values("Content-Type")) == 1 && len(h.Values("Content-Disposition")) == 0 && len(h.Values("Content-Range")) == 0 {
+		if media, _, err := mime.ParseMediaType(h.Get("Content-Type")); err == nil && media == "text/html" {
+			h.Set("Content-Security-Policy", davSandbox+" allow-same-origin; base-uri 'none'")
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
 func (d *davRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "private, no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
+	h.Set("Content-Security-Policy", davSandbox)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -227,6 +247,9 @@ func (d *davRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.challenge(w, r)
 			return
 		}
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/") {
+		w = davIndexWriter{w}
 	}
 	a.proxy.ServeHTTP(w, r)
 }
