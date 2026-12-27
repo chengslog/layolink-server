@@ -218,7 +218,12 @@ def exercise(browser, info, directory, shots):
             help_button.focus()
             page.keyboard.press("Enter")
             page.locator("dialog").wait_for()
-            # Item 2: bidirectional keyboard focus loop (initial h2 -> Shift+Tab -> last control; last -> Tab -> first; Esc -> opener)
+            # LayoDS v1.3: keyboard-opened dialog keeps visible heading focus outline + bidirectional Shift+Tab/Tab loop + Esc restore
+            assert page.evaluate("""() => {
+                const h2 = document.querySelector('dialog[open] h2')
+                const st = getComputedStyle(h2)
+                return document.activeElement === h2 && h2.matches(':focus-visible') && st.outlineStyle !== 'none' && parseFloat(st.outlineWidth) >= 2
+            }"""), "Keyboard-opened dialog heading missing visible focus outline"
             page.keyboard.press("Shift+Tab")
             assert page.evaluate("""() => {
                 const d = document.querySelector('dialog[open]')
@@ -240,8 +245,18 @@ def exercise(browser, info, directory, shots):
             page.keyboard.press("Escape")
             assert trigger.get_attribute("aria-expanded") == "false"
             assert trigger.evaluate("e=>document.activeElement===e")
+            # Ordinary edit dialog: pure title (0 risk dots) + Shift+Tab skips hidden/disabled fields cleanly
+            trigger.click()
+            page.locator('#menu-feed-p [data-do="feed-edit:p"]').click()
+            assert page.locator('dialog .dialog-risk-dot').count() == 0, "Ordinary edit dialog must use pure title without warning icon"
+            page.keyboard.press("Shift+Tab")
+            assert page.evaluate("document.querySelector('dialog[open]')?.contains(document.activeElement) && document.activeElement.type === 'submit'"), "Shift+Tab in edit dialog missed submit button"
+            page.keyboard.press("Escape")
+            assert not page.locator("dialog").is_visible()
+            # Danger delete dialog: risk dot present + destructive button + Shift+Tab loop
             trigger.click()
             page.locator('#menu-feed-p [data-do="feed-delete:p"]').click()
+            assert page.locator('dialog .dialog-risk-dot').count() == 1
             assert page.locator('dialog .destructive').count()==1
             page.keyboard.press("Shift+Tab")
             assert page.evaluate("document.querySelector('dialog[open]')?.contains(document.activeElement) && document.activeElement.classList.contains('destructive')"), "Shift+Tab in danger dialog missed last button"

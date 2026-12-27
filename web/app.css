@@ -1,6 +1,6 @@
 /* ==========================================================================
-   LayoLink Console — LayoDS v1.1
-   Bento Card-Shell Layout, Dual-Axis Themes, 4-Tier All-Bordered Buttons,
+   LayoLink Console — LayoDS v1.3
+   Bento Card-Shell Layout, 8-Theme Dual-Axis Tokens, 4-Tier All-Bordered Buttons,
    Strict 3-Tier Button Sizing, Centered 3-Tier Card Dialogs & More Menu
    ========================================================================== */
 
@@ -72,7 +72,7 @@ code {
 }
 
 /* Focus accessibility */
-:where(button, summary, a, input, select, textarea):focus-visible {
+:where(button, summary, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2.5px solid var(--ds-focus-outline);
   outline-offset: 2px;
 }
@@ -772,7 +772,7 @@ label > small {
   line-height: 1.5;
 }
 
-input, select, .app-upload-notes {
+input, select, textarea, .app-upload-notes {
   display: block;
   min-width: 0;
   width: 100%;
@@ -788,8 +788,8 @@ input, select, .app-upload-notes {
   font-weight: var(--ds-weight-regular);
   transition: border-color var(--ds-duration-fast) var(--ds-ease), box-shadow var(--ds-duration-fast) var(--ds-ease);
 }
-input:hover, select:hover, .app-upload-notes:hover { border-color: var(--ds-ink-muted); }
-input:focus, select:focus, .app-upload-notes:focus {
+input:hover, select:hover, textarea:hover, .app-upload-notes:hover { border-color: var(--ds-ink-muted); }
+input:focus, select:focus, textarea:focus, .app-upload-notes:focus {
   outline: none;
   border-color: var(--ds-focus-outline);
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
@@ -833,7 +833,7 @@ input[type="file"]::file-selector-button {
   margin: 0 10px 0 0;
   padding: 0 var(--ds-btn-md-px);
   border: 0;
-  border-right: 1px solid var(--ds-border-control);
+  border-right: 1px solid var(--ds-border-input);
   background: var(--ds-bg-subtle);
   color: var(--ds-ink-primary);
   font: inherit;
@@ -1051,7 +1051,12 @@ dialog > .dialog-head h2 {
   min-width: 0;
   font-size: 17px;
 }
-dialog > .dialog-head h2:focus { outline: none; }
+dialog > .dialog-head h2:focus:not(:focus-visible) { outline: none; }
+dialog > .dialog-head h2:focus-visible {
+  outline: 2.5px solid var(--ds-focus-outline);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 dialog .dialog-head .control { flex: none; margin: 0; }
 
 dialog > .dialog-form {

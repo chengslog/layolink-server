@@ -226,7 +226,7 @@ function auth(mode){
 }
 let modalTrigger=null
 function modalTabbables(){
- return [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+ return [...modal.querySelectorAll('button:not(:disabled):not([aria-disabled="true"]), [href], input:not(:disabled):not([type="hidden"]):not([aria-disabled="true"]), select:not(:disabled):not([aria-disabled="true"]), textarea:not(:disabled):not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])')]
   .filter(el=>el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden')
 }
 function closeModal(restoreFocus=false){
@@ -800,7 +800,7 @@ function appearanceCard(){
  const choice=(label,action,pressed,lead,trail='')=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span>${trail}</button>`
  const checkMark=`<span class="theme-check" aria-hidden="true">${icon('check',14)}</span>`
  return card('外观与主题',`<div class="theme-prefs">
-  <div class="theme-pref-row theme-accent-row"><div class="theme-pref-label"><b>主题色（8 套）</b><small>本次会话内生效，不写入本地存储 · 与 LayoDS v1.2 同源</small></div>
+  <div class="theme-pref-row theme-accent-row"><div class="theme-pref-label"><b>主题色（8 套）</b><small>本次会话内生效，不写入本地存储 · 基于 LayoDS v1.3</small></div>
    <div class="theme-swatch-grid">${ACCENTS.map(a=>choice(a.label,'accent-'+a.id,curAccent===a.id,`<span class="swatch-dot ${a.id}" aria-hidden="true"></span>`,checkMark)).join('')}</div></div>
   <div class="theme-pref-row"><div class="theme-pref-label"><b>外观模式</b><small>支持浅色与深色高对比度切换</small></div>
    <div class="theme-choices">${choice('浅色','theme-light',curTheme==='light',icon('sun',15))}${choice('深色','theme-dark',curTheme==='dark',icon('moon',15))}</div></div>

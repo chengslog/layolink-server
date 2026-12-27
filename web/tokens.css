@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LayoDS v1.2 — Personal Design System Tokens (Business-Agnostic Layer)
+   LayoDS v1.3 — Personal Design System Tokens (Business-Agnostic Layer)
    Three-tier token architecture with orthogonal dual-axis themes:
      Axis 1: data-theme="light" | "dark" | "auto"   (default: "light")
      Axis 2: data-accent="mono" | "cobalt" | "nordic" | "forest" |
@@ -10,7 +10,8 @@
    2. Semantic Tokens   (--ds-bg-*, --ds-ink-*, --ds-border-*, --ds-accent-*, --ds-status-*)
    3. Component Tokens  (--ds-rail-*, --ds-shell-*, --ds-btn-lg/md/sm-*, --ds-modal-s/m/l)
 
-   All 8 themes x 2 modes = 16 semantic combinations are WCAG 2.1 AA (>= 4.5:1) verified.
+   All 8 themes x 2 modes = 16 semantic combinations pass 336 WCAG 2.1 AA checks
+   (256 static + 80 interactive/placeholder >= 4.5:1) and 16 --ds-border-input >= 3.0:1.
    Single source of truth synchronized with tokens/tokens.json.
    ========================================================================== */
 

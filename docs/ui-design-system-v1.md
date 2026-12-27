@@ -1,10 +1,9 @@
-# 叠应同步前端设计系统规范与改版交付文档（LayoDS v1.2）
+# 叠应同步前端设计系统接入与验收说明（LayoDS v1.3）
 
-- **项目**：`layolink-server` 管理后台（覆盖全站 27 个页面入口：3 个认证页 + 24 个控制台路由）
-- **隔离分支**：`chengslog/ui-design-system-v1`（基于 v1 基线 `064668b` → v1.1 `5a20ed4` 演进至 v1.2）
-- **同源设计系统仓库**：[`chengslog/layolink-design-system`](https://github.com/chengslog/layolink-design-system)（`LayoDS v1.2`），`web/tokens.css` 与独立仓库 `tokens/tokens.css` 逐字节完全同源。
-- **品牌锚点**：严格沿用 `BRAND.md` 锁定之纯黑白几何网络 `L` 矢量标识（`web/logo-horizontal.svg`、`web/logo-vertical.svg`，SHA-256 校验与 `TestApprovedArtwork` 完全保持不变），零外部 CDN、零 `localStorage`/`sessionStorage` 写入。
-- **核心目标**：在 v1.1 悬浮 Bento 壳层、全有框按钮、3 档尺寸、单行上限与居中弹层规范基础上，同步升级至 **LayoDS v1.2 全套 8 主题 × 浅/深（16 组语义主题）**。
+- **项目**：`layolink-server` 管理后台（覆盖全站 27 个页面入口：3 个认证页 + 24 个控制台路由；**注意**：`LayoDS v1.3` 仅指前端设计系统版本，叠应同步服务端自身软件版本号与发布机制完全保持不变）
+- **隔离分支**：`chengslog/ui-design-system-v1`（基于 `main` `99d742b` 演进，仅同步运行时所需的 `web/tokens.css` 与组件交互实现，零外部运行时或构建依赖）
+- **品牌锚点**：严格沿用 `BRAND.md` 锁定之纯黑白几何网络 `L` 矢量标识（`web/logo-horizontal.svg`、`web/logo-vertical.svg`，SHA-256 校验与 `TestApprovedArtwork` 完全保持不变），零外部 CDN、零 `localStorage`/`sessionStorage` 写入，默认主题保持极简墨黑（`data-accent="mono"`）。
+- **核心目标**：在悬浮 Bento 壳层、4 级全有框按钮、3 档按钮尺寸、单行 `≤ 2` 按钮与居中弹层基础上，完整对齐 **LayoDS v1.3** 的 8 套主题（16 组语义配色、336 组 WCAG 2.1 AA + 16 组独立 `--ds-border-input`）、选中态分层与键盘弹窗标题焦点黑框 + 双向焦点闭环。
 
 ---
 
@@ -21,9 +20,9 @@
 
 ---
 
-## 二、基础视觉变量与 8 套主题体系（`web/tokens.css` · 与 LayoDS v1.2 同源）
+## 二、基础视觉变量与 8 套主题体系（`web/tokens.css` · 基于 LayoDS v1.3）
 
-`web/tokens.css` 与独立仓库 `chengslog/layolink-design-system/tokens/tokens.css` 保持 100% 逐字节同步，采用 **Primitive（原语层）→ Semantic（语义层）→ Component（组件层）** 三层解耦架构，完整支持 `data-theme="light" | "dark" | "auto"` × **8 套主题色** 共 **16 组语义主题**（默认 `<html data-theme="light" data-accent="mono">`）：
+`web/tokens.css` 同步自 LayoDS v1.3.0 运行时变量，采用 **Primitive（原语层）→ Semantic（语义层）→ Component（组件层）** 三层解耦架构，完整支持 `data-theme="light" | "dark" | "auto"` × **8 套主题色** 共 **16 组语义主题**（默认 `<html data-theme="light" data-accent="mono">`）：
 
 | 标识 | 中文名 | 英文名 | 浅色（画布 / 卡片 / 主强调） | 深色（画布 / 卡片 / 主强调） | 16 项最低对比度 |
 |---|---|---|---|---|---:|
@@ -36,12 +35,11 @@
 | **`crimson`** | 深绯暗红 | Crimson Ink | `#f7f5f6` / `#ffffff` / `#9f1239` | `#120c0f` / `#1b1216` / `#be123c` | **5.21 : 1** |
 | **`titanium`** | 钛金香槟 | Titanium Sand | `#f5f4f0` / `#ffffff` / `#714f14` | `#0f0e0c` / `#181612` / `#e8d5a8` | **4.83 : 1** |
 
-- **全交互态对比度与独立输入边框（与 LayoDS v1.2 同步）**：除 `crimson` 外 7 套深色实心危险按钮 `:hover` 统一为 `#ca2020`（`5.62:1`），7 套浅色常规危险 `:active` 文字为 `#aa1818`（`5.09:1`），`cobalt/nordic/forest` 浅色占位符微调至 `4.98–5.16:1`；表单输入控件使用独立 `--ds-border-input`（全部 16 组 `3.15–3.19:1`），保留次按钮与分隔线的轻盈描边。
-- **选中态分层与弹窗键盘焦点闭环**：系统设置 8 套主题选择网格选中项采用主题色描边 + 柔和底色 + 勾号（`✓`），浅/深两项分段切换采用高对比实底反色（不加勾），侧栏导航与底栏不加勾；全站居中弹窗补齐首尾双向 `Shift+Tab` / `Tab` 焦点闭环与 `Esc` 可靠回焦原触发按钮。
+- **全交互态对比度与独立输入边框（LayoDS v1.3）**：全部 16 组主题的 **336 组 WCAG 2.1 AA（256 静态 + 80 交互/占位）均 ≥ 4.5:1**（7 套深色实心危险 `:hover` `#ca2020` `5.62:1`、7 套浅色常规危险 `:active` `#aa1818` `5.09:1`、`cobalt/nordic/forest` 浅色占位字 `4.98–5.16:1`）；全部表单输入控件（`input` / `select` / `textarea` / 文件框）使用独立 `--ds-border-input`（16 组 `3.15–3.19:1`），保留次按钮与分隔线的轻盈描边。
+- **选中态分层与键盘弹窗焦点闭环**：系统设置 8 套主题选择网格选中项采用主题色描边 + 柔和底色 + 勾号（`✓`），浅/深两项分段切换采用高对比实底反色（不加勾），侧栏导航与底栏不加勾；全站居中弹窗保留键盘打开时的标题焦点黑框（`h2[tabindex="-1"]:focus-visible`，鼠标点击保持无多余黑框），补齐首尾双向 `Shift+Tab` / `Tab` 焦点闭环（跳过隐藏/禁用控件）与 `Esc` 可靠回焦原触发按钮。
 - **Crimson 危险态隔离**：在 `crimson` 主题下，危险按钮与危险实底特意偏转至暖朱红橙（`#c92a00` / `#b32400` / `#ff9f76`），与深酒红主强调（`#9f1239` / `#be123c`）在色相与风险图标语义上清晰区分。
 - **黑白几何 `L` Logo 深色反白**：所有深色组合自动应用 `--ds-logo-filter: invert(1) brightness(0.95)`，零改 SVG 源码。
 - **纯内存会话级切换**：严禁写入 `localStorage` / `sessionStorage`；桌面顶栏右侧提供紧凑「8 色主题色点浮层菜单（`#menu-accent`）」+「月亮/太阳外观切换（浅色显月亮、深色显太阳）」快捷入口；**系统设置 -> 外观与主题** 卡片整齐展示全部 8 套主题色（桌面 4×2 / 移动 2×4，触控 `≥ 44px`）及浅/深外观切换。
-- **全部 16 组主题 × 16 语义对（256 / 256）WCAG 2.1 AA 对比度全部达标**，详见独立仓库 `docs/SPEC.md` 与 `scripts/audit.py`。
 
 ---
 
@@ -95,11 +93,12 @@
 ## 五、改动清单、CI 测试脚本适配与全量验证结果
 
 ### 5.1 本次改动文件清单（仅隔离分支 `chengslog/ui-design-system-v1`）
-- `web/tokens.css`：与独立仓库 `chengslog/layolink-design-system/tokens/tokens.css`（LayoDS v1.2）逐字节同步，完整内置 8 套主题 × 浅/深（16 组语义主题）+ `auto` 系统暗黑适配。
+- `web/tokens.css`：对齐 LayoDS v1.3.0 运行时变量（8 套主题 × 浅/深共 16 组语义主题 + 336 组 WCAG AA + 16 组 `--ds-border-input` + `auto` 系统暗黑适配）。
 - `web/index.html`：默认 `<html lang="zh-CN" data-theme="light" data-accent="mono">`（极简墨黑浅色）。
-- `web/app.css`：悬浮卡片式 Bento 桌面壳层、顶栏防漏字遮罩、4 级全有框按钮、3 档零杂散按钮尺寸、`···` 溢出菜单、居中 S/M/L 三段式弹窗、桌面顶栏 8 色紧凑选择浮层及系统设置 8 套主题色响应式网格（桌面 4×2 / 移动 2×4）。
-- `web/app.js`、`web/ports.js`、`web/services.js`、`web/webdav.js`、`web/backups.js`：实现 8 套主题纯内存会话级切换（顶栏色点浮层 + 系统设置 8 色卡）、动态月亮/太阳图标联动、`moreMenu()` 与居中三档弹窗。
-- `docs/ui-design-system-v1.md`：更新为与 LayoDS v1.2（8 主题 / 16 组语义主题）同步的规范文档。
+- `web/app.css`：悬浮卡片式 Bento 桌面壳层、顶栏防漏字遮罩、4 级全有框按钮、3 档零杂散按钮尺寸、`···` 溢出菜单、居中 S/M/L 三段式弹窗、键盘打开弹窗标题焦点黑框（`h2:focus-visible`）、独立 `--ds-border-input` 表单边框、桌面顶栏 8 色紧凑选择浮层及系统设置 8 套主题色选中态分层网格。
+- `web/app.js`、`web/ports.js`、`web/services.js`、`web/webdav.js`、`web/backups.js`：实现 8 套主题纯内存会话级切换、动态月亮/太阳图标联动、`moreMenu()`、居中三档弹窗与双向 `Shift+Tab`/`Tab`/`Esc` 焦点闭环。
+- `ci/controls_browser.py`、`ci/apps_dashboard.py`、`ci/browser.py`：同步 LayoDS v1.3 真实服务端自动化验收（含 276 组控件矩阵、弹窗键盘标题焦点黑框、双向焦点闭环、纯标题编辑弹窗、输入边框独立性与选中态分层）。
+- `docs/ui-design-system-v1.md`：更新为叠应同步自身的 LayoDS v1.3 接入与实测记录。
 
 ### 5.2 自动化测试脚本适配明细
 - `ci/browser.py`：更新默认断言以匹配 v1.1 规范（侧栏卡片宽 `232px` 与 `12px` 圆角、顶栏卡片 `12px` 圆角、默认 `mono-light` 画布 `rgb(246, 246, 247)` 与主按钮 `rgb(17, 24, 39)`）；适配应用管理来源行「编辑」「删除」及定时备份「停用定时备份」改为先点击 `···` 按钮展开 `[role="menu"]` 再点选对应菜单项。
