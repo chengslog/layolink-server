@@ -94,6 +94,32 @@ def version_position(page, area):
     }""", area)
 
 
+def dashboard_check(page):
+    page.set_viewport_size({"width": 1366, "height": 900})
+    page.locator('aside [data-do="apps"]').click()
+    expect(page.locator("#title")).to_have_text("应用管理")
+    expect(page.locator(".ios-release")).to_contain_text("尚未发布 iOS 版本")
+    expect(page.locator(".repo-list")).to_contain_text("暂无来源")
+    expect(page.locator("form[data-form=app-upload] input[type=file]")).to_be_visible()
+    for width in (1366, 390, 320):
+        page.set_viewport_size({"width": width, "height": 800})
+        add = page.locator('.repo-list button.control[data-do="feed-add"]')
+        expect(add).to_be_visible()
+        assert add.evaluate("""el => {
+            const r = el.getBoundingClientRect()
+            return r.height >= (innerWidth <= 760 ? 44 : 38) &&
+                getComputedStyle(el).borderTopStyle === 'solid' &&
+                document.documentElement.scrollWidth <= innerWidth
+        }""")
+        add.click()
+        page.locator('dialog .dialog-actions [data-do="dismiss"]').click()
+        expect(page.locator("dialog")).not_to_be_visible()
+    page.set_viewport_size({"width": 1366, "height": 900})
+    page.locator('aside [data-nav="overview"]').click()
+    expect(page.locator("#title")).to_have_text("概览")
+    print("PASS embedded iOS dashboard, repo controls, upload and dialog cancellation at 1366/390/320")
+
+
 def version_navigation(page, url):
     for width, height in ((1280, 760), (820, 550)):
         page.set_viewport_size({"width": width, "height": height})
@@ -169,6 +195,7 @@ def console_check(container, *, mapped_dav=False, managed=False):
         expect(recovery).to_have_count(0)
         expect(page.locator("#title")).to_have_text("概览")
         if managed:
+            dashboard_check(page)
             version_navigation(page, url)
         # The historical verification-only image predates the overview footer.
         if os.environ["IMAGE_REVISION"] == os.environ["GITHUB_SHA"]:

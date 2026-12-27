@@ -99,9 +99,14 @@ const password=()=>field('管理密码','password','password','required maxlengt
 const newPass=(label,name)=>field(label,name,'password','required minlength="12" maxlength="256" autocomplete="new-password" placeholder="至少 12 个字符"')
 const repeatPass=()=>field('再次输入密码','repeat','password','required autocomplete="new-password"')
 const errorBox='<p class="error" role="alert" hidden></p>'
-const button=(label,action,ico='',cls='')=>`<button type="button" class="${cls}" data-do="${action}">${ico?icon(ico,17):''}${label}</button>`
+// Navigation rows and switches have their own semantics and layout.
+const button=(label,action,ico='',cls='',checking=false)=>{
+ const risk=/^(?:service-off:|port-forget:|app-rotate$|app-disable$)/.test(action)
+ const glyph=ico||({'feed-edit':'edit','feed-delete':'trash','feed-check':'refresh','app-rotate':'refresh'}[action.split(':')[0]]||'')
+ return `<button type="button" class="control ${cls}${risk?' danger':''}" data-do="${action}"${checking?' disabled aria-busy="true"':''}>${glyph?icon(glyph,17):''}<span class="control-label">${label}</span></button>`
+}
 const badge=(text,kind='')=>`<span class="badge ${kind}">${esc(text)}</span>`
-const primary=label=>`${errorBox}<button type="submit" class="primary">${label}</button>`
+const primary=label=>`${errorBox}<button type="submit" class="primary control">${label}</button>`
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
 const releaseText=()=>'叠应同步 '+release
 const releaseLabel=()=>`<small class="release-label">${esc(releaseText())}</small>`
@@ -119,6 +124,16 @@ modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
 function dialog(title,content){
  closeModal()
  modal.innerHTML=`<div class="top"><h2>${title}</h2>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
+ const form=modal.querySelector('form')
+ if(form){
+  const submit=form.querySelector('[type=submit]')
+  const op=form.elements.namedItem('operation')?.value
+  const destructive=['delete','remove','disable','rotate','close','forget'].includes(op)||
+   ['revoke','abandon','freeze'].includes(form.dataset.form)||(form.dataset.form==='apps'&&op==='publisher'&&state.apps.publishing)
+  if(destructive)submit.classList.add('destructive')
+  submit.insertAdjacentHTML('beforebegin',`<div class="dialog-actions">${button('取消','dismiss')}</div>`)
+  submit.previousElementSibling.append(submit)
+ }
  modal.setAttribute('aria-label',title)
  modal.showModal()
  modal.scrollTop=0
@@ -365,13 +380,110 @@ function diagnostics(){
  return (currentIssues.length?card('当前事项',issueRows(currentIssues)):block(`<div class="line static">${tile('pulse','good')}<span><b>暂无待处理问题</b><small>以下日志包含本次启动以来的历史记录。</small></span></div>`))+
  card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
 }
-function githubSources(feeds){
+const checkingFeeds=new Set()
+const appDate=value=>{
+ const d=new Date(value)
+ if(!value||isNaN(d)||d.getFullYear()<2000)return '暂无记录'
+ const two=n=>String(n).padStart(2,'0')
+ return `${d.getFullYear()}/${two(d.getMonth()+1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+const iosVersion=v=>v?.version&&v.buildVersion?esc(v.version)+' ('+esc(v.buildVersion)+')':'暂无记录'
+const appOrigin=v=>v.origin?.split(' · ')[0]||'手动上传或原发布接口'
+function privateRelease(a){
+ const v=a.versions?.[0],ready=v&&a.packageReady&&state.certificate.ready
+ const status=statusStale?badge('状态待刷新','warn'):!v?badge('未发布'):ready?badge('已发布','good'):badge(a.packageReady?'证书未就绪':'安装包不可用','warn')
+ const data=v?`${ready?`<div class="ios-number">${esc(v.version)} <span>构建 ${esc(v.buildVersion)}</span></div>`:`<h3>当前源版本不可用</h3><p>最新发布记录　${iosVersion(v)}</p>`}
+  <div class="ios-meta"><span>来源 <b>${esc(appOrigin(v))}</b></span><span>发布于 <b>${appDate(v.date)}</b></span></div>`:'<h3>尚未发布 iOS 版本</h3><p>添加 GitHub 来源或手动上传 IPA，发布后即可在手机上添加私有源。</p>'
+ const links=(ready?button('查看源链接与二维码','app-link','copy','primary'):'')+(v?button('撤销旧链接','app-rotate','','text'):'')
+ return `<section class="card ios-release"><div class="ios-main"><div class="row"><h2>叠应 · iOS 私有源</h2>${status}</div>${data}
+ ${v&&!ready?'<p>'+(a.packageReady?'请先检查同步域名和 HTTPS 证书。':'这是源目录中的最新记录，请检查安装包文件及权限。')+'</p>':''}</div>
+ ${links?'<div class="ios-links">'+links+'</div>':''}</section>`
+}
+function feedSummary(s,versions){
+ const history=versions.filter(v=>v.origin?.split(' · ')[0].toLowerCase()===s.Repo.toLowerCase())
+ const latest=s.Latest||{},c=s.Candidate||{},result=s.Result||''
+ const run=latest.Run||(!s.Auto&&c.Run)
+ const published=run&&history.find(v=>v.origin.split(' · ')[1]==='#'+run)
+ const checking=s.Checking||checkingFeeds.has(s.ID)
+ const pending=!s.Auto&&c.Key&&!s.Approved&&s.Enabled
+ let build='暂无记录',hint='',label='未检查',tone='',reason=''
+ if(published){
+  build=iosVersion(published)
+  hint='已发布 · #'+run
+ }else if(s.Auto&&run){
+  build=latest.Build?(latest.Version?esc(latest.Version)+' ('+esc(latest.Build)+')':'构建 '+esc(latest.Build)):'版本未核验'
+  hint=(latest.Stage==='matched'?'产物标注':'分支标注')+' · #'+run
+ }else if(c.Key||latest.Name){
+  const name=latest.Name||c.Name
+  const named=/^LayoLink-([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)-unsigned$/.exec(name)
+  build=named?named[1]+' ('+named[2]+')':'运行 #'+esc(run)
+  hint=named?'产物标注 · #'+run:name
+ }else if(s.Checked)build='暂无可确认构建'
+ const review=pending&&result==='等待管理员确认此构建'
+ if(checking){label='检查中';tone='blue'}
+ else if(result.includes('内容不同')){label='冲突暂停';tone='warn';reason=result}
+ else if(review){label='待批准';tone='warn'}
+ else if(result==='已确认，等待拉取'){label='已批准，待拉取';tone='blue'}
+ else if(result.startsWith('没有匹配'))label='无匹配构建'
+ else if(result&&result!=='未发现新的获准发布构建'&&!result.startsWith('已发布 ')&&!result.startsWith('已自动发布 ')&&!result.includes('跳过重复')){
+  label='检查异常';tone='warn';reason=result
+ }else if(latest.Stage==='unsigned'){label='未获授权';tone='warn'}
+ else if(latest.Stage==='listed'){label='已发现';tone='blue'}
+ else if(result.includes('跳过重复'))label='已跳过重复包'
+ else if(published||/^已(自动)?发布 /.test(result)&&history.length){label='已发布';tone='good'}
+ else if(s.Checked)label='无新发布'
+ const id=esc(s.ID)
+ return `<article class="repo-row">
+  <div class="repo-head"><h3>${esc(s.Repo)}</h3><div class="repo-mode">${badge(s.Enabled?'启用':'停用',s.Enabled?'good':'')}${badge(s.Auto?'自动发布':'逐包确认',s.Auto?'blue':'')}</div></div>
+  <div class="repo-tools">
+   ${review&&!checking?button('核对并批准','feed-approve:'+id,'','primary'):''}
+   ${s.Enabled?button(checking?'检查中':'立即检查','feed-check:'+id,'','',checking):''}
+   ${button('编辑','feed-edit:'+id,'','text')}${button('删除','feed-delete:'+id,'','text danger')}
+  </div>
+  <div class="repo-data">
+   <div><small>本源最近发布</small><strong>${iosVersion(history[0])}</strong>${history.length?'<small>'+appDate(history[0].date)+'</small>':''}</div>
+   <div><small>最近发现</small><strong>${build}</strong>${hint?'<small>'+esc(hint)+'</small>':''}</div>
+   <div><small>上次检查</small><strong class="repo-result ${tone}">${esc(label)}</strong><small>${appDate(s.Checked)}</small></div>
+  </div>
+  ${reason?'<p class="repo-error">'+esc(reason)+'</p>':''}
+ </article>`
+}
+function githubSources(a){
+ const feeds=a.feeds
  if(feeds.broken)return info('无法读取 GitHub 来源','请检查私有目录和密钥，自动检查已暂停。','warn')
+ const list=feeds.sources.map(s=>feedSummary(s,a.versions||[])).join('')
+ return card('GitHub Actions',list||'<p>暂无来源。添加仓库后，可在这里查看检查结果和发布记录。</p>',
+ '<div class="repo-tools">'+iconBtn('打包与发布帮助','feed-help','about')+button('添加来源','feed-add','plus')+'</div>','repo-list')
+}
+async function feedOperation(type,id){
+ if(type==='feed-help')return dialog('打包与发布帮助',`<div class="app-guide">
+ <p>启用后每 5 分钟检查一次。检查完成后本页自动刷新。最近发现仅表示已识别到运行，分支或产物名中的版本信息尚未经过 IPA 校验。</p>
+ <p>逐包模式需要核对并批准。自动模式只接受可信用户首次手动触发且成功的 ios-check.yml 及对应的专用 GitHub 发布状态，普通测试不会发布。</p>
+ <p>私仓分支格式为 daily-构建号-提交短码-随机码，产物为 LayoLink-版本号-构建号-unsigned。公开仓使用 daily-版本号-构建号 和 package 模式，产物为 LayoLink-unsigned。ZIP 根目录只放同名 IPA。</p>
+ </div>`)
+ const s=state.apps.feeds.sources.find(item=>item.ID===id)||{}
+ if(type!=='feed-add'&&!s.ID)return
+ if(type==='feed-check'){
+  if(s.Checking||checkingFeeds.has(id)||!s.Enabled)return
+  const started=Date.now()
+  checkingFeeds.add(id)
+  updateAppStatus()
+  const session=csrf
+  try{
+   await api('github',{operation:'check',id})
+   if(csrf===session&&page==='apps')await refresh(false,true)
+  }finally{
+   await new Promise(resolve=>setTimeout(resolve,Math.max(0,800-(Date.now()-started))))
+   checkingFeeds.delete(id)
+   if(csrf===session&&page==='apps')updateAppStatus()
+  }
+  return
+ }
  const form=(s,op,body,label)=>`<form data-form="github"><input type="hidden" name="id" value="${esc(s.ID)}"><input type="hidden" name="operation" value="${op}">${body}${primary(label)}</form>`
  const edit=s=>{
   const input=(label,name,key,help='',required=true)=>field(label,name,'text',`value="${esc(s[key])}" ${required?'required':''}`,help)
   return form(s,'save',input('仓库','repo','Repo','owner/repo')+input('可信工作流 ID','workflow','Workflow','数字编号')+
-   `<label><input type="checkbox" name="auto" ${s.Auto?'checked':''}>按 GitHub 发布信号自动发布</label>
+   `<label class="check"><input type="checkbox" name="auto" ${s.Auto?'checked':''}>按 GitHub 发布信号自动发布</label>
    <fieldset data-mode="manual" ${s.Auto?'hidden disabled':''}><legend>逐包确认（默认）</legend>
     ${input('分支','branch','Branch','精确名称，可使用临时打包分支')}${input('产物名','artifact','Artifact','精确名称或以 * 结尾的前缀')}${input('指定运行编号（可选）','run','RunFilter','留空检查最新成功的手动运行',false)}
    </fieldset>
@@ -381,45 +493,65 @@ function githubSources(feeds){
     <details><summary>发布信号约定</summary><p>打包完成后，在完整提交上写入 success 提交状态。上下文使用下列格式，说明填写 ZIP 的 sha256:摘要，可追加「 | 用户说明」。缺少信号不会发布。</p><code class="app-hash">layolink/publish-ipa/v1/&lt;run&gt;/1/&lt;产物 ID&gt;/&lt;完整 SHA&gt;</code></details>
    </fieldset>`+
    field('单仓库精细令牌','credential','password','autocomplete="new-password" '+(s.ID?'':'required'),(s.ID?'留空沿用，切换仓库须重新填写。保存会清除待发布确认。':'')+'仅授权本仓库 Actions 读取和默认元数据读取，自动模式另需 Commit statuses 读取。')+
-   `<label><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
+   `<label class="check"><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
  }
- const date=v=>v?new Date(v).toLocaleString():'暂无'
- const row=s=>{
+ if(type==='feed-add'||type==='feed-edit'){
+  const details=s.ID?`<details><summary>检查详情</summary><p>上次成功处理 ${appDate(s.Success)}</p><p>${esc(s.Result||'暂无记录')}</p></details>`:''
+  return dialog(s.ID?'编辑来源':'添加来源',edit(s)+details)
+ }
+ if(type==='feed-delete')return dialog('删除来源',form(s,'delete','<p>确认删除 '+esc(s.Repo)+'？已发布版本将保留。</p>','确认删除来源'))
+ if(type==='feed-approve'){
   const c=s.Candidate
-  const approve=c.Key&&!s.Approved?form(s,'approve',`<input type="hidden" name="key" value="${esc(c.Key)}">`+
-   field('用户更新说明（可选）','releaseNotes','text','maxlength="1000"','留空仅显示版本和构建号。')+
-   field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"')+
-   '<label><input type="checkbox" name="confirmed" required>我已核对打包用途、提交、摘要及说明，批准将此构建发布到私有源</label>','确认并拉取'):''
-  return `<details open><summary class="app-hash">${esc(s.Repo)} · ${s.Enabled?'启用':'停用'}</summary>
-   <p>${esc(s.Result||'尚未检查')}</p><small>上次检查 ${date(s.Checked)} · 上次成功 ${date(s.Success)}</small>
-   <p class="app-hash">${s.Auto?"自动发布 · 可信用户 "+esc(s.ActorID):"逐包确认 · "+esc(s.Branch)} · 工作流 ${esc(s.Workflow)} · ${esc(s.Artifact)}</p>
-   ${s.Enabled?form(s,'check','','立即检查'):''}
-   ${c.Key?`<p class="app-hash">运行 #${esc(c.Run)} · ${esc(c.Name)}</p><code class="app-hash">${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code>
-   ${s.Approved?'<p>已确认，等待拉取。重新保存来源可撤销。</p>':approve}`:''}
-   <details><summary>编辑来源</summary>${edit(s)}</details>
-   <details><summary>删除来源</summary>${form(s,'delete','<p>保留已发布的版本。</p>','确认删除来源')}</details></details>`
+  if(!c.Key||s.Approved||s.Checking)return
+  return dialog('核对并批准',form(s,'approve',`<p>${esc(s.Repo)} · 运行 #${esc(c.Run)} · ${esc(c.Name)}</p>
+    <code class="app-hash">提交 ${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code>
+    <input type="hidden" name="key" value="${esc(c.Key)}">`+
+    field('用户更新说明（可选）','releaseNotes','text','maxlength="1000"','留空仅显示版本和构建号。')+
+    field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"')+
+    '<label class="check"><input type="checkbox" name="confirmed" required>我已核对打包用途、提交、摘要及说明，批准发布到私有源</label>','确认并拉取'))
  }
- return '<p>NAS 每 5 分钟检查一次。仅检查首次手动触发且成功的运行，默认逐包确认。自动模式仅接受可信用户的专用发布信号。检查结束后点「刷新结果」。</p>'+button('刷新结果','feed-refresh')+feeds.sources.map(row).join('')+'<details><summary>添加来源</summary>'+edit({})+'</details>'
+}
+function appHistory(a){
+ const versions=a.versions||[]
+ const history=versions.map(v=>`<details data-build="${esc(v.buildVersion)}"><summary><span class="history-label"><span>${iosVersion(v)} · ${databaseSize(v.size)}</span><time>${appDate(v.date)}</time></span></summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
+ return card('版本历史',history||'<p>尚未发布版本</p>')
+}
+// Keep password fields, file inputs and open dialogs out of the refreshed DOM.
+function updateAppStatus(){
+ const target=document.getElementById('apps-live')
+ if(!target||!state?.apps)return
+ const a=state.apps
+ const markup=privateRelease(a)+githubSources(a)
+ if(target._markup!==markup){
+  const focus=target.contains(document.activeElement)&&document.activeElement.dataset.do
+  target.innerHTML=markup
+  target._markup=markup
+  if(focus)[...target.querySelectorAll('[data-do]')].find(b=>b.dataset.do===focus)?.focus({preventScroll:true})
+ }
+ const history=document.getElementById('apps-history')
+ const html=appHistory(a)
+ if(history._markup!==html){
+  const expanded=[...history.querySelectorAll('details[open]')].map(d=>d.dataset.build)
+  history.innerHTML=html
+  history._markup=html
+  for(const d of history.querySelectorAll('details'))d.open=expanded.includes(d.dataset.build)
+ }
 }
 function appManagement(){
- const a=state.apps, versions=a.versions||[]
+ const a=state.apps
  const location='<p>文件保存在 compose.yaml 同级的 <code>./Apps/</code>，与备份目录并列。每个版本包含 LayoLink.ipa 和 notes.txt，根目录保存 source.json。</p>'
  if(a.issue)return card('叠应 · LayoLink',location+info('应用管理不可用',message[a.issue],'warn'))
- const latest=versions[0]
- const source=latest?dl([['当前版本',esc(latest.version)+' ('+esc(latest.buildVersion)+')']])+
- '<div class="actions">'+button('查看源链接与二维码','app-link','copy','primary')+button('撤销旧链接','app-rotate')+'</div>':''
  const guide=`<div class="app-guide">
  <p>仅支持上传叠应 iPhone 安装包（IPA），系统将自动校验应用标识，请核对来源。</p>
  <p><strong>安装与更新</strong>　在 AltStore Classic 或 SideStore 中添加私有源，即可安装和更新叠应。签名和续签由手机端工具完成。</p>
  <p><strong>安全提示</strong>　持链接者可下载全部版本，请妥善保管链接。无需向 NAS 提供 Apple 凭据。</p>
  <details><summary>技术详情</summary><p>原始应用标识（Bundle ID）<code>${esc(a.bundle||'com.chengslog.chaoxi')}</code></p></details>
  </div>`
- const history=versions.map(v=>`<details><summary>${esc(v.version)} (${esc(v.buildVersion)}) · ${databaseSize(v.size)} · ${esc(new Date(v.date).toLocaleDateString())}</summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
- return stack(card('叠应 · LayoLink',guide+source)+
+ return stack('<div id="apps-live" class="stack" aria-live="polite">'+privateRelease(a)+githubSources(a)+'</div>'+
  card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
- card('GitHub Actions',githubSources(a.feeds))+
- card('版本历史',location+(history||'<p>尚未发布版本</p>'))+
- card('自动发布','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher')+(a.publishing?button('停用发布令牌','app-disable'):'')+'</div>'))
+ '<div id="apps-history">'+appHistory(a)+'</div>'+
+ card('安装与存储',guide+location)+
+ card('构建服务上传','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher','','primary')+(a.publishing?button('停用发布令牌','app-disable','','danger'):'')+'</div>'))
 }
 function appSecret(value,qr){
  let image=''
@@ -486,6 +618,7 @@ const formPages=['apps','editService','confirmService','pair','config','schedule
 function setStale(){
  if(statusStale||!csrf||!state)return
  statusStale=true
+ if(page==='apps')updateAppStatus()
  if(['overview','devices','device'].includes(page))repaint()
 }
 async function refresh(touch=false,preserve=false){
@@ -497,12 +630,13 @@ async function refresh(touch=false,preserve=false){
   throw err
  }
  if(ticket!==csrf||!csrf||seq!==refreshID)return
- if(preserve&&(!touch&&(busy||modal.open)||current!==from))return
+ if(preserve&&(!touch&&(busy||modal.open&&page!=='apps')||current!==from))return
  const changed=statusStale||JSON.stringify(data)!==JSON.stringify(state)
  lastCheck=Date.now()
  statusStale=false
  state=data
  if(!preserve){paint();return}
+ if(page==='apps'){updateAppStatus();return}
  if(!changed||formPages.includes(page))return
  repaint()
 }
@@ -559,7 +693,7 @@ document.addEventListener('change',e=>{
 })
 async function act(action){
  const [type,ix]=action.split(':')
- if(type==='feed-refresh')return refresh(true)
+ if(type.startsWith('feed-'))return feedOperation(type,ix)
  if(type==='back'){back();return}
  if(type==='device')return go('device','',false,{device:state.devices[Number(ix)].id})
  if(type==='route')return go('route',serviceList()[Number(ix)].spec.domain)
@@ -584,13 +718,13 @@ async function act(action){
  if(type.startsWith('dav-')){await davAct(type);return}
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
- if(type==='cancel'){closeModal();return}
+ if(type==='cancel'||type==='dismiss'){closeModal();return}
  if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
  if(type==='copy-url'||type==='copy-secret'){
   try{await navigator.clipboard.writeText(type==='copy-url'?endpoint():document.querySelector('#once').textContent)}
   catch{if(type==='copy-secret'){document.querySelector('#once').focus();window.getSelection().selectAllChildren(document.querySelector('#once'));modal.querySelector('small').textContent='复制受限，已选中内容。请手动复制并私密保管。';return}throw Error('浏览器未允许复制，请手动复制地址。')}
-  if(type==='copy-secret')modal.querySelector('[data-do="copy-secret"]').textContent='已复制'
+  if(type==='copy-secret')modal.querySelector('[data-do="copy-secret"] .control-label').textContent='已复制'
   else notify('已复制，请注意剪贴板安全')
   return
  }
@@ -612,7 +746,14 @@ document.addEventListener('click',async e=>{
  const btn=e.target.closest('button[data-do]');if(!btn||busy)return
  // Let native dialogs restore focus to the launcher on WebKit as well.
  if(document.activeElement!==btn)btn.focus({preventScroll:true})
+ const pending=btn.dataset.do==='refresh'
+ if(pending){
+  if(btn.disabled)return
+  btn.disabled=true
+  btn.setAttribute('aria-busy','true')
+ }
  try{await act(btn.dataset.do)}catch(err){notify(err.message,true)}
+ finally{if(pending){btn.disabled=false;btn.removeAttribute('aria-busy')}}
 })
 document.addEventListener('submit',async e=>{
  e.preventDefault()
@@ -620,6 +761,8 @@ document.addEventListener('submit',async e=>{
  const form=e.target,cmd=form.dataset.form,fd=new FormData(form),b=Object.fromEntries(fd)
  const out=form.querySelector('.error'),submit=form.querySelector('[type=submit]')
  out.hidden=true;busy=true;document.body.setAttribute('aria-busy','true');submit.disabled=true;submit.setAttribute('aria-busy','true')
+ const dismiss=modal.querySelectorAll('[data-do=cancel],[data-do=dismiss]')
+ dismiss.forEach(el=>el.disabled=true)
  try{
   if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
@@ -660,7 +803,7 @@ document.addEventListener('submit',async e=>{
   else if(cmd==='schedule')notify(b.operation==='disable'?'已停用，原备份已保留':form.querySelector('input[name=pass]')?'计划已启用，正在首次备份':'备份计划已保存')
   else if(cmd!=='login')notify(({configure:'已保存，正在检查证书',restore:'已恢复，请重新配对设备',backup:'加密备份已生成',revoke:'设备已撤销'})[cmd]||'操作完成')
   if(!['backup','previous'].includes(cmd)){
-   await refresh(true)
+   await refresh(true,cmd==='github')
    if(cmd==='register')go('devices','',true)
    if(cmd==='password')go('security','',true)
    if(cmd==='schedule'&&page==='schedule')back()
@@ -682,7 +825,7 @@ document.addEventListener('submit',async e=>{
   }
   out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)
  }
- finally{busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
+ finally{dismiss.forEach(el=>el.disabled=false);busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
 function serverVersion(tag,revision){
  const usable=value=>value&&!/^(development|latest|unknown)$/i.test(value)
@@ -701,7 +844,7 @@ let polling=false
 async function poll(){
  if(!csrf||document.hidden)return
  if(lastCheck&&Date.now()-lastCheck>20000)setStale()
- if(polling||busy||modal.open)return
+ if(polling||busy||modal.open&&page!=='apps')return
  polling=true
  const wasStale=statusStale
  try{await refresh(false,true)}
@@ -709,6 +852,7 @@ async function poll(){
  finally{polling=false}
 }
 setInterval(poll,8000)
+setInterval(()=>{if(page==='apps'&&state?.apps?.feeds?.sources.some(s=>s.Checking))poll()},1500)
 setInterval(()=>{if(page==='backup'&&(state?.schedule?.running||state?.schedule?.queued))poll()},1500)
 document.addEventListener('visibilitychange',poll)
 window.addEventListener('online',poll)

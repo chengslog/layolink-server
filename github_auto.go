@@ -130,6 +130,25 @@ func (c *console) syncAutomatic(api ghAPI) {
 		Runs []ghRun `json:"workflow_runs"`
 	}
 	api.read("workflows/"+s.Workflow+"/runs?event=workflow_dispatch&status=success&per_page=100&created="+url.QueryEscape(">"+since.Format(time.RFC3339)), &page)
+	// Present only hints from the existing response. A dispatch may have
+	// succeeded without any artifact or publication authorization.
+	var newest time.Time
+	for _, r := range page.Runs {
+		if !s.eligible(r, now) || !r.Created.After(newest) {
+			continue
+		}
+		newest = r.Created
+		o := feedObservation{Run: strconv.FormatInt(r.ID, 10), Stage: "listed"}
+		if m := publicDaily.FindStringSubmatch(r.Branch); m != nil {
+			o.Version, o.Build = m[1], m[2]
+		} else {
+			o.Build = privateDaily.FindStringSubmatch(r.Branch)[1]
+		}
+		if slices.Contains(s.Processed, o.Run) {
+			o.Stage = "processed"
+		}
+		s.observation = o
+	}
 	// Oldest eligible first. Process one per check to bound resource use.
 	slices.Reverse(page.Runs)
 	pending := false
@@ -137,13 +156,25 @@ func (c *console) syncAutomatic(api ghAPI) {
 		if !s.eligible(r, now) || slices.Contains(s.Processed, strconv.FormatInt(r.ID, 10)) {
 			continue
 		}
+		latest := strconv.FormatInt(r.ID, 10) == s.observation.Run
 		if _, ok := api.signal(r); !ok {
+			if latest {
+				s.observation.Stage = "unsigned"
+			}
 			continue
 		}
 		p, ok := api.confirmPublication(r.ID)
 		if !ok {
+			if latest {
+				s.observation.Stage = "mismatch"
+			}
 			pending = true
 			continue
+		}
+		if latest {
+			s.observation.Stage = "matched"
+			s.observation.Version = p.Version
+			s.observation.Build = p.Build
 		}
 		c.publishAutomatic(api, p)
 		return
