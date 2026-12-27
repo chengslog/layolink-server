@@ -151,6 +151,7 @@
   --ds-border-divider: #ececef;
   --ds-border-control: #d4d4d8;
   --ds-border-control-hover: #a1a1aa;
+  --ds-border-input: #909094;
   --ds-ink-primary: #09090b;
   --ds-ink-body: #3f3f46;
   --ds-ink-muted: #52525b;
@@ -179,6 +180,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -258,6 +260,7 @@
   --ds-border-divider: #1f1f24;
   --ds-border-control: #3f3f46;
   --ds-border-control-hover: #52525b;
+  --ds-border-input: #64646b;
   --ds-ink-primary: #fafafa;
   --ds-ink-body: #d4d4d8;
   --ds-ink-muted: #a1a1aa;
@@ -286,8 +289,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -329,10 +333,11 @@
   --ds-border-divider: #eef2f6;
   --ds-border-control: #cbd5e1;
   --ds-border-control-hover: #94a3b8;
+  --ds-border-input: #88929e;
   --ds-ink-primary: #0f172a;
   --ds-ink-body: #334155;
   --ds-ink-muted: #52627a;
-  --ds-ink-placeholder: #6b7c93;
+  --ds-ink-placeholder: #607189;
   --ds-ink-inverse: #ffffff;
   --ds-accent: #2563eb;
   --ds-accent-hover: #1d4ed8;
@@ -357,6 +362,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -400,6 +406,7 @@
   --ds-border-divider: #1c273a;
   --ds-border-control: #334155;
   --ds-border-control-hover: #475569;
+  --ds-border-input: #5b697d;
   --ds-ink-primary: #f8fafc;
   --ds-ink-body: #cbd5e1;
   --ds-ink-muted: #94a3b8;
@@ -428,8 +435,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -471,10 +479,11 @@
   --ds-border-divider: #e8edf4;
   --ds-border-control: #c4cfde;
   --ds-border-control-hover: #93a5bc;
+  --ds-border-input: #8792a1;
   --ds-ink-primary: #0f1b2d;
   --ds-ink-body: #33445c;
   --ds-ink-muted: #4f627d;
-  --ds-ink-placeholder: #687b96;
+  --ds-ink-placeholder: #5d708b;
   --ds-ink-inverse: #ffffff;
   --ds-accent: #1e3a5f;
   --ds-accent-hover: #172e4c;
@@ -499,6 +508,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -542,6 +552,7 @@
   --ds-border-divider: #1b2638;
   --ds-border-control: #354763;
   --ds-border-control-hover: #4c6386;
+  --ds-border-input: #576985;
   --ds-ink-primary: #f1f5f9;
   --ds-ink-body: #cbd5e1;
   --ds-ink-muted: #94a6be;
@@ -570,8 +581,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -613,10 +625,11 @@
   --ds-border-divider: #e8efe9;
   --ds-border-control: #c4d3c7;
   --ds-border-control-hover: #93ac98;
+  --ds-border-input: #859488;
   --ds-ink-primary: #0f1e15;
   --ds-ink-body: #32463a;
   --ds-ink-muted: #4b6254;
-  --ds-ink-placeholder: #667c6e;
+  --ds-ink-placeholder: #5e7265;
   --ds-ink-inverse: #ffffff;
   --ds-accent: #165b33;
   --ds-accent-hover: #114928;
@@ -641,6 +654,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -684,6 +698,7 @@
   --ds-border-divider: #1a2820;
   --ds-border-control: #334b3d;
   --ds-border-control-hover: #496957;
+  --ds-border-input: #556d5f;
   --ds-ink-primary: #f2f7f4;
   --ds-ink-body: #cbd8cf;
   --ds-ink-muted: #94ab9c;
@@ -712,8 +727,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -755,6 +771,7 @@
   --ds-border-divider: #ece9f5;
   --ds-border-control: #cec7e2;
   --ds-border-control-hover: #a296c2;
+  --ds-border-input: #948da8;
   --ds-ink-primary: #161124;
   --ds-ink-body: #3d3652;
   --ds-ink-muted: #585070;
@@ -783,6 +800,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -826,6 +844,7 @@
   --ds-border-divider: #201b33;
   --ds-border-control: #3e355c;
   --ds-border-control-hover: #564a7d;
+  --ds-border-input: #696087;
   --ds-ink-primary: #f5f3fb;
   --ds-ink-body: #d3cde3;
   --ds-ink-muted: #a39ab8;
@@ -854,8 +873,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -897,6 +917,7 @@
   --ds-border-divider: #ece6dc;
   --ds-border-control: #cfc6b8;
   --ds-border-control-hover: #a89d8d;
+  --ds-border-input: #978e80;
   --ds-ink-primary: #1c1917;
   --ds-ink-body: #44403c;
   --ds-ink-muted: #57534e;
@@ -925,6 +946,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -968,6 +990,7 @@
   --ds-border-divider: #27221d;
   --ds-border-control: #484038;
   --ds-border-control-hover: #62584d;
+  --ds-border-input: #706860;
   --ds-ink-primary: #f5f0e8;
   --ds-ink-body: #d6cfc4;
   --ds-ink-muted: #a89f93;
@@ -996,8 +1019,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1039,6 +1063,7 @@
   --ds-border-divider: #efe8eb;
   --ds-border-control: #d4c5cc;
   --ds-border-control-hover: #ab95a0;
+  --ds-border-input: #9c8d94;
   --ds-ink-primary: #1c1116;
   --ds-ink-body: #47353d;
   --ds-ink-muted: #614c56;
@@ -1067,6 +1092,7 @@
   --ds-danger-hover-bg: #ffe4d6;
   --ds-danger-hover-border: #fb9668;
   --ds-danger-active-bg: #fed2bc;
+  --ds-danger-active-fg: #b32400;
   --ds-status-danger-solid: #c92a00;
   --ds-status-danger-solid-hover: #a82300;
   --ds-status-danger-solid-active: #8a1d00;
@@ -1110,6 +1136,7 @@
   --ds-border-divider: #281a20;
   --ds-border-control: #4b323d;
   --ds-border-control-hover: #664554;
+  --ds-border-input: #785f6a;
   --ds-ink-primary: #faf4f6;
   --ds-ink-body: #ddd0d6;
   --ds-ink-muted: #b09da6;
@@ -1138,6 +1165,7 @@
   --ds-danger-hover-bg: rgba(234, 76, 16, 0.25);
   --ds-danger-hover-border: rgba(255, 138, 92, 0.52);
   --ds-danger-active-bg: rgba(234, 76, 16, 0.34);
+  --ds-danger-active-fg: #ff9f76;
   --ds-status-danger-solid: #c92a00;
   --ds-status-danger-solid-hover: #e03406;
   --ds-status-danger-solid-active: #a82300;
@@ -1181,6 +1209,7 @@
   --ds-border-divider: #edeae2;
   --ds-border-control: #cfc9ba;
   --ds-border-control-hover: #a69e8b;
+  --ds-border-input: #969081;
   --ds-ink-primary: #17140f;
   --ds-ink-body: #413b31;
   --ds-ink-muted: #595244;
@@ -1209,6 +1238,7 @@
   --ds-danger-hover-bg: #fee2e2;
   --ds-danger-hover-border: #fca5a5;
   --ds-danger-active-bg: #fecaca;
+  --ds-danger-active-fg: #aa1818;
   --ds-status-danger-solid: #dc2626;
   --ds-status-danger-solid-hover: #b91c1c;
   --ds-status-danger-solid-active: #991b1b;
@@ -1252,6 +1282,7 @@
   --ds-border-divider: #23201a;
   --ds-border-control: #443e32;
   --ds-border-control-hover: #5e5645;
+  --ds-border-input: #6c665a;
   --ds-ink-primary: #f6f3eb;
   --ds-ink-body: #d6d0c2;
   --ds-ink-muted: #a8a08e;
@@ -1280,8 +1311,9 @@
   --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
   --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
   --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-danger-active-fg: #fca5a5;
   --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-hover: #ca2020;
   --ds-status-danger-solid-active: #b91c1c;
   --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
   --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1324,6 +1356,7 @@
     --ds-border-divider: #1f1f24;
     --ds-border-control: #3f3f46;
     --ds-border-control-hover: #52525b;
+    --ds-border-input: #64646b;
     --ds-ink-primary: #fafafa;
     --ds-ink-body: #d4d4d8;
     --ds-ink-muted: #a1a1aa;
@@ -1352,8 +1385,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1391,6 +1425,7 @@
     --ds-border-divider: #1c273a;
     --ds-border-control: #334155;
     --ds-border-control-hover: #475569;
+    --ds-border-input: #5b697d;
     --ds-ink-primary: #f8fafc;
     --ds-ink-body: #cbd5e1;
     --ds-ink-muted: #94a3b8;
@@ -1419,8 +1454,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1458,6 +1494,7 @@
     --ds-border-divider: #1b2638;
     --ds-border-control: #354763;
     --ds-border-control-hover: #4c6386;
+    --ds-border-input: #576985;
     --ds-ink-primary: #f1f5f9;
     --ds-ink-body: #cbd5e1;
     --ds-ink-muted: #94a6be;
@@ -1486,8 +1523,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1525,6 +1563,7 @@
     --ds-border-divider: #1a2820;
     --ds-border-control: #334b3d;
     --ds-border-control-hover: #496957;
+    --ds-border-input: #556d5f;
     --ds-ink-primary: #f2f7f4;
     --ds-ink-body: #cbd8cf;
     --ds-ink-muted: #94ab9c;
@@ -1553,8 +1592,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1592,6 +1632,7 @@
     --ds-border-divider: #201b33;
     --ds-border-control: #3e355c;
     --ds-border-control-hover: #564a7d;
+    --ds-border-input: #696087;
     --ds-ink-primary: #f5f3fb;
     --ds-ink-body: #d3cde3;
     --ds-ink-muted: #a39ab8;
@@ -1620,8 +1661,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1659,6 +1701,7 @@
     --ds-border-divider: #27221d;
     --ds-border-control: #484038;
     --ds-border-control-hover: #62584d;
+    --ds-border-input: #706860;
     --ds-ink-primary: #f5f0e8;
     --ds-ink-body: #d6cfc4;
     --ds-ink-muted: #a89f93;
@@ -1687,8 +1730,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
@@ -1726,6 +1770,7 @@
     --ds-border-divider: #281a20;
     --ds-border-control: #4b323d;
     --ds-border-control-hover: #664554;
+    --ds-border-input: #785f6a;
     --ds-ink-primary: #faf4f6;
     --ds-ink-body: #ddd0d6;
     --ds-ink-muted: #b09da6;
@@ -1754,6 +1799,7 @@
     --ds-danger-hover-bg: rgba(234, 76, 16, 0.25);
     --ds-danger-hover-border: rgba(255, 138, 92, 0.52);
     --ds-danger-active-bg: rgba(234, 76, 16, 0.34);
+    --ds-danger-active-fg: #ff9f76;
     --ds-status-danger-solid: #c92a00;
     --ds-status-danger-solid-hover: #e03406;
     --ds-status-danger-solid-active: #a82300;
@@ -1793,6 +1839,7 @@
     --ds-border-divider: #23201a;
     --ds-border-control: #443e32;
     --ds-border-control-hover: #5e5645;
+    --ds-border-input: #6c665a;
     --ds-ink-primary: #f6f3eb;
     --ds-ink-body: #d6d0c2;
     --ds-ink-muted: #a8a08e;
@@ -1821,8 +1868,9 @@
     --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
     --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
     --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+    --ds-danger-active-fg: #fca5a5;
     --ds-status-danger-solid: #dc2626;
-    --ds-status-danger-solid-hover: #ef4444;
+    --ds-status-danger-solid-hover: #ca2020;
     --ds-status-danger-solid-active: #b91c1c;
     --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);

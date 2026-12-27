@@ -438,6 +438,7 @@ button.control.danger, button.control.subtle.danger, button.control.text.danger 
   --over-edge: var(--ds-danger-hover-border);
   --over-label: var(--ds-status-danger-fg);
   --down: var(--ds-danger-active-bg);
+  --down-label: var(--ds-danger-active-fg);
   --shadow: none;
 }
 
@@ -474,6 +475,7 @@ button.control[aria-pressed="true"] {
 }
 button:is(.control, [type="submit"]):enabled:active {
   background: var(--down);
+  color: var(--down-label, var(--label));
   box-shadow: inset 0 1px 2px rgba(9, 9, 11, 0.12);
 }
 button:is(.control, [type="submit"]):disabled {
@@ -777,7 +779,7 @@ input, select, .app-upload-notes {
   min-height: var(--ds-input-height);
   padding: 8px var(--ds-input-pad-x);
   border-radius: var(--ds-radius-sm);
-  border: 1px solid var(--ds-border-control);
+  border: 1px solid var(--ds-border-input);
   color: var(--ds-ink-primary);
   background: var(--ds-bg-surface);
   outline: none;
@@ -786,7 +788,7 @@ input, select, .app-upload-notes {
   font-weight: var(--ds-weight-regular);
   transition: border-color var(--ds-duration-fast) var(--ds-ease), box-shadow var(--ds-duration-fast) var(--ds-ease);
 }
-input:hover, select:hover, .app-upload-notes:hover { border-color: var(--ds-border-control-hover); }
+input:hover, select:hover, .app-upload-notes:hover { border-color: var(--ds-ink-muted); }
 input:focus, select:focus, .app-upload-notes:focus {
   outline: none;
   border-color: var(--ds-focus-outline);
@@ -804,6 +806,7 @@ input[readonly] {
 }
 input:disabled, select:disabled, textarea:disabled {
   background: var(--ds-bg-subtle);
+  border-color: var(--ds-border-subtle);
   color: var(--ds-ink-muted);
   cursor: not-allowed;
   opacity: 0.72;
@@ -823,7 +826,7 @@ input[type="file"] {
   font-size: var(--ds-btn-md-fs);
   color: var(--ds-ink-muted);
   cursor: pointer;
-  border-color: var(--ds-border-control);
+  border-color: var(--ds-border-input);
 }
 input[type="file"]::file-selector-button {
   height: 100%;
@@ -1289,6 +1292,37 @@ dialog.modal-verify .dialog-risk-dot {
   justify-content: flex-start;
   padding-inline: 12px;
   width: 100%;
+}
+.theme-swatch-grid > .control[aria-pressed="true"] {
+  --face: color-mix(in srgb, var(--ds-accent-ink) 9%, var(--ds-bg-surface));
+  --edge: var(--ds-accent-ink);
+  --label: var(--ds-accent-ink);
+  --over: color-mix(in srgb, var(--ds-accent-ink) 13%, var(--ds-bg-surface));
+  --over-edge: var(--ds-accent-ink);
+  --over-label: var(--ds-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-ink);
+  font-weight: var(--ds-weight-semibold);
+}
+.theme-check {
+  display: none;
+  margin-left: auto;
+  color: var(--ds-accent-ink);
+  flex-shrink: 0;
+}
+.theme-swatch-grid > .control[aria-pressed="true"] .theme-check {
+  display: inline-flex;
+  align-items: center;
+}
+.theme-choices > .control[aria-pressed="true"] {
+  --face: var(--ds-accent-ink);
+  --edge: var(--ds-accent-ink);
+  --label: var(--ds-bg-surface);
+  --over: var(--ds-accent-ink);
+  --over-edge: var(--ds-accent-ink);
+  --over-label: var(--ds-bg-surface);
+  --down: var(--ds-accent-ink);
+  --down-label: var(--ds-bg-surface);
+  font-weight: var(--ds-weight-semibold);
 }
 .accent-popover {
   min-width: 212px;

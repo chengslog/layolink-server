@@ -218,6 +218,19 @@ def exercise(browser, info, directory, shots):
             help_button.focus()
             page.keyboard.press("Enter")
             page.locator("dialog").wait_for()
+            # Item 2: bidirectional keyboard focus loop (initial h2 -> Shift+Tab -> last control; last -> Tab -> first; Esc -> opener)
+            page.keyboard.press("Shift+Tab")
+            assert page.evaluate("""() => {
+                const d = document.querySelector('dialog[open]')
+                const list = [...d.querySelectorAll('button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled)')].filter(e => e.getClientRects().length > 0)
+                return !!d.contains(document.activeElement) && document.activeElement === list[list.length - 1]
+            }"""), "Shift+Tab from dialog heading escaped or missed last control"
+            page.keyboard.press("Tab")
+            assert page.evaluate("""() => {
+                const d = document.querySelector('dialog[open]')
+                const list = [...d.querySelectorAll('button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled)')].filter(e => e.getClientRects().length > 0)
+                return !!d.contains(document.activeElement) && document.activeElement === list[0]
+            }"""), "Forward Tab from last dialog control failed to wrap to first control"
             page.keyboard.press("Escape")
             assert help_button.evaluate("e=>document.activeElement===e")
             trigger=page.locator('[data-menu-toggle="feed-p"]')
@@ -230,8 +243,26 @@ def exercise(browser, info, directory, shots):
             trigger.click()
             page.locator('#menu-feed-p [data-do="feed-delete:p"]').click()
             assert page.locator('dialog .destructive').count()==1
+            page.keyboard.press("Shift+Tab")
+            assert page.evaluate("document.querySelector('dialog[open]')?.contains(document.activeElement) && document.activeElement.classList.contains('destructive')"), "Shift+Tab in danger dialog missed last button"
             page.locator('dialog [data-do=dismiss]').click()
             assert not page.locator("dialog").is_visible()
+            # Item 4: independent --ds-border-input on form inputs without darkening secondary buttons, and System Settings tiered selection
+            if width > 760:
+                page.evaluate("window.renderCase('system','')")
+                assert page.evaluate("""() => {
+                    const active = document.querySelector('.theme-swatch-grid > .control[aria-pressed="true"]')
+                    const chk = active?.querySelector('.theme-check')
+                    const inactiveVisible = [...document.querySelectorAll('.theme-swatch-grid > .control[aria-pressed="false"] .theme-check')].some(c => getComputedStyle(c).display !== 'none')
+                    const navChecks = document.querySelectorAll('aside .theme-check, .tabbar .theme-check, .theme-choices .theme-check').length
+                    return !!chk && getComputedStyle(chk).display !== 'none' && !inactiveVisible && navChecks === 0
+                }"""), "System Settings selection tiering check failed"
+                page.evaluate("window.renderCase('apps','')")
+                assert page.evaluate("""() => {
+                    const inp = document.querySelector('form[data-form="app-upload"] textarea, form[data-form="app-upload"] input[type="file"]')
+                    const sec = document.querySelector('.repo-tools button.control:not(.primary):not(.subtle)')
+                    return getComputedStyle(inp).borderTopColor !== getComputedStyle(sec).borderTopColor
+                }"""), "Input border must use independent --ds-border-input distinct from light secondary button border"
             if width > 760:
                 theme_btn=page.locator('.head-tools [data-do=theme]')
                 assert theme_btn.get_attribute("data-icon") == "moon"

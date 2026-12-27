@@ -224,13 +224,43 @@ function auth(mode){
  ${primary(claim?'认领并登录':reset?'重置并登录':'登录','btn-lg')}
  ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','subtle btn-md')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
 }
-function closeModal(){clearTimeout(secretTimer);if(modal.open)modal.close();modal.className='';modal.replaceChildren()}
-modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
+let modalTrigger=null
+function modalTabbables(){
+ return [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+  .filter(el=>el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden')
+}
+function closeModal(restoreFocus=false){
+ clearTimeout(secretTimer)
+ const prev=modalTrigger
+ modalTrigger=null
+ if(modal.open)modal.close()
+ modal.className=''
+ modal.replaceChildren()
+ if(restoreFocus&&prev?.isConnected&&prev.getClientRects().length>0)prev.focus({preventScroll:true})
+}
+modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal(true)})
+modal.addEventListener('keydown',e=>{
+ if(e.key!=='Tab'||!modal.open)return
+ const list=modalTabbables()
+ if(!list.length)return
+ const first=list[0], last=list[list.length-1], heading=modal.querySelector('.dialog-head h2'), cur=document.activeElement
+ if(e.shiftKey){
+  if(cur===heading||cur===modal||cur===first||!modal.contains(cur)){
+   e.preventDefault()
+   last.focus({preventScroll:true})
+  }
+ }else if(cur===last||!modal.contains(cur)){
+  e.preventDefault()
+  first.focus({preventScroll:true})
+ }
+})
 
 // Unified Centered Card Dialog (3 widths: S 440px / M 520px / L 600px, zero right drawers)
 function dialog(title,content,opts='center'){
  closeMenus(false)
- closeModal()
+ const opener=document.activeElement&&!modal.contains(document.activeElement)?document.activeElement:modalTrigger
+ closeModal(false)
+ modalTrigger=opener
  const cfg=typeof opts==='string'?{mode:opts,size:''}:(opts||{})
  const mode=cfg.mode||'center'
  const size=['s','m','l'].includes(cfg.size)?cfg.size:(mode==='verify'?'m':'s')
@@ -767,10 +797,11 @@ async function appOperation(op){
 
 function appearanceCard(){
  const curTheme=themeMode(), curAccent=accentMode()
- const choice=(label,action,pressed,lead)=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span></button>`
+ const choice=(label,action,pressed,lead,trail='')=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span>${trail}</button>`
+ const checkMark=`<span class="theme-check" aria-hidden="true">${icon('check',14)}</span>`
  return card('外观与主题',`<div class="theme-prefs">
   <div class="theme-pref-row theme-accent-row"><div class="theme-pref-label"><b>主题色（8 套）</b><small>本次会话内生效，不写入本地存储 · 与 LayoDS v1.2 同源</small></div>
-   <div class="theme-swatch-grid">${ACCENTS.map(a=>choice(a.label,'accent-'+a.id,curAccent===a.id,`<span class="swatch-dot ${a.id}" aria-hidden="true"></span>`)).join('')}</div></div>
+   <div class="theme-swatch-grid">${ACCENTS.map(a=>choice(a.label,'accent-'+a.id,curAccent===a.id,`<span class="swatch-dot ${a.id}" aria-hidden="true"></span>`,checkMark)).join('')}</div></div>
   <div class="theme-pref-row"><div class="theme-pref-label"><b>外观模式</b><small>支持浅色与深色高对比度切换</small></div>
    <div class="theme-choices">${choice('浅色','theme-light',curTheme==='light',icon('sun',15))}${choice('深色','theme-dark',curTheme==='dark',icon('moon',15))}</div></div>
  </div>`)
@@ -946,7 +977,7 @@ async function act(action){
   notify('已切换为'+accentLabel()+'主题')
   return
  }
- if(type==='cancel'||type==='dismiss'){closeModal();return}
+ if(type==='cancel'||type==='dismiss'){closeModal(true);return}
  if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
  if(type==='copy-url'||type==='copy-secret'){
