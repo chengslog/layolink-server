@@ -35,8 +35,8 @@ function serviceRow(a){
  ${tile(a.ic,a.tone||'')}<span class="grow"><span class="service-title"><b>${esc(a.title)}</b>${a.tag||''}</span><small>${esc(a.address)}</small></span>
  <span class="destination"><b>${esc(a.target)}</b><small>${esc(a.scheme)}</small></span>
  <span class="service-state">${a.status}</span>${more()}</button>
- <div class="service-tools">${a.copy?iconBtn('复制'+a.title+'地址',a.copy,'copy'):'<span></span>'}
- ${a.op?button(a.op.label,a.op.key,'','text service-toggle'):'<span></span>'}</div></div>`
+ <div class="service-tools">${a.copy?iconBtn('复制'+a.title+'地址',a.copy,'copy','subtle btn-sm'):'<span></span>'}
+ ${a.op?button(a.op.label,a.op.key,'','subtle service-toggle btn-sm'):'<span></span>'}</div></div>`
 }
 function services(){
  const c=state.certificate, w=state.webdav, rules=serviceList()
@@ -49,7 +49,7 @@ function services(){
   legacyRow=serviceRow({action:'legacy',ic:'webdav',title:'WebDAV 独立端口',address:w.public||'独立端口 '+w.port,target:w.target||'待核对',scheme:'HTTPS · 独立端口',tag:tag('旧入口'),tone:'neutral',status:w.issue||w.problem?badge('需检查','warn'):w.ready?badge('已启用','good'):badge('未启用'),copy:w.public?'dav-copy':''})
  }
  const shared=caption('服务转发','HTTPS · '+alias)
- const create=ready&&!state.services.broken?button('添加服务','template','plus','primary'):''
+ const create=ready&&!state.services.broken?button('添加服务','template','plus','primary btn-md'):''
  const heads=`<div class="service-heads"><span>服务与公网地址</span><span>内网目标</span><span>状态</span><span>操作</span></div>`
  const extra=state.services.broken?info('转发列表异常',serviceErrors.route_storage,'warn'):!ready?line('cert','准备共享入口',c.configured?'查看证书进度':'配置同步域名与证书','cert-main'):''
  return (extra?block(extra):'')+card(shared,heads+`<div class="service-list">${rows}${legacyRow}</div>`,create,'service-card')+
@@ -61,14 +61,14 @@ function route(){
  if(i<0)return missing('services')
  const r=serviceList()[i],s=r.spec,cert=r.certificate
  const issue=r.problem?message[r.problem]:r.cleanup?message.route_cleanup:cert.failed?cert.hint:''
- return stack(card(esc(s.name),`<div class="address"><code>${esc(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy')}</div>
+ return stack(card(esc(s.name),`<div class="address"><code>${esc(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy','subtle btn-sm')}</div>
  ${issue?info('需要处理',esc(issue),'warn'):''}${dl([['内网服务',esc(localURL(s))],['服务类型',templateName(s.kind)+(s.websocket?' · WebSocket':'')],['域名解析',esc(state.certificate.domain)+' · CNAME'],['上次本地检查',s.checked?fmt(s.checked):'待检查'],['公网验证','请用手机流量测试']])}
- ${button('编辑服务','service-edit:'+i,'edit','ghost')}`,routeState(r))+
+ <div class="row">${button('编辑服务','service-edit:'+i,'edit','ghost btn-md')}</div>`,routeState(r))+
  block(line('cert','公网证书',cert.ready?'有效至 '+date(cert.expires):cert.stage,'service-cert:'+i))+
  (s.fingerprint?help('内网 HTTPS 证书',`<p>有效至 ${date(s.expires)}，更换后需要重新核对。</p><code>SHA-256<br>${esc(s.fingerprint)}</code>`):'')+
  help('如何验证外网访问？','<p>关闭手机 Wi-Fi，在有 IPv6 的移动网络中访问上方地址。'+(s.kind==='webdav'?'用绿联账号登录 WebDAV 客户端，列出目录，再上传、改名和下载一个测试文件。':'确认登录、页面跳转和实际功能可用。')+' 本地检查无法判断外网是否已放行。</p>')+
- (s.enabled?button('停用此服务','service-off:'+i,'','full ghost danger'):
- button('检查并启用','service-on:'+i,'','primary full')+button('移除服务','service-remove:'+i,'','text danger full')))
+ (s.enabled?`<div class="actions">${button('停用此服务','service-off:'+i,'','danger btn-md')}</div>`:
+ `<div class="actions">${button('移除服务','service-remove:'+i,'','danger btn-md')}${button('检查并启用','service-on:'+i,'','primary btn-md')}</div>`))
 }
 function template(){
  return stack(card('选择服务类型',
@@ -93,7 +93,7 @@ function editService(){
  ${field('端口','port','number',`value="${esc(s.port)}" min="1" max="65535" required inputmode="numeric" placeholder="8080"`)}</div>
  ${dav?'<p>请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。</p>':`<label>内网协议<select name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></label><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,tag(templateName(current.kind)))}
  ${card('域名解析',`<label><span class="sr">解析方式</span><select name="manualDNS"><option value="auto" ${s.manualDNS?'':'selected'}>自动添加或沿用 CNAME</option><option value="manual" ${s.manualDNS?'selected':''}>手动添加 CNAME</option></select></label><p id="dns-hint"></p>`)}
- <div class="submit-row">${errorBox}<button class="primary" type="submit">检查并预览${icon('arrow',17)}</button></div></form>`)
+ <div class="submit-row">${errorBox}<button class="primary control btn-lg" type="submit">检查并预览${icon('arrow',16)}</button></div></form>`)
 }
 function updateServiceForm(){
  const form=app.querySelector('form[data-form=service]')
@@ -115,7 +115,7 @@ function confirmService(){
  ${secure?card('核对内网证书',`<p>请在可信局域网核对目标服务的 SHA-256 指纹。有效至 ${date(s.expires)}。</p><code class="fingerprint">${esc(s.fingerprint)}</code>`):
  info('内网一段使用 HTTP','容器到目标的连接未加密。仅在可信局域网中使用。','warn')}
  <div class="submit-row">${s.kind==='web'?'<p>检查仅确认服务响应。请确保应用要求登录，并且只授予必要的访问权限。</p>':''}<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>${secure?'已核对指纹和服务登录保护':'已确认明文风险和服务登录保护'}，允许通过此域名公开访问，并同意申请公开证书。</span></label>
- ${primary('确认并启用')}</div></form>`)
+ ${primary('确认并启用','btn-lg')}</div></form>`)
 }
 
 function config(){
@@ -128,7 +128,7 @@ function config(){
  ${field('AccessKey Secret','secret','password',`autocomplete="new-password" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
  ${field('DNS 传播等待时间（秒）','wait','number',`min="30" max="1800" required value="${c.wait||180}"`,'建议 180 秒。验证超时可增至 600 秒。')}
  <label class="check"><input type="checkbox" required name="accepted" ${c.accepted?'checked':''}><span>我同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer noopener">Let's Encrypt 服务协议</a>，授权自动签发和续签，并知悉域名将公开到证书透明度日志。</span></label>
- ${primary('保存并检查证书')}</form>`)+help('阿里云授权范围','<p>请使用限定在本解析区的 RAM 用户。证书使用 AddDomainRecord 和 DeleteDomainRecord，自动核对 CNAME 使用 DescribeDomainRecords。绿联 DDNS 继续管理同步域名的 AAAA 记录。</p>'))
+ ${primary('保存并检查证书','btn-lg')}</form>`)+help('阿里云授权范围','<p>请使用限定在本解析区的 RAM 用户。证书使用 AddDomainRecord 和 DeleteDomainRecord，自动核对 CNAME 使用 DescribeDomainRecords。绿联 DDNS 继续管理同步域名的 AAAA 记录。</p>'))
 }
 function certList(){
  const c=state.certificate
@@ -141,23 +141,23 @@ function certState(item){
 }
 function cert(){
  const c=state.certificate
- if(!c.configured)return stack(card('同步域名',empty('尚未配置域名','配置后可自动申请和续签 HTTPS 证书。','cert')+button('配置域名与证书','config','plus','primary full')))
+ if(!c.configured)return stack(card('同步域名',empty('尚未配置域名','配置后可自动申请和续签 HTTPS 证书。','cert',button('配置域名与证书','config','plus','primary btn-md'))))
  const domains=certList()
  return card(caption('域名列表',domains.length+' 个'),domains.map(item=>{
   const c=item.cert
   return line('cert',c.domain,(item.main?'同步 · ':'')+(c.ready?'有效至 '+date(c.expires):c.stage),item.action,certState(item))
- }).join(''),button('修改配置','config','edit','ghost'))+
+ }).join(''),button('修改配置','config','edit','ghost btn-md'))+
  help('证书如何更新？','<p>每个启用的域名单独申请证书。后台定期检查剩余有效期，在续签窗口内自动更新。某个域名续签失败时，已有效的证书继续使用。</p>')
 }
 function certDetail(){
  const item=certList().find(x=>x.cert.domain===current.arg)
  if(!item)return missing('cert')
  const c=item.cert, events=state.events.filter(e=>e.domain===c.domain)
- const actions=(!c.busy&&(item.enabled||item.cleanup)?button(item.cleanup?'重试清理':'立即检查',item.main?'renew':'service-renew','refresh','ghost'):'')+(item.main?button('修改配置','config','edit','text'):'')
+ const actions=(!c.busy&&(item.enabled||item.cleanup)?button(item.cleanup?'重试清理':'立即检查',item.main?'renew':'service-renew','refresh','ghost btn-md'):'')+(item.main?button('修改配置','config','edit','subtle btn-md'):'')
  return stack(`<div id="cert-status">${card(esc(c.domain),
  dl([['证书状态',esc(!item.enabled&&!item.cleanup?'转发已停用':c.stage)],['当前生效',c.ready?esc(c.serving):'暂无'],['有效期至',date(c.expires)],['下次检查',!item.enabled&&!item.cleanup?'已暂停':c.next&&!c.busy?fmt(c.next):'等待安排']])+
  ((c.failed||c.busy||item.cleanup)&&c.hint?`<p class="${c.failed?'error':''}">${esc(c.hint)}</p>`:'')+`<div class="row">${actions}</div>`,certState(item))}</div>`+
- card('签发记录',eventList(events.slice(0,5)),button('全部日志','filter-cert','','text')))
+ card('签发记录',eventList(events.slice(0,5)),button('全部日志','filter-cert','','subtle btn-sm')))
 }
 function domainPicker(){
  const hosts=[...new Set([...certList().map(x=>x.cert.domain),...state.events.map(e=>e.domain),logDomain].filter(Boolean))]

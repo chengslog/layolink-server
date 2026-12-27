@@ -1,12 +1,15 @@
 /* ==========================================================================
-   LayoDS v1 — Personal Design System Tokens (Business-Agnostic Layer)
-   Three-tier token architecture:
-     1. Primitive Tokens  (--ds-slate-*, --ds-blue-*, --ds-space-*, --ds-radius-*)
-     2. Semantic Tokens   (--ds-bg-*, --ds-ink-*, --ds-border-*, --ds-accent-*, --ds-status-*)
-     3. Component Tokens  (--ds-rail-*, --ds-btn-*, --ds-input-*, --ds-modal-*, --ds-drawer-*)
+   LayoDS v1.1 — Personal Design System Tokens (Business-Agnostic Layer)
+   Three-tier token architecture with orthogonal dual-axis themes:
+     Axis 1: data-theme="light" | "dark"   (default: "light")
+     Axis 2: data-accent="mono" | "cobalt" (default: "mono")
 
-   Designed to pair with a monochrome geometric emblem: restrained slate
-   surfaces, crisp typography, single functional accent, zero external assets.
+   1. Primitive Tokens  (--ds-zinc-*, --ds-slate-*, --ds-blue-*, --ds-space-*, --ds-radius-*)
+   2. Semantic Tokens   (--ds-bg-*, --ds-ink-*, --ds-border-*, --ds-accent-*, --ds-status-*)
+   3. Component Tokens  (--ds-rail-*, --ds-shell-*, --ds-btn-lg/md/sm-*, --ds-modal-s/m/l)
+
+   Default preset: Obsidian Mono (light) — pure neutral zinc surfaces with
+   high-contrast ink accent; Classic Cobalt remains available as second preset.
    ========================================================================== */
 
 :root {
@@ -15,7 +18,26 @@
   /* ------------------------------------------------------------------------
      1. PRIMITIVE TOKENS
      ------------------------------------------------------------------------ */
-  /* Neutral Slate Ramp */
+  /* Neutral Zinc Ramp (Obsidian Mono) */
+  --ds-zinc-0: #ffffff;
+  --ds-zinc-25: #fafafa;
+  --ds-zinc-50: #f6f6f7;
+  --ds-zinc-100: #f4f4f5;
+  --ds-zinc-125: #f1f1f3;
+  --ds-zinc-150: #ececef;
+  --ds-zinc-200: #e4e4e7;
+  --ds-zinc-300: #d4d4d8;
+  --ds-zinc-400: #a1a1aa;
+  --ds-zinc-500: #71717a;
+  --ds-zinc-600: #52525b;
+  --ds-zinc-700: #3f3f46;
+  --ds-zinc-800: #27272a;
+  --ds-zinc-850: #1c1c21;
+  --ds-zinc-900: #18181b;
+  --ds-zinc-925: #121215;
+  --ds-zinc-950: #09090b;
+
+  /* Cool Slate Ramp (Classic Cobalt) */
   --ds-slate-0: #ffffff;
   --ds-slate-50: #f8fafc;
   --ds-slate-100: #f5f7fa;
@@ -28,7 +50,7 @@
   --ds-slate-600: #475569;
   --ds-slate-700: #334155;
   --ds-slate-800: #1e293b;
-  --ds-slate-850: #172033;
+  --ds-slate-850: #162032;
   --ds-slate-900: #0f172a;
   --ds-slate-950: #0b1120;
 
@@ -102,6 +124,7 @@
   /* 5-Tier Radius Scale */
   --ds-radius-xs: 6px;
   --ds-radius-sm: 8px;
+  --ds-radius-menu: 10px;
   --ds-radius-md: 12px;
   --ds-radius-lg: 16px;
   --ds-radius-pill: 999px;
@@ -112,16 +135,229 @@
   --ds-duration-base: 200ms;
 
   /* ------------------------------------------------------------------------
-     2. SEMANTIC TOKENS (Light Mode Default)
+     2. SEMANTIC TOKENS — Default: Obsidian Mono Light (mono-light)
      ------------------------------------------------------------------------ */
+  --ds-bg-canvas: var(--ds-zinc-50);
+  --ds-bg-surface: var(--ds-zinc-0);
+  --ds-bg-subtle: var(--ds-zinc-125);
+  --ds-bg-inset: var(--ds-zinc-25);
+  --ds-bg-hover: #e9e9ec;
+  --ds-bg-active: #dfdfe4;
+  --ds-bg-scrim: rgba(9, 9, 11, 0.44);
+  --ds-bg-toast: var(--ds-zinc-900);
+  --ds-toast-fg: var(--ds-zinc-0);
+
+  --ds-border-subtle: var(--ds-zinc-200);
+  --ds-border-divider: var(--ds-zinc-150);
+  --ds-border-control: var(--ds-zinc-300);
+  --ds-border-control-hover: var(--ds-zinc-400);
+
+  --ds-ink-primary: var(--ds-zinc-950);
+  --ds-ink-body: var(--ds-zinc-700);
+  --ds-ink-muted: var(--ds-zinc-600);
+  --ds-ink-placeholder: var(--ds-zinc-500);
+  --ds-ink-inverse: var(--ds-zinc-0);
+
+  --ds-accent: #111827;
+  --ds-accent-hover: var(--ds-zinc-800);
+  --ds-accent-active: var(--ds-zinc-950);
+  --ds-accent-on: var(--ds-zinc-0);
+  --ds-accent-soft: var(--ds-zinc-100);
+  --ds-accent-soft-hover: var(--ds-zinc-200);
+  --ds-accent-border: var(--ds-zinc-300);
+  --ds-accent-ink: var(--ds-zinc-950);
+  --ds-focus-outline: var(--ds-zinc-900);
+  --ds-focus-ring: rgba(24, 24, 27, 0.18);
+
+  /* Status Semantics (All WCAG 2.1 AA >= 4.5:1 verified) */
+  --ds-status-success-bg: var(--ds-green-50);
+  --ds-status-success-fg: var(--ds-green-700);
+  --ds-status-success-border: var(--ds-green-200);
+
+  --ds-status-warning-bg: var(--ds-amber-50);
+  --ds-status-warning-fg: var(--ds-amber-800);
+  --ds-status-warning-border: var(--ds-amber-200);
+  --ds-status-warning-dot: var(--ds-amber-600);
+
+  --ds-status-danger-bg: var(--ds-red-50);
+  --ds-status-danger-fg: var(--ds-red-700);
+  --ds-status-danger-border: var(--ds-red-200);
+  --ds-danger-hover-bg: var(--ds-red-100);
+  --ds-danger-hover-border: var(--ds-red-300);
+  --ds-danger-active-bg: var(--ds-red-200);
+  --ds-status-danger-solid: var(--ds-red-600);
+  --ds-status-danger-solid-hover: var(--ds-red-700);
+  --ds-status-danger-solid-active: var(--ds-red-800);
+  --ds-status-danger-ring: rgba(220, 38, 38, 0.22);
+
+  --ds-status-info-bg: var(--ds-blue-50);
+  --ds-status-info-fg: var(--ds-blue-700);
+  --ds-status-info-border: var(--ds-blue-200);
+
+  --ds-status-neutral-bg: var(--ds-zinc-125);
+  --ds-status-neutral-fg: var(--ds-zinc-700);
+  --ds-status-neutral-border: var(--ds-zinc-200);
+
+  --ds-status-readonly-bg: var(--ds-zinc-100);
+  --ds-status-readonly-fg: var(--ds-zinc-600);
+  --ds-status-readonly-border: var(--ds-zinc-200);
+
+  /* Elevation (Solid card-shell surfaces + hairline borders + soft shadows) */
+  --ds-shadow-xs: 0 1px 2px rgba(9, 9, 11, 0.04);
+  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04), 0 1px 3px rgba(9, 9, 11, 0.03);
+  --ds-shadow-menu: 0 10px 28px rgba(9, 9, 11, 0.12), 0 2px 8px rgba(9, 9, 11, 0.06);
+  --ds-shadow-elevated: 0 8px 24px rgba(9, 9, 11, 0.08), 0 2px 6px rgba(9, 9, 11, 0.04);
+  --ds-shadow-dialog: 0 24px 64px rgba(9, 9, 11, 0.22), 0 4px 16px rgba(9, 9, 11, 0.08);
+  --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 12px rgba(9, 9, 11, 0.04);
+
+  /* Logo adaptation filter (none in light mode; inverted cleanly in dark mode) */
+  --ds-logo-filter: none;
+
+  /* ------------------------------------------------------------------------
+     3. COMPONENT TOKENS (Bento Card-Shell, 3-Tier Buttons, 3-Tier Modals)
+     ------------------------------------------------------------------------ */
+  --ds-rail-width: 232px;
+  --ds-shell-pad: 16px;
+  --ds-shell-gap: 16px;
+  --ds-header-height: 60px;
+  --ds-content-max: 1160px;
+  --ds-gutter: 16px;
+  --ds-section-gap: var(--ds-space-4);
+  --ds-card-pad: var(--ds-space-6);
+
+  /* 3-Tier Button Size Matrix (Strict: zero ad-hoc heights) */
+  --ds-btn-lg-h: 44px;
+  --ds-btn-lg-px: 20px;
+  --ds-btn-lg-fs: 14px;
+  --ds-btn-lg-icon: 16px;
+  --ds-btn-lg-gap: 8px;
+  --ds-btn-lg-r: var(--ds-radius-sm);
+
+  --ds-btn-md-h: 36px;
+  --ds-btn-md-px: 14px;
+  --ds-btn-md-fs: 13.5px;
+  --ds-btn-md-icon: 15px;
+  --ds-btn-md-gap: 6px;
+  --ds-btn-md-r: var(--ds-radius-sm);
+
+  --ds-btn-sm-h: 30px;
+  --ds-btn-sm-px: 10px;
+  --ds-btn-sm-fs: 12.5px;
+  --ds-btn-sm-icon: 14px;
+  --ds-btn-sm-gap: 6px;
+  --ds-btn-sm-r: var(--ds-radius-xs);
+
+  --ds-btn-gap: var(--ds-space-2);
+
+  --ds-input-height: 40px;
+  --ds-input-pad-x: var(--ds-space-3);
+
+  /* 3-Tier Centered Card Dialog Widths */
+  --ds-modal-s: 440px;
+  --ds-modal-m: 520px;
+  --ds-modal-l: 600px;
+
+  --ds-switch-track-off: #a1a1aa;
+  --ds-switch-thumb: #ffffff;
+  --ds-switch-thumb-on: #ffffff;
+}
+
+/* ==========================================================================
+   Preset 1B: Obsidian Mono Dark (mono-dark) — Pure neutral deep zinc gray
+   ========================================================================== */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ds-bg-canvas: var(--ds-zinc-950);
+  --ds-bg-surface: var(--ds-zinc-925);
+  --ds-bg-subtle: var(--ds-zinc-850);
+  --ds-bg-inset: #16161a;
+  --ds-bg-hover: #24242a;
+  --ds-bg-active: #2d2d35;
+  --ds-bg-scrim: rgba(0, 0, 0, 0.72);
+  --ds-bg-toast: var(--ds-zinc-800);
+  --ds-toast-fg: #fafafa;
+
+  --ds-border-subtle: var(--ds-zinc-800);
+  --ds-border-divider: #1f1f24;
+  --ds-border-control: var(--ds-zinc-700);
+  --ds-border-control-hover: var(--ds-zinc-600);
+
+  --ds-ink-primary: #fafafa;
+  --ds-ink-body: var(--ds-zinc-300);
+  --ds-ink-muted: var(--ds-zinc-400);
+  --ds-ink-placeholder: #8b8b95;
+  --ds-ink-inverse: #ffffff;
+
+  --ds-accent: var(--ds-zinc-100);
+  --ds-accent-hover: var(--ds-zinc-0);
+  --ds-accent-active: var(--ds-zinc-200);
+  --ds-accent-on: var(--ds-zinc-950);
+  --ds-accent-soft: #222227;
+  --ds-accent-soft-hover: #2b2b32;
+  --ds-accent-border: var(--ds-zinc-700);
+  --ds-accent-ink: #fafafa;
+  --ds-focus-outline: var(--ds-zinc-200);
+  --ds-focus-ring: rgba(244, 244, 245, 0.24);
+
+  --ds-status-success-bg: rgba(16, 185, 129, 0.14);
+  --ds-status-success-fg: #6ee7b7;
+  --ds-status-success-border: rgba(52, 211, 153, 0.28);
+
+  --ds-status-warning-bg: rgba(245, 158, 11, 0.14);
+  --ds-status-warning-fg: #fcd34d;
+  --ds-status-warning-border: rgba(251, 191, 36, 0.28);
+  --ds-status-warning-dot: #fbbf24;
+
+  --ds-status-danger-bg: rgba(239, 68, 68, 0.14);
+  --ds-status-danger-fg: #fca5a5;
+  --ds-status-danger-border: rgba(248, 113, 113, 0.30);
+  --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
+  --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
+  --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
+  --ds-status-danger-solid: #dc2626;
+  --ds-status-danger-solid-hover: #ef4444;
+  --ds-status-danger-solid-active: #b91c1c;
+  --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
+
+  --ds-status-info-bg: rgba(59, 130, 246, 0.16);
+  --ds-status-info-fg: #93c5fd;
+  --ds-status-info-border: rgba(96, 165, 250, 0.32);
+
+  --ds-status-neutral-bg: #222227;
+  --ds-status-neutral-fg: var(--ds-zinc-300);
+  --ds-status-neutral-border: var(--ds-zinc-700);
+
+  --ds-status-readonly-bg: var(--ds-zinc-850);
+  --ds-status-readonly-fg: var(--ds-zinc-400);
+  --ds-status-readonly-border: #323239;
+
+  --ds-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --ds-shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --ds-shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.52);
+  --ds-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.68);
+  --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 16px rgba(0, 0, 0, 0.45);
+
+  --ds-logo-filter: invert(1) brightness(0.95);
+  --ds-switch-track-off: var(--ds-zinc-700);
+  --ds-switch-thumb: #fafafa;
+  --ds-switch-thumb-on: var(--ds-zinc-950);
+}
+
+/* ==========================================================================
+   Preset 2A: Classic Cobalt Light (cobalt-light)
+   ========================================================================== */
+:root[data-accent="cobalt"] {
   --ds-bg-canvas: var(--ds-slate-100);
   --ds-bg-surface: var(--ds-slate-0);
-  --ds-bg-subtle: var(--ds-slate-50);
+  --ds-bg-subtle: #f1f5f9;
   --ds-bg-inset: var(--ds-slate-50);
-  --ds-bg-hover: #f1f5f9;
-  --ds-bg-active: #e7eef8;
+  --ds-bg-hover: #e9eff6;
+  --ds-bg-active: #dde7f4;
   --ds-bg-scrim: rgba(15, 23, 42, 0.44);
   --ds-bg-toast: var(--ds-slate-900);
+  --ds-toast-fg: var(--ds-slate-0);
 
   --ds-border-subtle: var(--ds-slate-200);
   --ds-border-divider: var(--ds-slate-150);
@@ -137,34 +373,13 @@
   --ds-accent: var(--ds-blue-600);
   --ds-accent-hover: var(--ds-blue-700);
   --ds-accent-active: var(--ds-blue-800);
+  --ds-accent-on: var(--ds-slate-0);
   --ds-accent-soft: var(--ds-blue-50);
   --ds-accent-soft-hover: var(--ds-blue-100);
   --ds-accent-border: var(--ds-blue-200);
   --ds-accent-ink: var(--ds-blue-700);
   --ds-focus-outline: var(--ds-blue-500);
   --ds-focus-ring: rgba(37, 99, 235, 0.22);
-
-  /* Status Semantics (All WCAG AA >= 4.5:1 verified) */
-  --ds-status-success-bg: var(--ds-green-50);
-  --ds-status-success-fg: var(--ds-green-700);
-  --ds-status-success-border: var(--ds-green-200);
-
-  --ds-status-warning-bg: var(--ds-amber-50);
-  --ds-status-warning-fg: var(--ds-amber-800);
-  --ds-status-warning-border: var(--ds-amber-200);
-  --ds-status-warning-dot: var(--ds-amber-600);
-
-  --ds-status-danger-bg: var(--ds-red-50);
-  --ds-status-danger-fg: var(--ds-red-700);
-  --ds-status-danger-border: var(--ds-red-200);
-  --ds-status-danger-solid: var(--ds-red-600);
-  --ds-status-danger-solid-hover: var(--ds-red-700);
-  --ds-status-danger-solid-active: var(--ds-red-800);
-  --ds-status-danger-ring: rgba(220, 38, 38, 0.2);
-
-  --ds-status-info-bg: var(--ds-blue-50);
-  --ds-status-info-fg: var(--ds-blue-700);
-  --ds-status-info-border: var(--ds-blue-200);
 
   --ds-status-neutral-bg: #f1f5f9;
   --ds-status-neutral-fg: var(--ds-slate-600);
@@ -174,149 +389,109 @@
   --ds-status-readonly-fg: var(--ds-slate-600);
   --ds-status-readonly-border: var(--ds-slate-200);
 
-  /* Elevation (Clean solid surfaces + hairline borders + soft shadows) */
   --ds-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --ds-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --ds-shadow-menu: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
   --ds-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
   --ds-shadow-dialog: 0 24px 64px rgba(15, 23, 42, 0.22), 0 4px 16px rgba(15, 23, 42, 0.08);
   --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 12px rgba(15, 23, 42, 0.04);
 
-  /* Logo adaptation filter (none in light mode; inverted cleanly in dark mode) */
-  --ds-logo-filter: none;
-
-  /* ------------------------------------------------------------------------
-     3. COMPONENT TOKENS
-     ------------------------------------------------------------------------ */
-  --ds-rail-width: 224px;
-  --ds-header-height: 64px;
-  --ds-content-max: 1160px;
-  --ds-gutter: clamp(20px, 2.4vw, 32px);
-  --ds-section-gap: var(--ds-space-5);
-  --ds-card-pad: var(--ds-space-6);
-
-  --ds-btn-height: 36px;
-  --ds-btn-height-lg: 40px;
-  --ds-btn-size: var(--ds-text-sm);
-  --ds-btn-gap: var(--ds-space-2);
-  --ds-btn-pad-x: 14px;
-
-  --ds-input-height: 40px;
-  --ds-input-pad-x: var(--ds-space-3);
-
-  --ds-modal-width: 460px;
-  --ds-drawer-width: 480px;
-
   --ds-switch-track-off: #94a3b8;
   --ds-switch-thumb: #ffffff;
+  --ds-switch-thumb-on: #ffffff;
 }
 
 /* ==========================================================================
-   Dark Mode Semantic Override
-   Applied explicitly via [data-theme="dark"] or via [data-theme="auto"] when
-   the OS requests dark mode. All foreground/background pairs exceed 4.5:1.
+   Preset 2B: Classic Cobalt Dark (cobalt-dark)
    ========================================================================== */
-:root[data-theme="dark"] {
+:root[data-theme="dark"][data-accent="cobalt"] {
   color-scheme: dark;
 
-  --ds-bg-canvas: #0b1120;
+  --ds-bg-canvas: var(--ds-slate-950);
   --ds-bg-surface: #111827;
-  --ds-bg-subtle: #162032;
-  --ds-bg-inset: #0f172a;
-  --ds-bg-hover: #1e293b;
+  --ds-bg-subtle: var(--ds-slate-850);
+  --ds-bg-inset: var(--ds-slate-900);
+  --ds-bg-hover: var(--ds-slate-800);
   --ds-bg-active: #273549;
   --ds-bg-scrim: rgba(2, 6, 23, 0.74);
-  --ds-bg-toast: #1e293b;
+  --ds-bg-toast: var(--ds-slate-800);
+  --ds-toast-fg: var(--ds-slate-50);
 
   --ds-border-subtle: #233044;
   --ds-border-divider: #1c273a;
-  --ds-border-control: #334155;
-  --ds-border-control-hover: #475569;
+  --ds-border-control: var(--ds-slate-700);
+  --ds-border-control-hover: var(--ds-slate-600);
 
-  --ds-ink-primary: #f8fafc;
-  --ds-ink-body: #cbd5e1;
-  --ds-ink-muted: #94a3b8;
+  --ds-ink-primary: var(--ds-slate-50);
+  --ds-ink-body: var(--ds-slate-300);
+  --ds-ink-muted: var(--ds-slate-400);
   --ds-ink-placeholder: #7c8da6;
   --ds-ink-inverse: #ffffff;
 
-  --ds-accent: #2563eb;
-  --ds-accent-hover: #1d4ed8;
-  --ds-accent-active: #1e40af;
+  --ds-accent: var(--ds-blue-600);
+  --ds-accent-hover: var(--ds-blue-700);
+  --ds-accent-active: var(--ds-blue-800);
+  --ds-accent-on: #ffffff;
   --ds-accent-soft: rgba(59, 130, 246, 0.16);
   --ds-accent-soft-hover: rgba(59, 130, 246, 0.24);
   --ds-accent-border: rgba(96, 165, 250, 0.34);
-  --ds-accent-ink: #93c5fd;
-  --ds-focus-outline: #60a5fa;
+  --ds-accent-ink: var(--ds-blue-300);
+  --ds-focus-outline: var(--ds-blue-400);
   --ds-focus-ring: rgba(96, 165, 250, 0.32);
 
-  --ds-status-success-bg: rgba(16, 185, 129, 0.14);
-  --ds-status-success-fg: #6ee7b7;
-  --ds-status-success-border: rgba(52, 211, 153, 0.28);
+  --ds-status-neutral-bg: var(--ds-slate-800);
+  --ds-status-neutral-fg: var(--ds-slate-300);
+  --ds-status-neutral-border: var(--ds-slate-700);
 
-  --ds-status-warning-bg: rgba(245, 158, 11, 0.14);
-  --ds-status-warning-fg: #fcd34d;
-  --ds-status-warning-border: rgba(251, 191, 36, 0.28);
-  --ds-status-warning-dot: #fbbf24;
-
-  --ds-status-danger-bg: rgba(239, 68, 68, 0.14);
-  --ds-status-danger-fg: #fca5a5;
-  --ds-status-danger-border: rgba(248, 113, 113, 0.3);
-  --ds-status-danger-solid: #dc2626;
-  --ds-status-danger-solid-hover: #ef4444;
-  --ds-status-danger-solid-active: #b91c1c;
-  --ds-status-danger-ring: rgba(248, 113, 113, 0.32);
-
-  --ds-status-info-bg: rgba(59, 130, 246, 0.16);
-  --ds-status-info-fg: #93c5fd;
-  --ds-status-info-border: rgba(96, 165, 250, 0.32);
-
-  --ds-status-neutral-bg: #1e293b;
-  --ds-status-neutral-fg: #cbd5e1;
-  --ds-status-neutral-border: #334155;
-
-  --ds-status-readonly-bg: #162032;
-  --ds-status-readonly-fg: #94a3b8;
+  --ds-status-readonly-bg: var(--ds-slate-850);
+  --ds-status-readonly-fg: var(--ds-slate-400);
   --ds-status-readonly-border: #2a3950;
 
-  --ds-shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.3);
+  --ds-shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.30);
   --ds-shadow-card: 0 1px 2px rgba(2, 6, 23, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --ds-shadow-menu: 0 12px 32px rgba(2, 6, 23, 0.56), 0 2px 8px rgba(2, 6, 23, 0.35);
   --ds-shadow-elevated: 0 10px 28px rgba(2, 6, 23, 0.45);
   --ds-shadow-dialog: 0 24px 64px rgba(2, 6, 23, 0.65);
   --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 16px rgba(2, 6, 23, 0.45);
 
   --ds-logo-filter: invert(1) brightness(0.95);
-  --ds-switch-track-off: #475569;
-  --ds-switch-thumb: #f8fafc;
+  --ds-switch-track-off: var(--ds-slate-600);
+  --ds-switch-thumb: var(--ds-slate-50);
+  --ds-switch-thumb-on: #ffffff;
 }
 
+/* Optional OS-automatic mode for cross-project reuse */
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] {
     color-scheme: dark;
-    --ds-bg-canvas: #0b1120;
-    --ds-bg-surface: #111827;
-    --ds-bg-subtle: #162032;
-    --ds-bg-inset: #0f172a;
-    --ds-bg-hover: #1e293b;
-    --ds-bg-active: #273549;
-    --ds-bg-scrim: rgba(2, 6, 23, 0.74);
-    --ds-bg-toast: #1e293b;
-    --ds-border-subtle: #233044;
-    --ds-border-divider: #1c273a;
-    --ds-border-control: #334155;
-    --ds-border-control-hover: #475569;
-    --ds-ink-primary: #f8fafc;
-    --ds-ink-body: #cbd5e1;
-    --ds-ink-muted: #94a3b8;
-    --ds-ink-placeholder: #7c8da6;
+    --ds-bg-canvas: var(--ds-zinc-950);
+    --ds-bg-surface: var(--ds-zinc-925);
+    --ds-bg-subtle: var(--ds-zinc-850);
+    --ds-bg-inset: #16161a;
+    --ds-bg-hover: #24242a;
+    --ds-bg-active: #2d2d35;
+    --ds-bg-scrim: rgba(0, 0, 0, 0.72);
+    --ds-bg-toast: var(--ds-zinc-800);
+    --ds-toast-fg: #fafafa;
+    --ds-border-subtle: var(--ds-zinc-800);
+    --ds-border-divider: #1f1f24;
+    --ds-border-control: var(--ds-zinc-700);
+    --ds-border-control-hover: var(--ds-zinc-600);
+    --ds-ink-primary: #fafafa;
+    --ds-ink-body: var(--ds-zinc-300);
+    --ds-ink-muted: var(--ds-zinc-400);
+    --ds-ink-placeholder: #8b8b95;
     --ds-ink-inverse: #ffffff;
-    --ds-accent: #2563eb;
-    --ds-accent-hover: #1d4ed8;
-    --ds-accent-active: #1e40af;
-    --ds-accent-soft: rgba(59, 130, 246, 0.16);
-    --ds-accent-soft-hover: rgba(59, 130, 246, 0.24);
-    --ds-accent-border: rgba(96, 165, 250, 0.34);
-    --ds-accent-ink: #93c5fd;
-    --ds-focus-outline: #60a5fa;
-    --ds-focus-ring: rgba(96, 165, 250, 0.32);
+    --ds-accent: var(--ds-zinc-100);
+    --ds-accent-hover: var(--ds-zinc-0);
+    --ds-accent-active: var(--ds-zinc-200);
+    --ds-accent-on: var(--ds-zinc-950);
+    --ds-accent-soft: #222227;
+    --ds-accent-soft-hover: #2b2b32;
+    --ds-accent-border: var(--ds-zinc-700);
+    --ds-accent-ink: #fafafa;
+    --ds-focus-outline: var(--ds-zinc-200);
+    --ds-focus-ring: rgba(244, 244, 245, 0.24);
     --ds-status-success-bg: rgba(16, 185, 129, 0.14);
     --ds-status-success-fg: #6ee7b7;
     --ds-status-success-border: rgba(52, 211, 153, 0.28);
@@ -326,7 +501,10 @@
     --ds-status-warning-dot: #fbbf24;
     --ds-status-danger-bg: rgba(239, 68, 68, 0.14);
     --ds-status-danger-fg: #fca5a5;
-    --ds-status-danger-border: rgba(248, 113, 113, 0.3);
+    --ds-status-danger-border: rgba(248, 113, 113, 0.30);
+    --ds-danger-hover-bg: rgba(239, 68, 68, 0.22);
+    --ds-danger-hover-border: rgba(248, 113, 113, 0.45);
+    --ds-danger-active-bg: rgba(239, 68, 68, 0.30);
     --ds-status-danger-solid: #dc2626;
     --ds-status-danger-solid-hover: #ef4444;
     --ds-status-danger-solid-active: #b91c1c;
@@ -334,19 +512,59 @@
     --ds-status-info-bg: rgba(59, 130, 246, 0.16);
     --ds-status-info-fg: #93c5fd;
     --ds-status-info-border: rgba(96, 165, 250, 0.32);
-    --ds-status-neutral-bg: #1e293b;
-    --ds-status-neutral-fg: #cbd5e1;
-    --ds-status-neutral-border: #334155;
-    --ds-status-readonly-bg: #162032;
-    --ds-status-readonly-fg: #94a3b8;
-    --ds-status-readonly-border: #2a3950;
-    --ds-shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.3);
-    --ds-shadow-card: 0 1px 2px rgba(2, 6, 23, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.02);
-    --ds-shadow-elevated: 0 10px 28px rgba(2, 6, 23, 0.45);
-    --ds-shadow-dialog: 0 24px 64px rgba(2, 6, 23, 0.65);
-    --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 16px rgba(2, 6, 23, 0.45);
+    --ds-status-neutral-bg: #222227;
+    --ds-status-neutral-fg: var(--ds-zinc-300);
+    --ds-status-neutral-border: var(--ds-zinc-700);
+    --ds-status-readonly-bg: var(--ds-zinc-850);
+    --ds-status-readonly-fg: var(--ds-zinc-400);
+    --ds-status-readonly-border: #323239;
+    --ds-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.02);
+    --ds-shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --ds-shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.52);
+    --ds-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.68);
+    --ds-shadow-tabbar: 0 -1px 0 var(--ds-border-subtle), 0 -4px 16px rgba(0, 0, 0, 0.45);
     --ds-logo-filter: invert(1) brightness(0.95);
-    --ds-switch-track-off: #475569;
-    --ds-switch-thumb: #f8fafc;
+    --ds-switch-track-off: var(--ds-zinc-700);
+    --ds-switch-thumb: #fafafa;
+    --ds-switch-thumb-on: var(--ds-zinc-950);
+  }
+  :root[data-theme="auto"][data-accent="cobalt"] {
+    --ds-bg-canvas: var(--ds-slate-950);
+    --ds-bg-surface: #111827;
+    --ds-bg-subtle: var(--ds-slate-850);
+    --ds-bg-inset: var(--ds-slate-900);
+    --ds-bg-hover: var(--ds-slate-800);
+    --ds-bg-active: #273549;
+    --ds-bg-scrim: rgba(2, 6, 23, 0.74);
+    --ds-bg-toast: var(--ds-slate-800);
+    --ds-toast-fg: var(--ds-slate-50);
+    --ds-border-subtle: #233044;
+    --ds-border-divider: #1c273a;
+    --ds-border-control: var(--ds-slate-700);
+    --ds-border-control-hover: var(--ds-slate-600);
+    --ds-ink-primary: var(--ds-slate-50);
+    --ds-ink-body: var(--ds-slate-300);
+    --ds-ink-muted: var(--ds-slate-400);
+    --ds-ink-placeholder: #7c8da6;
+    --ds-accent: var(--ds-blue-600);
+    --ds-accent-hover: var(--ds-blue-700);
+    --ds-accent-active: var(--ds-blue-800);
+    --ds-accent-on: #ffffff;
+    --ds-accent-soft: rgba(59, 130, 246, 0.16);
+    --ds-accent-soft-hover: rgba(59, 130, 246, 0.24);
+    --ds-accent-border: rgba(96, 165, 250, 0.34);
+    --ds-accent-ink: var(--ds-blue-300);
+    --ds-focus-outline: var(--ds-blue-400);
+    --ds-focus-ring: rgba(96, 165, 250, 0.32);
+    --ds-status-neutral-bg: var(--ds-slate-800);
+    --ds-status-neutral-fg: var(--ds-slate-300);
+    --ds-status-neutral-border: var(--ds-slate-700);
+    --ds-status-readonly-bg: var(--ds-slate-850);
+    --ds-status-readonly-fg: var(--ds-slate-400);
+    --ds-status-readonly-border: #2a3950;
+    --ds-switch-track-off: var(--ds-slate-600);
+    --ds-switch-thumb: var(--ds-slate-50);
+    --ds-switch-thumb-on: #ffffff;
   }
 }

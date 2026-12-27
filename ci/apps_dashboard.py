@@ -83,7 +83,9 @@ def exercise(browser, info, directory, shots):
     shot("desktop")
     shot("mobile", 390, 920)
     shot("narrow", 320, 900)
-    page.locator('[data-do="feed-edit:p"]').click()
+    page.locator('[data-menu-toggle="feed-p"]').click()
+    expect(page.locator('#menu-feed-p')).to_be_visible()
+    page.locator('#menu-feed-p [data-do="feed-edit:p"]').click()
     expect(page.locator('dialog [name="auto"]')).to_be_checked()
     expect(page.locator('dialog [name="credential"]')).to_have_value("")
     shot("edit", 390, 844)
@@ -105,7 +107,8 @@ def exercise(browser, info, directory, shots):
     }""")
     expect(rows.first.locator('[data-do="feed-check:p"]')).to_be_disabled()
     assert requests == ["check"]
-    page.locator('[data-do="feed-edit:s"]').click()
+    page.locator('[data-menu-toggle="feed-s"]').click()
+    page.locator('#menu-feed-s [data-do="feed-edit:s"]').click()
     field = page.locator('dialog input[name="repo"]')
     field.fill("example/edited")
     public.update(Checking=False, Result="未发现新的获准发布构建",
@@ -115,7 +118,8 @@ def exercise(browser, info, directory, shots):
     expect(page.locator("textarea")).to_have_value("未保存的草稿")
     assert page.locator('input[name="ipa"]').evaluate("e=>e.files.length") == 1
     page.locator("dialog [data-do=cancel]").click()
-    page.locator('[data-do="feed-delete:s"]').click()
+    page.locator('[data-menu-toggle="feed-s"]').click()
+    page.locator('#menu-feed-s [data-do="feed-delete:s"]').click()
     expect(page.locator("dialog")).to_contain_text(private["Repo"])
     page.locator("dialog [data-do=cancel]").click()
     assert requests == ["check"]

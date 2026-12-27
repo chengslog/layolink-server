@@ -26,24 +26,24 @@ const portErrors={
 function portHeader(){
  const p=state.ports
  if(!p.gateway||p.broken||!p.book.fingerprint||p.book.pending)return ''
- return button('添加端口','port-add','plus','primary')
+ return button('添加端口','port-add','plus','primary btn-md')
 }
 function portRow(rule,i,pending){
  const open=rule.state==='open', partial=rule.state==='partial'
  const status=pending?badge('待核对','warn'):partial?badge('未完全生效','warn'):open?badge('已放行','good'):badge('已关闭')
  const name=esc(rule.name), label=rule.protocol.toUpperCase()+' '+rule.port
- const toggle=pending?'':partial?button('撤销残留','port-close:'+i,'','text danger'):
+ const toggle=pending?'':partial?button('撤销残留','port-close:'+i,'','danger btn-sm'):
    `<button class="port-toggle" type="button" role="switch" aria-checked="${open}" aria-label="${open?'关闭':'放行'} ${name} ${label}" data-do="port-${open?'close':'open'}:${i}"><span></span></button>`
  return `<li class="port-row">
  <div class="port-id"><span class="tile">${icon('ports')}</span><div><b>${name}</b><small>${label}</small></div></div>
- <div class="port-tools">${status}${toggle}${!pending&&!open&&!partial?button('<span class="sr">移除 '+name+'</span>','port-forget:'+i,'trash','icon'):'<span class="port-space"></span>'}</div>
+ <div class="port-tools">${status}${toggle}${!pending&&!open&&!partial?button('<span class="sr">移除 '+name+'</span>','port-forget:'+i,'trash','icon btn-sm'):'<span class="port-space"></span>'}</div>
  </li>`
 }
 function portView(){
  const {gateway,nas,broken,book}=state.ports
  if(!gateway||broken)return info('防火墙管理暂不可用',broken?'请核对原项目的私有配置卷。':'当前支持使用局域网 IPv4 地址、网关末段为 1 的 AX9000。','warn')
  const rules=book.rules||[],bound=!!book.fingerprint
- const verify=button(bound?'重新核对':'验证路由器','port-inspect',bound?'refresh':'security',bound&&!book.pending?'ghost':'primary')
+ const verify=button(bound?'重新核对':'验证路由器','port-inspect',bound?'refresh':'security',(bound&&!book.pending?'ghost':'primary')+' btn-md')
  const connection=block(`<div class="line static router-head">${tile('router')}<div class="grow"><b>小米 AX9000</b>
  <small>${book.checked?'上次核对 '+shortTime(book.checked):esc(gateway)+' · 尚未验证'}</small></div>${verify}</div>`)
  const warning=book.pending?info('上次变更待核对','请重新读取路由器状态。核对前暂停所有开关。','warn'):rules.some(r=>r.state==='partial')?info('存在未完成的规则','请先撤销残留，再决定是否重新放行。','warn'):''
@@ -79,8 +79,8 @@ function portDialog(type,index){
   fields+=`<label class="check"><input type="checkbox" required name="confirmed"><span>${esc(desc)}</span></label>`
  }
  if(!forget)fields+=field('路由器 SSH 密码','sshPassword','password','autocomplete="off" required maxlength="256" data-1p-ignore data-lpignore="true"','仅本次连接 root@'+esc(gateway)+' 使用，后台不保存。')
- const mode=verify||type==='port-add'?'drawer':(forget||op==='close')?'danger':'verify'
- dialog(title,`<form data-form="ports" autocomplete="off">${fields}${primary(submit)}</form>`,mode)
+ const opts=verify?{mode:'center',size:'m'}:(forget||op==='close')?{mode:'danger',size:'s'}:{mode:'verify',size:'m'}
+ dialog(title,`<form data-form="ports" autocomplete="off">${fields}${primary(submit,'btn-md')}</form>`,opts)
  if(open){
   const f=modal.querySelector('form'), controls=f.elements
   const confirmation=f.querySelector('.check span')

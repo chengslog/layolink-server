@@ -119,20 +119,29 @@ CHECK = """() => {
  const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'
  const controls=[...root.querySelectorAll('button,summary,input[type=file]')].filter(visible)
  for(const el of controls){
-  const r=el.getBoundingClientRect(), key=el.dataset.do||el.tagName
+  const r=el.getBoundingClientRect(), key=el.dataset.do||el.dataset.menuToggle||el.tagName
   if(r.left< -1||r.right>innerWidth+1)issues.push('outside '+key)
   if(innerWidth<=760&&(r.width<43.9||r.height<43.9))issues.push('target '+key)
   if(el.tagName==='BUTTON'&&!el.textContent.trim()&&!el.getAttribute('aria-label'))issues.push('name '+key)
   if(el.matches('button,summary')&&el.scrollWidth>el.clientWidth+2)issues.push('clipped '+key)
+  if(el.matches('button.control')){
+   const st=getComputedStyle(el)
+   if(parseFloat(st.borderTopWidth)<0.5||st.borderTopColor==='rgba(0, 0, 0, 0)')issues.push('borderless '+key)
+   if(innerWidth>760&&![30,36,44].some(h=>Math.abs(r.height-h)<=1))issues.push('height('+Math.round(r.height)+') '+key)
+  }
  }
  for(const group of root.querySelectorAll('.actions,.repo-tools,.dialog-actions,.device-actions,.ios-links,.service-tools')){
-  const btn=[...group.querySelectorAll('button')].filter(visible)
+  const btn=[...group.querySelectorAll(':scope > button')].filter(visible)
+  const textBtn=btn.filter(e=>!e.classList.contains('icon'))
+  if(textBtn.length>2)issues.push('too-many-buttons('+textBtn.length+')')
   if(btn.filter(e=>e.classList.contains('primary')).length>1)issues.push('duplicate emphasis')
-  for(const [i,a] of btn.entries())for(const b of btn.slice(i+1)){
+  const all=[...group.querySelectorAll(':scope > button, :scope > .more-menu > .more-trigger')].filter(visible)
+  for(const [i,a] of all.entries())for(const b of all.slice(i+1)){
    const x=a.getBoundingClientRect(),y=b.getBoundingClientRect()
    if(Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>1&&Math.min(x.right,y.right)-Math.max(x.left,y.left)>1)issues.push('overlap')
   }
  }
+ if(modal.open&&modal.classList.contains('drawer'))issues.push('drawer-not-removed')
  return {issues,controls:controls.length,dialog:modal.open,title:modal.open?modal.getAttribute('aria-label'):document.querySelector('#title,.authform h2')?.textContent}
 }"""
 
@@ -181,8 +190,8 @@ def exercise(browser, info, directory, shots):
                                     "history":"#apps-history", "token":"section:has([data-do=app-publisher])"}
                         for label, selector in sections.items():
                             page.locator(selector).last.screenshot(path=shots/f"{width}-section-{label}.png")
-                    if result["dialog"] and page.evaluate("modal.scrollHeight > modal.clientHeight + 1"):
-                        page.evaluate("modal.scrollTop=modal.scrollHeight")
+                    if result["dialog"] and page.evaluate("(() => { const b = modal.querySelector('.dialog-body') || modal; return b.scrollHeight > b.clientHeight + 1 })()"):
+                        page.evaluate("(() => { const b = modal.querySelector('.dialog-body') || modal; b.scrollTop = b.scrollHeight })()")
                         page.screenshot(path=shots/f"{width}-{name}-bottom.png", animations="disabled")
                 if result["dialog"]:
                     page.keyboard.press("Escape")
@@ -211,10 +220,32 @@ def exercise(browser, info, directory, shots):
             page.locator("dialog").wait_for()
             page.keyboard.press("Escape")
             assert help_button.evaluate("e=>document.activeElement===e")
-            page.locator('[data-do="feed-delete:p"]').click()
+            trigger=page.locator('[data-menu-toggle="feed-p"]')
+            trigger.click()
+            assert trigger.get_attribute("aria-expanded") == "true"
+            assert page.locator('#menu-feed-p').is_visible()
+            page.keyboard.press("Escape")
+            assert trigger.get_attribute("aria-expanded") == "false"
+            assert trigger.evaluate("e=>document.activeElement===e")
+            trigger.click()
+            page.locator('#menu-feed-p [data-do="feed-delete:p"]').click()
             assert page.locator('dialog .destructive').count()==1
             page.locator('dialog [data-do=dismiss]').click()
             assert not page.locator("dialog").is_visible()
+            if width > 760:
+                theme_btn=page.locator('.head-tools [data-do=theme]')
+                assert theme_btn.get_attribute("data-icon") == "moon"
+                theme_btn.click()
+                assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+                assert theme_btn.get_attribute("data-icon") == "sun"
+                theme_btn.click()
+                assert page.evaluate("document.documentElement.dataset.theme") == "light"
+                assert theme_btn.get_attribute("data-icon") == "moon"
+                accent_btn=page.locator('.head-tools [data-do=accent]')
+                accent_btn.click()
+                assert page.evaluate("document.documentElement.dataset.accent") == "cobalt"
+                accent_btn.click()
+                assert page.evaluate("document.documentElement.dataset.accent") == "mono"
             summary=page.locator("details summary").first
             summary.focus()
             page.keyboard.press("Space")

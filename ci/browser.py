@@ -139,9 +139,11 @@ def exercise(browser, info, directory, screenshots):
     expect(page.locator(".brand img")).to_have_attribute("src", "/logo-horizontal.svg?v=2")
     page.wait_for_function("document.querySelector('.brand img')?.naturalWidth===1502")
     assert page.locator(".brand img").evaluate("e=>e.naturalHeight===744")
-    assert page.locator("aside").bounding_box()["width"] == 224
-    assert page.locator("body").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(245, 247, 250)"
-    assert page.locator(".welcome button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(37, 99, 235)"
+    assert page.locator("aside").bounding_box()["width"] == 232
+    assert page.locator("aside").evaluate("e=>getComputedStyle(e).borderRadius") == "12px"
+    assert page.locator(".headerInner").evaluate("e=>getComputedStyle(e).borderRadius") == "12px"
+    assert page.locator("body").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(246, 246, 247)"
+    assert page.locator(".welcome button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(17, 24, 39)"
     shot("02-setup")
     act("config")
     field("domain").fill(hostname)
@@ -318,10 +320,13 @@ def exercise(browser, info, directory, screenshots):
             create.locator('[type="submit"]').click()
             expect(page.get_by_text("example/mobile", exact=True)).to_be_visible()
             assert fake not in page.content()
-            button("编辑").click()
+            page.locator('.repo-row [data-menu-toggle]').first.click()
+            expect(page.locator('.menu-popover:visible')).to_have_count(1)
+            page.locator('.menu-popover:visible [role="menuitem"]', has_text="编辑").click()
             expect(page.locator('[name="credential"]:visible')).to_have_value("")
             act("cancel")
-            button("删除").click()
+            page.locator('.repo-row [data-menu-toggle]').first.click()
+            page.locator('.menu-popover:visible [role="menuitem"]', has_text="删除").click()
             button("确认删除来源").click()
             expect(page.get_by_text("example/mobile", exact=True)).to_have_count(0)
             field("ipa").set_input_files(directory / "demo.ipa")
@@ -606,7 +611,8 @@ def exercise(browser, info, directory, screenshots):
     assert len(list(folder.glob("*.db.age"))) == 2
     size(1440,980)
     shot("08-backup")
-    act("backup-stop")
+    page.locator('.schedule-card [data-menu-toggle="backup-schedule"]').click()
+    page.locator('.menu-popover:visible [role="menuitem"]', has_text="停用定时备份").click()
     button("确认停用").click()
     expect(page.locator(".schedule-card")).to_contain_text("未启用")
     assert len(list(folder.glob("*.db.age"))) == 2

@@ -1,4 +1,3 @@
-
 'use strict'
 const app=document.querySelector('#app'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast')
 let csrf='', version='', release='', state=null, page='overview', toastTimer, secretTimer, busy=false
@@ -18,7 +17,7 @@ const paths={
  system:'M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2M12 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  next:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',
  about:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v5m0-9v.4',
- more:'M4 12h1m6.5 0h1m6.5 0h1',
+ more:'M5 12h.01M12 12h.01M19 12h.01',
  web:'M3 6q0-2 2-2h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2zM3 9h18M6 6.5h.1M9 6.5h.1',
  edit:'m5 15 11-11 4 4-11 11-5 1zM14 6l4 4',
  pulse:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0m5 0 3 3 5-6',
@@ -41,12 +40,16 @@ const paths={
  data:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
  phone:'M6 2h12v20H6zM11 18h2',
  desktop:'M2 4h20v13H2zM8 21h8M12 17v4',alert:'M12 3 2 21h20zM12 9v4m0 4v.2',upload:'M12 16V3M7 8l5-5 5 5M4 15v5h16v-5',
- theme:'M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
+ moon:'M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z',
+ sun:'M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41'
 }
 const desktopRoots=new Set(['overview','devices','handoff','services','cert','ports','apps','diagnostics','backup','security','about'])
 const themeMode=()=>document.documentElement.dataset.theme==='dark'?'dark':'light'
+const accentMode=()=>document.documentElement.dataset.accent==='cobalt'?'cobalt':'mono'
 const themeLabel=()=>themeMode()==='dark'?'深色':'浅色'
-const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
+const accentLabel=()=>accentMode()==='cobalt'?'经典工程蓝':'极简墨黑'
+const themeIconName=()=>themeMode()==='dark'?'sun':'moon'
+const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${name==='more'?'2.6':'1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const fmt=(t,seconds=false)=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined}):'暂无记录'
 const date=t=>t?new Date(t).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}):'尚未签发'
@@ -103,62 +106,178 @@ const password=()=>field('管理密码','password','password','required maxlengt
 const newPass=(label,name)=>field(label,name,'password','required minlength="12" maxlength="256" autocomplete="new-password" placeholder="至少 12 个字符"')
 const repeatPass=()=>field('再次输入密码','repeat','password','required autocomplete="new-password"')
 const errorBox='<p class="error" role="alert" hidden></p>'
-// Navigation rows and switches have their own semantics and layout.
+// All action buttons carry explicit bordered visual weight and 3-tier sizing (btn-lg/btn-md/btn-sm).
 const button=(label,action,ico='',cls='',checking=false)=>{
  const risk=/^(?:service-off:|port-forget:|app-rotate$|app-disable$)/.test(action)
  const glyph=ico||({'feed-edit':'edit','feed-delete':'trash','feed-check':'refresh','app-rotate':'refresh'}[action.split(':')[0]]||'')
- return `<button type="button" class="control ${cls}${risk?' danger':''}" data-do="${action}"${checking?' disabled aria-busy="true"':''}>${glyph?icon(glyph,17):''}<span class="control-label">${label}</span></button>`
+ const hasSize=/\bbtn-(?:lg|md|sm)\b/.test(cls)
+ const sizeCls=hasSize?'':' btn-md'
+ return `<button type="button" class="control ${cls}${sizeCls}${risk?' danger':''}" data-do="${action}"${checking?' disabled aria-busy="true"':''}>${glyph?icon(glyph,15):''}<span class="control-label">${label}</span></button>`
 }
 const badge=(text,kind='')=>`<span class="badge ${kind}">${esc(text)}</span>`
 const tag=(text,kind='')=>`<span class="badge tag ${kind}">${esc(text)}</span>`
-const primary=label=>`${errorBox}<button type="submit" class="primary control">${label}</button>`
+const primary=(label,size='btn-lg')=>`${errorBox}<button type="submit" class="primary control ${size}">${label}</button>`
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
 const releaseText=()=>'叠应同步 '+release
 const releaseLabel=()=>`<small class="release-label">${esc(releaseText())}</small>`
+
+/* --------------------------------------------------------------------------
+   Overflow "···" Popover Menu (ARIA menu + keyboard + viewport anti-clipping)
+   -------------------------------------------------------------------------- */
+function moreMenu(key,items,size='btn-sm',label='更多操作'){
+ const safe=String(key).replace(/[^a-zA-Z0-9_-]/g,'_')
+ const menuId='menu-'+safe
+ const rows=items.map(item=>{
+  if(item.sep)return '<div class="menu-sep" role="separator"></div>'
+  return `<button type="button" class="menu-item${item.danger?' danger':''}" role="menuitem" data-do="${esc(item.action)}">${item.ico?icon(item.ico,15):''}<span>${esc(item.label)}</span></button>`
+ }).join('')
+ return `<div class="more-menu"><button type="button" class="control subtle icon ${size} more-trigger" data-menu-toggle="${esc(key)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" aria-label="${esc(label)}">${icon('more',15)}<span class="control-label"><span class="sr">${esc(label)}</span></span></button><div class="menu-popover" id="${menuId}" role="menu" hidden>${rows}</div></div>`
+}
+let activeMenuTrigger=null, menuScrollY=0
+function closeMenus(restoreFocus=false){
+ const prev=activeMenuTrigger
+ document.querySelectorAll('.more-trigger[aria-expanded="true"]').forEach(btn=>{
+  btn.setAttribute('aria-expanded','false')
+  const pop=document.getElementById(btn.getAttribute('aria-controls'))
+  if(pop)pop.hidden=true
+ })
+ activeMenuTrigger=null
+ if(restoreFocus&&prev?.isConnected)prev.focus({preventScroll:true})
+}
+function positionMenu(trigger,pop){
+ pop.style.left='0px'
+ pop.style.top='0px'
+ const tr=trigger.getBoundingClientRect()
+ const mw=pop.offsetWidth||160, mh=pop.offsetHeight||88
+ const pad=8
+ let left=tr.right-mw
+ if(left<pad)left=pad
+ if(left+mw>window.innerWidth-pad)left=Math.max(pad,window.innerWidth-mw-pad)
+ let top=tr.bottom+6
+ if(top+mh>window.innerHeight-pad&&tr.top-mh-6>=pad){
+  top=tr.top-mh-6
+ }else if(top+mh>window.innerHeight-pad){
+  top=Math.max(pad,window.innerHeight-mh-pad)
+ }
+ pop.style.left=Math.round(left)+'px'
+ pop.style.top=Math.round(top)+'px'
+}
+function openMenu(trigger,focusFirst=false){
+ const already=trigger.getAttribute('aria-expanded')==='true'
+ closeMenus(false)
+ if(already)return
+ const pop=document.getElementById(trigger.getAttribute('aria-controls'))
+ if(!pop)return
+ trigger.setAttribute('aria-expanded','true')
+ pop.hidden=false
+ positionMenu(trigger,pop)
+ activeMenuTrigger=trigger
+ menuScrollY=window.scrollY
+ if(focusFirst)pop.querySelector('[role="menuitem"]')?.focus({preventScroll:true})
+}
+window.addEventListener('scroll',()=>{
+ if(!activeMenuTrigger)return
+ if(Math.abs(window.scrollY-menuScrollY)>16){closeMenus(false);return}
+ const pop=document.getElementById(activeMenuTrigger.getAttribute('aria-controls'))
+ if(pop&&!pop.hidden)positionMenu(activeMenuTrigger,pop)
+},true)
+window.addEventListener('resize',()=>{if(activeMenuTrigger)closeMenus(false)})
+document.addEventListener('keydown',e=>{
+ if(!activeMenuTrigger){
+  const trig=e.target.closest?.('.more-trigger')
+  if(trig&&(e.key==='ArrowDown'||e.key==='Enter'||e.key===' ')){
+   e.preventDefault();openMenu(trig,true)
+  }
+  return
+ }
+ const pop=document.getElementById(activeMenuTrigger.getAttribute('aria-controls'))
+ if(!pop||pop.hidden){activeMenuTrigger=null;return}
+ const items=[...pop.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+ if(e.key==='Escape'){e.preventDefault();closeMenus(true);return}
+ if(e.key==='Tab'){closeMenus(false);return}
+ if(!items.length)return
+ const idx=items.indexOf(document.activeElement)
+ if(e.key==='ArrowDown'){e.preventDefault();items[(idx+1+items.length)%items.length].focus({preventScroll:true})}
+ else if(e.key==='ArrowUp'){e.preventDefault();items[(idx-1+items.length)%items.length].focus({preventScroll:true})}
+ else if(e.key==='Home'){e.preventDefault();items[0].focus({preventScroll:true})}
+ else if(e.key==='End'){e.preventDefault();items[items.length-1].focus({preventScroll:true})}
+})
+
 function auth(mode){
+ closeMenus(false)
  const claim=mode==='claim',reset=mode==='reset'
  app.innerHTML=`<section class="auth"><div class="authbox"><div class="joinBrand"><img src="/logo-vertical.svg?v=2" alt="叠应同步"></div>
  <form data-form="${mode}" class="authform"><h2>${claim?'认领管理后台':reset?'重置管理密码':'欢迎回来'}</h2>
  <p>${claim?'请在绿联 Docker 容器日志中查找一次性认领码，并核对管理证书指纹。有效期为 15 分钟。':reset?'输入上次保存的恢复码。重置后原会话全部退出，将生成新的恢复码。':'使用此 NAS 上创建的管理密码登录。'}</p>
  ${claim||reset?field(claim?'一次性认领码':'恢复码','code','password','required autocomplete="one-time-code"')+newPass(claim?'设置管理密码':'新管理密码','password')+repeatPass():password()}
- ${primary(claim?'认领并登录':reset?'重置并登录':'登录')}
- ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','text')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
+ ${primary(claim?'认领并登录':reset?'重置并登录':'登录','btn-lg')}
+ ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','subtle btn-md')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
 }
 function closeModal(){clearTimeout(secretTimer);if(modal.open)modal.close();modal.className='';modal.replaceChildren()}
 modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
-function dialog(title,content,mode='center'){
+
+// Unified Centered Card Dialog (3 widths: S 440px / M 520px / L 600px, zero right drawers)
+function dialog(title,content,opts='center'){
+ closeMenus(false)
  closeModal()
- const cls=mode==='drawer'?'drawer':mode==='danger'?'modal-danger':mode==='verify'?'modal-verify':''
- modal.className=cls
+ const cfg=typeof opts==='string'?{mode:opts,size:''}:(opts||{})
+ const mode=cfg.mode||'center'
+ const size=['s','m','l'].includes(cfg.size)?cfg.size:(mode==='verify'?'m':'s')
+ const cls=['modal-'+size]
+ if(mode==='danger')cls.push('modal-danger')
+ else if(mode==='verify')cls.push('modal-verify')
+ modal.className=cls.join(' ')
  const headBadge=(mode==='danger'||mode==='verify')?`<span class="dialog-risk-dot" aria-hidden="true">${icon(mode==='danger'?'alert':'cert',16)}</span>`:''
- modal.innerHTML=`<div class="top"><div class="dialog-risk-head">${headBadge}<h2 tabindex="-1">${title}</h2></div>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
- const form=modal.querySelector('form')
+ const head=`<div class="dialog-head top"><div class="dialog-risk-head">${headBadge}<h2 tabindex="-1">${title}</h2></div>${button('<span class="sr">关闭</span>','cancel','close','subtle icon btn-sm')}</div>`
+ modal.innerHTML=head+`<div class="dialog-body">${content}</div>`+(cfg.footer?`<div class="dialog-foot dialog-actions">${cfg.footer}</div>`:'')
+ const body=modal.querySelector('.dialog-body')
+ const form=body?.querySelector(':scope > form')
  if(form){
   const submit=form.querySelector('[type=submit]')
   const op=form.elements.namedItem('operation')?.value
   const destructive=['delete','remove','disable','rotate','close','forget'].includes(op)||
    ['revoke','abandon','freeze'].includes(form.dataset.form)||(form.dataset.form==='apps'&&op==='publisher'&&state.apps.publishing)
-  if(destructive){
-   submit.classList.add('destructive')
-   if(!modal.className)modal.className='modal-danger'
+  if(submit){
+   submit.classList.remove('btn-lg','btn-sm')
+   submit.classList.add('btn-md')
+   if(destructive){
+    submit.classList.add('destructive')
+    if(!modal.classList.contains('modal-danger'))modal.classList.add('modal-danger')
+   }
   }
-  submit.insertAdjacentHTML('beforebegin',`<div class="dialog-actions">${button('取消','dismiss')}</div>`)
-  submit.previousElementSibling.append(submit)
+  const extra=[...body.children].filter(el=>el!==form)
+  const innerBody=document.createElement('div')
+  innerBody.className='dialog-body'
+  while(form.firstChild){
+   if(form.firstChild===submit)break
+   innerBody.append(form.firstChild)
+  }
+  for(const el of extra)innerBody.append(el)
+  const foot=document.createElement('div')
+  foot.className='dialog-foot dialog-actions'
+  foot.innerHTML=button('取消','dismiss','','ghost btn-md')
+  if(submit)foot.append(submit)
+  form.classList.add('dialog-form')
+  form.replaceChildren(innerBody,foot)
+  body.replaceWith(form)
  }
  modal.setAttribute('aria-label',title)
  modal.showModal()
- modal.scrollTop=0
+ modal.querySelector('.dialog-body')?.scrollTo(0,0)
  modal.querySelector('h2')?.focus({preventScroll:true})
 }
 function reveal(value,recovery=false){
- dialog(recovery?'保存管理员恢复码':'复制设备令牌',`<p>${recovery?'请将恢复码保存到密码管理器。忘记管理密码时可用它重置，使用一次后失效。':'请通过安全通道交给对应设备，勿替换已有的 CX1 配对密钥。令牌无法再次查看。'}</p>
- <div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy')}</div>
- <small>2 分钟后自动关闭，请勿截图或转发。</small><div class="actions">${button('已保存','cancel','','primary')}</div>`)
+ dialog(recovery?'保存管理员恢复码':'复制设备令牌',
+ `<p>${recovery?'请将恢复码保存到密码管理器。忘记管理密码时可用它重置，使用一次后失效。':'请通过安全通道交给对应设备，勿替换已有的 CX1 配对密钥。令牌无法再次查看。'}</p>
+ <div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy','subtle btn-sm')}</div>
+ <small>2 分钟后自动关闭，请勿截图或转发。</small>`,
+ {mode:'center',size:'s',footer:button('已保存','cancel','','primary btn-md')})
  secretTimer=setTimeout(closeModal,120000)
 }
-function confirmAction(cmd,title,desc,label,inputs='',mode='center'){
- const risk=mode==='center'&&(['revoke','abandon','freeze'].includes(cmd)||/value="(?:delete|remove|disable|rotate|close|forget)"/.test(inputs))?'danger':mode
- dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label)}</form>`,risk)
+function confirmAction(cmd,title,desc,label,inputs='',opts='center'){
+ const cfg=typeof opts==='string'?{mode:opts,size:'s'}:opts
+ const risk=(cfg.mode||'center')==='center'&&(['revoke','abandon','freeze'].includes(cmd)||/value="(?:delete|remove|disable|rotate|close|forget)"/.test(inputs))?'danger':(cfg.mode||'center')
+ dialog(title,`<form data-form="${cmd}"><p>${desc}</p>${inputs}${primary(label,'btn-md')}</form>`,{mode:risk,size:cfg.size||'s'})
 }
 const active=()=>state.devices.filter(d=>!d.revoked)
 const endpoint=()=>`https://${state.certificate.serving||state.certificate.domain}:${state.port}`
@@ -195,6 +314,7 @@ function appear(){
 }
 function go(key,arg='',root=false,fields={}){
  if(!Object.hasOwn(titles,key))return
+ closeMenus(false)
  remember()
  if(root||Object.hasOwn(tabs,key)){
   trail=[]
@@ -227,6 +347,7 @@ function signOut(){
  csrf='';state=null;refreshID++
  statusStale=false;lastCheck=0
  current=frame('overview');trail=[];tabScroll={};filter='all';logDomain='';page='overview'
+ closeMenus(false)
  closeModal();auth('login')
 }
 const iconBtn=(label,action,name,cls='')=>button(' <span class="sr">'+esc(label)+'</span>',action,name,'icon '+cls)
@@ -239,28 +360,49 @@ const stack=html=>`<div class="stack">${html}</div>`
 const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'暂无记录'
 const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
+
+function syncThemeControls(){
+ const modeBtn=document.querySelector('.head-tools [data-do="theme"]')
+ if(modeBtn){
+  const nextLabel=themeMode()==='dark'?'切换到浅色模式':'切换到深色模式'
+  modeBtn.innerHTML=icon(themeIconName(),15)+`<span class="control-label"><span class="sr">${nextLabel}</span></span>`
+  modeBtn.setAttribute('aria-label',nextLabel)
+  modeBtn.setAttribute('title',nextLabel)
+  modeBtn.dataset.icon=themeIconName()
+ }
+ const accentBtn=document.querySelector('.head-tools [data-do="accent"]')
+ if(accentBtn){
+  const nextAccent=accentMode()==='cobalt'?'极简墨黑':'经典工程蓝'
+  const label='切换主题色（当前：'+accentLabel()+'，点击切换为'+nextAccent+'）'
+  accentBtn.setAttribute('aria-label',label)
+  accentBtn.setAttribute('title',label)
+ }
+}
 function shell(){
  const n=(key,label,ic=key)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem">${icon(ic,19)}<span>${label}</span></button>`
  const t=(key,label)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem"><span class="tab-ico">${icon(key,20)}</span><span>${label}</span></button>`
+ const accentSwitch=`<button type="button" class="control subtle icon btn-md theme-desktop" data-do="accent" aria-label="切换主题色"><span class="accent-dot" aria-hidden="true"></span><span class="control-label"><span class="sr">切换主题色</span></span></button>`
  app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航">
  ${n('overview','概览')}
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
  <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
  <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
- </nav><div class="foot">${icon('security',17)}<div class="grow"><span>局域网管理</span>${releaseLabel()}</div>${iconBtn('退出登录','logout','logout')}</div></aside>
+ </nav><div class="foot">${icon('security',17)}<div class="grow"><span>局域网管理</span>${releaseLabel()}</div>${iconBtn('退出登录','logout','logout','subtle btn-sm')}</div></aside>
  <div class="main"><header><div class="headerInner">
- <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${iconBtn('切换外观模式','theme','theme','theme-desktop')}${iconBtn('刷新状态','refresh','refresh')}</div>
+ <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${accentSwitch}${iconBtn('切换外观模式','theme',themeIconName(),'subtle btn-md theme-desktop')}${iconBtn('刷新状态','refresh','refresh','subtle btn-md')}</div>
  </div></header><div class="content"><div id="stale-banner" hidden></div><div id="view"></div></div></div>
  <nav class="tabbar" aria-label="底部导航">${Object.entries(tabs).map(([k,v])=>t(k,v)).join('')}</nav></div>`
+ syncThemeControls()
 }
 function renderStaleBanner(){
  const slot=document.querySelector('#stale-banner')
  if(!slot)return
  if(!statusStale){slot.hidden=true;slot.replaceChildren();return}
  slot.hidden=false
- slot.innerHTML=`<div class="retry-banner" role="status"><div class="retry-banner-main">${icon('alert',18)}<div><strong>与管理服务连接已中断</strong><span>${lastCheck?'上次更新 '+shortTime(lastCheck)+' · 当前展示为本地快照':'状态暂不可用，请检查局域网连接后重试'}</span></div></div>${button('立即重试','refresh','refresh')}</div>`
+ slot.innerHTML=`<div class="retry-banner" role="status"><div class="retry-banner-main">${icon('alert',18)}<div><strong>与管理服务连接已中断</strong><span>${lastCheck?'上次更新 '+shortTime(lastCheck)+' · 当前展示为本地快照':'状态暂不可用，请检查局域网连接后重试'}</span></div></div>${button('立即重试','refresh','refresh','ghost btn-md')}</div>`
 }
 function paint(){
+ closeMenus(false)
  if(!app.querySelector('.layout'))shell()
  const group=groupOf(page), root=Object.hasOwn(tabs,page)
  const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',restore:'backup',schedule:'backup'})[page]||page
@@ -274,8 +416,9 @@ function paint(){
  layout.classList.toggle('subpage',!root)
  layout.dataset.desktopRoot=desktopRoots.has(page)?'true':'false'
  const trailLabel=trail.at(-1)?.key||group
- document.querySelector('#crumb').innerHTML=root?(page==='overview'?brand.replace('class="brand"','class="small-brand"'):''):button(`<span><span class="sr">返回</span>${titles[trailLabel]}</span>`,'back','back','back')
+ document.querySelector('#crumb').innerHTML=root?(page==='overview'?brand.replace('class="brand"','class="small-brand"'):''):button(`<span><span class="sr">返回</span>${titles[trailLabel]}</span>`,'back','back','subtle back btn-md')
  document.querySelector('#title').textContent=title
+ syncThemeControls()
  renderStaleBanner()
  document.querySelector('#view').innerHTML=renderers[page]()
  if(page==='editService')updateServiceForm()
@@ -341,7 +484,7 @@ function overviewContent(){
   return `<section class="welcome card"><div class="setup-progress"><span class="stepcount">首次设置 · ${first?1:2} / 2</span>
   <div class="steps"><i></i><i class="${needDevice?'on':''}"></i></div></div>
   ${tile(needDevice?'devices':'cert')}<div class="grow"><h2>${heading}</h2><p>${esc(sub)}</p></div>
-  ${button(next,needDevice?'add':wait?'cert-main':'config','arrow','primary')}</section>`
+  ${button(next,needDevice?'add':wait?'cert-main':'config','arrow','primary btn-lg')}</section>`
  }
  const problems=issues(), warning=!certified(c)||!!state.pending?.frozen
  const status=!certified(c)?c.busy?'证书签发中':'同步入口待配置':state.pending?.frozen?'写回已冻结':state.pending?'等待写回确认':state.last?'同步服务已就绪':'等待设备连接'
@@ -349,15 +492,15 @@ function overviewContent(){
  const numbers=[['同步版本',state.rev,'handoff'],['已配对设备',devices.length,'devices'],['已启用转发',serviceList().filter(r=>r.spec.enabled).length+Number(!!state.webdav.enabled),'services']]
  return `<section class="summary card"><div class="summary-head">${tile(warning?'alert':'diagnostics',warning?'warn':'good')}
  <div class="grow"><h2>${status}</h2><p>${state.last?'最近访问 '+fmt(state.last):'本次启动后暂无同步请求'}</p></div>
- ${certified(c)?button('复制同步地址','copy-url','copy','ghost'):button('查看证书','cert-main','cert','ghost')}</div>
+ ${certified(c)?button('复制同步地址','copy-url','copy','ghost btn-md'):button('查看证书','cert-main','cert','ghost btn-md')}</div>
  <div class="numbers">${numbers.map(([key,value,target])=>`<button data-do="${target}" type="button"><span>${key}${more()}</span><strong>${esc(value)}</strong></button>`).join('')}</div></section>
- ${problems.length?card('当前事项',issueRows(problems.slice(0,3)),problems.length>3?button('全部 '+problems.length,'diagnostics','','text'):''):''}
- <div class="grid">${card(caption('最近设备',onlineSummary(devices)),recent.length?recent.map(deviceLine).join(''):empty('暂无设备','请到同步管理添加设备。','devices'),button('管理','devices','next','text after'))}
- ${card('近期日志',eventList(state.events.slice(0,4),true),button('全部日志','diagnostics','next','text after'))}</div>`
+ ${problems.length?card('当前事项',issueRows(problems.slice(0,3)),problems.length>3?button('全部 '+problems.length,'diagnostics','','subtle btn-sm'):''):''}
+ <div class="grid">${card(caption('最近设备',onlineSummary(devices)),recent.length?recent.map(deviceLine).join(''):empty('暂无设备','请到同步管理添加设备。','devices'),button('管理','devices','next','subtle after btn-sm'))}
+ ${card('近期日志',eventList(state.events.slice(0,4),true),button('全部日志','diagnostics','next','subtle after btn-sm'))}</div>`
 }
 function devices(){
  const rows=active(),disabled=state.devices.filter(d=>d.revoked)
- const actions='<div class="device-actions">'+(certified(state.certificate)?button('复制同步地址','copy-url','copy','ghost'):'')+button('添加设备','add','plus','primary')+'</div>'
+ const actions='<div class="device-actions">'+(certified(state.certificate)?button('复制同步地址','copy-url','copy','ghost btn-md'):'')+button('添加设备','add','plus','primary btn-md')+'</div>'
  const columns='<div class="device-columns" aria-hidden="true"><span>设备名称</span><span>同步权限</span><span>上次访问</span><span>连接状态</span></div>'
  return card(caption('已配对设备',onlineSummary(rows,true)),rows.length?columns+rows.map(deviceLine).join(''):empty('暂无设备','添加设备后，通过专属令牌连接。','devices'),actions,'paired')+
  block(line('handoff','写回状态',null,'handoff',badge(state.pending?'待确认':state.held?'已预约':'可用',state.pending?'warn':'good')))+
@@ -376,13 +519,13 @@ function pair(){
  return stack(card('设备信息',`<form data-form="register" data-draft>
  ${field('设备名称','id','text','required maxlength="64" placeholder="例如，家中的电脑" autocomplete="off"')}
  <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
- <p>${intro}</p>${primary('生成设备令牌')}</form>`))
+ <p>${intro}</p>${primary('生成设备令牌','btn-lg')}</form>`))
 }
 function handoff(){
  const p=state.pending,held=state.held
  const status=badge(p?(p.frozen?'已冻结':'待确认'):held?'已预约':'可用',p?(p.frozen?'bad':'warn'):held?'blue':'good')
  return stack(card('写回进度',dl([['当前状态',p?(p.frozen?'已冻结':'等待写回确认'):held?'已预约':'可用'],['负责设备',esc(p?.device||held?.device||'无')],['目标版本',`<span class="mono">${esc(p?.rev||held?.rev||'无')}</span>`],['当前版本',`<span class="mono">${esc(state.rev)}</span>`],['已确认版本',`<span class="mono">${esc(state.confirmed)}</span>`],['待核对原生变更',`<span class="mono">${esc(state.origins)}</span>`],['预约到期',held?fmt(held.expires):'无']])+
- (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p>${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','ghost danger')}`:''),status)+
+ (p?`<p>${p.frozen?'请先在桌面核对回读结果。只在确认从未写入时解除。':'请由原设备核对写回结果。设备丢失时可冻结写回。'}</p><div class="row">${button(p.frozen?'核实并解除':'冻结写回',p.frozen?'abandon':'freeze','','danger btn-md')}</div>`:''),status)+
  block(line('diagnostics','查看同步日志','','filter-sync')))
 }
 const categories={all:'全部',sync:'同步',service:'转发',cert:'证书',ports:'防火墙',system:'系统'}
@@ -419,7 +562,7 @@ function privateRelease(a){
  const status=statusStale?badge('状态待刷新','warn'):!v?badge('未发布'):ready?badge('已发布','good'):badge(a.packageReady?'证书未就绪':'安装包不可用','warn')
  const data=v?`${ready?`<div class="ios-number">${esc(v.version)} <span>构建 ${esc(v.buildVersion)}</span></div>`:`<h3>当前源版本不可用</h3><p>最新发布记录　${iosVersion(v)}</p>`}
   <div class="ios-meta"><span>来源 <b>${esc(appOrigin(v))}</b></span><span>发布于 <b>${appDate(v.date)}</b></span></div>`:'<h3>尚未发布 iOS 版本</h3><p>添加 GitHub 来源或手动上传 IPA，发布后即可在手机上添加私有源。</p>'
- const links=(ready?button('查看源链接与二维码','app-link','copy','primary'):'')+(v?button('撤销旧链接','app-rotate','','text'):'')
+ const links=(ready?button('查看源链接与二维码','app-link','copy','primary btn-md'):'')+(v?button('撤销旧链接','app-rotate','','danger btn-md'):'')
  return `<section class="card ios-release"><div class="ios-main"><div class="row"><h2>叠应 · iOS 私有源</h2>${status}</div>${data}
  ${v&&!ready?'<p>'+(a.packageReady?'请先检查同步域名和 HTTPS 证书。':'这是源目录中的最新记录，请检查安装包文件及权限。')+'</p>':''}</div>
  ${links?'<div class="ios-links">'+links+'</div>':''}</section>`
@@ -458,12 +601,17 @@ function feedSummary(s,versions){
  else if(published||/^已(自动)?发布 /.test(result)&&history.length){label='已发布';tone='good'}
  else if(s.Checked)label='无新发布'
  const id=esc(s.ID)
- return `<article class="repo-row">
+ const overflow=moreMenu('feed-'+id,[
+  {label:'编辑',action:'feed-edit:'+id,ico:'edit'},
+  {sep:true},
+  {label:'删除',action:'feed-delete:'+id,ico:'trash',danger:true}
+ ],'btn-sm','更多操作：'+s.Repo)
+ return `<article class="repo-row" data-feed-id="${id}">
   <div class="repo-head"><h3>${esc(s.Repo)}</h3><div class="repo-mode">${badge(s.Enabled?'启用':'停用',s.Enabled?'good':'')}${tag(s.Auto?'自动发布':'逐包确认',s.Auto?'blue':'')}</div></div>
   <div class="repo-tools">
-   ${review&&!checking?button('核对并批准','feed-approve:'+id,'','primary'):''}
-   ${s.Enabled?button(checking?'检查中':'立即检查','feed-check:'+id,'','',checking):''}
-   ${button('编辑','feed-edit:'+id,'','text')}${button('删除','feed-delete:'+id,'','text danger')}
+   ${review&&!checking?button('核对并批准','feed-approve:'+id,'','primary btn-sm'):''}
+   ${s.Enabled?button(checking?'检查中':'立即检查','feed-check:'+id,'','ghost btn-sm',checking):''}
+   ${overflow}
   </div>
   <div class="repo-data">
    <div><small>本源最近发布</small><strong>${iosVersion(history[0])}</strong>${history.length?'<small>'+appDate(history[0].date)+'</small>':''}</div>
@@ -478,14 +626,14 @@ function githubSources(a){
  if(feeds.broken)return info('无法读取 GitHub 来源','请检查私有目录和密钥，自动检查已暂停。','warn')
  const list=feeds.sources.map(s=>feedSummary(s,a.versions||[])).join('')
  return card('GitHub Actions',list||empty('暂无 GitHub 来源','添加仓库后，可在这里查看检查结果、逐包核对或自动发布记录。','apps'),
- '<div class="repo-tools">'+iconBtn('打包与发布帮助','feed-help','about')+button('添加来源','feed-add','plus')+'</div>','repo-list')
+ '<div class="repo-tools">'+iconBtn('打包与发布帮助','feed-help','about','subtle btn-md')+button('添加来源','feed-add','plus','ghost btn-md')+'</div>','repo-list')
 }
 async function feedOperation(type,id){
  if(type==='feed-help')return dialog('打包与发布帮助',`<div class="app-guide">
  <p>启用后每 5 分钟检查一次。检查完成后本页自动刷新。最近发现仅表示已识别到运行，分支或产物名中的版本信息尚未经过 IPA 校验。</p>
  <p>逐包模式需要核对并批准。自动模式只接受可信用户首次手动触发且成功的 ios-check.yml 及对应的专用 GitHub 发布状态，普通测试不会发布。</p>
  <p>私仓分支格式为 daily-构建号-提交短码-随机码，产物为 LayoLink-版本号-构建号-unsigned。公开仓使用 daily-版本号-构建号 和 package 模式，产物为 LayoLink-unsigned。ZIP 根目录只放同名 IPA。</p>
- </div>`,'drawer')
+ </div>`,{mode:'center',size:'l',footer:button('知道了','cancel','','primary btn-md')})
  const s=state.apps.feeds.sources.find(item=>item.ID===id)||{}
  if(type!=='feed-add'&&!s.ID)return
  if(type==='feed-check'){
@@ -504,9 +652,10 @@ async function feedOperation(type,id){
   }
   return
  }
- const form=(s,op,body,label)=>`<form data-form="github"><input type="hidden" name="id" value="${esc(s.ID)}"><input type="hidden" name="operation" value="${op}">${body}${primary(label)}</form>`
+ const form=(s,op,body,label)=>`<form data-form="github"><input type="hidden" name="id" value="${esc(s.ID)}"><input type="hidden" name="operation" value="${op}">${body}${primary(label,'btn-md')}</form>`
  const edit=s=>{
   const input=(label,name,key,help='',required=true)=>field(label,name,'text',`value="${esc(s[key])}" ${required?'required':''}`,help)
+  const details=s.ID?`<details><summary>检查详情</summary><p>上次成功处理 ${appDate(s.Success)}</p><p>${esc(s.Result||'暂无记录')}</p></details>`:''
   return form(s,'save',input('仓库','repo','Repo','owner/repo')+input('可信工作流 ID','workflow','Workflow','数字编号')+
    `<label class="check"><input type="checkbox" name="auto" ${s.Auto?'checked':''}>按 GitHub 发布信号自动发布</label>
    <fieldset data-mode="manual" ${s.Auto?'hidden disabled':''}><legend>逐包确认（默认）</legend>
@@ -518,13 +667,12 @@ async function feedOperation(type,id){
     <details><summary>发布信号约定</summary><p>打包完成后，在完整提交上写入 success 提交状态。上下文使用下列格式，说明填写 ZIP 的 sha256:摘要，可追加「 | 用户说明」。缺少信号不会发布。</p><code class="app-hash">layolink/publish-ipa/v1/&lt;run&gt;/1/&lt;产物 ID&gt;/&lt;完整 SHA&gt;</code></details>
    </fieldset>`+
    field('单仓库精细令牌','credential','password','autocomplete="new-password" '+(s.ID?'':'required'),(s.ID?'留空沿用，切换仓库须重新填写。保存会清除待发布确认。':'')+'仅授权本仓库 Actions 读取和默认元数据读取，自动模式另需 Commit statuses 读取。')+
-   `<label class="check"><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
+   `<label class="check"><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`+details,'保存来源')
  }
  if(type==='feed-add'||type==='feed-edit'){
-  const details=s.ID?`<details><summary>检查详情</summary><p>上次成功处理 ${appDate(s.Success)}</p><p>${esc(s.Result||'暂无记录')}</p></details>`:''
-  return dialog(s.ID?'编辑来源':'添加来源',edit(s)+details,'drawer')
+  return dialog(s.ID?'编辑来源':'添加来源',edit(s),{mode:'center',size:'m'})
  }
- if(type==='feed-delete')return dialog('删除来源',form(s,'delete','<p>确认删除 <code class="mono">'+esc(s.Repo)+'</code>？已发布版本将保留。</p>','确认删除来源'),'danger')
+ if(type==='feed-delete')return dialog('删除来源',form(s,'delete','<p>确认删除 <code class="mono">'+esc(s.Repo)+'</code>？已发布版本将保留。</p>','确认删除来源'),{mode:'danger',size:'s'})
  if(type==='feed-approve'){
   const c=s.Candidate
   if(!c.Key||s.Approved||s.Checking)return
@@ -533,7 +681,7 @@ async function feedOperation(type,id){
     <input type="hidden" name="key" value="${esc(c.Key)}">`+
     field('用户更新说明（可选）','releaseNotes','text','maxlength="1000"','留空仅显示版本和构建号。')+
     field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"','请输入上方产物对应的整数构建号以防误批。')+
-    '<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>我已核对打包用途、提交、摘要及说明，批准发布到私有源</span></label>','确认并拉取'),'verify')
+    '<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>我已核对打包用途、提交、摘要及说明，批准发布到私有源</span></label>','确认并拉取'),{mode:'verify',size:'m'})
  }
 }
 function appHistory(a){
@@ -548,6 +696,7 @@ function updateAppStatus(){
  const a=state.apps
  const markup=privateRelease(a)+githubSources(a)
  if(target._markup!==markup){
+  closeMenus(false)
   const focus=target.contains(document.activeElement)&&document.activeElement.dataset.do
   target.innerHTML=markup
   target._markup=markup
@@ -573,10 +722,10 @@ function appManagement(){
  <details><summary>技术详情</summary><p>原始应用标识（Bundle ID）<code>${esc(a.bundle||'com.chengslog.chaoxi')}</code></p></details>
  </div>`
  return stack('<div id="apps-live" class="stack" aria-live="polite">'+privateRelease(a)+githubSources(a)+'</div>'+
- card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
+ card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源','btn-lg')}</form>`)+
  '<div id="apps-history">'+appHistory(a)+'</div>'+
  card('安装与存储',guide+location)+
- card('构建服务上传','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher','','primary')+(a.publishing?button('停用发布令牌','app-disable','','danger'):'')+'</div>'))
+ card('构建服务上传','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+(a.publishing?button('停用发布令牌','app-disable','','danger btn-md'):'')+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher','','primary btn-md')+'</div>'))
 }
 function appSecret(value,qr){
  let image=''
@@ -584,7 +733,9 @@ function appSecret(value,qr){
   const path=qr.map((row,y)=>row.map((ink,x)=>ink?'M'+x+' '+y+'h1v1h-1z':'').join('')).join('')
   image=`<svg class="app-qr" viewBox="0 0 ${qr.length} ${qr.length}" role="img" aria-label="私有源二维码" shape-rendering="crispEdges"><path fill="black" d="${path}"/></svg>`
  }
- dialog(qr?'私有源链接':'保存发布令牌',image+`<div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy')}</div><small>${qr?'扫描获取地址，复制到侧载工具的添加源页面。':'仅显示一次，请存入构建服务的密钥管理器。'} 2 分钟后关闭。</small>`)
+ dialog(qr?'私有源链接':'保存发布令牌',
+ image+`<div class="secret"><code id="once">${esc(value)}</code>${button('复制','copy-secret','copy','subtle btn-sm')}</div><small>${qr?'扫描获取地址，复制到侧载工具的添加源页面。':'仅显示一次，请存入构建服务的密钥管理器。'} 2 分钟后关闭。</small>`,
+ {mode:'center',size:'s',footer:button('完成','cancel','','primary btn-md')})
  secretTimer=setTimeout(closeModal,120000)
 }
 async function appOperation(op){
@@ -598,9 +749,20 @@ async function appOperation(op){
  confirmAction('apps',prompt[0],prompt[1],prompt[0],`<input type="hidden" name="operation" value="${op}">`)
 }
 
+function appearanceCard(){
+ const curTheme=themeMode(), curAccent=accentMode()
+ const choice=(label,action,pressed,lead)=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span></button>`
+ return card('外观与主题',`<div class="theme-prefs">
+  <div class="theme-pref-row"><div class="theme-pref-label"><b>主题色</b><small>本次会话内生效，不写入本地存储</small></div>
+   <div class="theme-choices">${choice('极简墨黑','accent-mono',curAccent==='mono','<span class="swatch-dot mono" aria-hidden="true"></span>')}${choice('经典工程蓝','accent-cobalt',curAccent==='cobalt','<span class="swatch-dot cobalt" aria-hidden="true"></span>')}</div></div>
+  <div class="theme-pref-row"><div class="theme-pref-label"><b>外观模式</b><small>支持浅色与深色高对比度切换</small></div>
+   <div class="theme-choices">${choice('浅色','theme-light',curTheme==='light',icon('sun',15))}${choice('深色','theme-dark',curTheme==='dark',icon('moon',15))}</div></div>
+ </div>`)
+}
 function system(){
  return stack(block(line('apps','应用管理','叠应 · 私有更新源','apps')+line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
- block(line('security','管理安全','','security')+line('theme','外观模式','本次会话内切换浅色或深色','theme',tag(themeLabel()))+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost'))
+ appearanceCard()+
+ block(line('security','管理安全','','security')+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost btn-md'))
 }
 function databaseSize(bytes){
  if(!Number.isFinite(bytes)||bytes<=0)return ''
@@ -619,7 +781,7 @@ function storageCard(){
  ${location('data','同步数据库',s.database,'go_data',databaseSize(s.databaseBytes))}
  ${location('security','管理配置与证书',s.privateDir,'go_private')}
  </div><p>以上为容器内路径。默认使用 Docker 命名卷，Compose 项目文件夹可以为空。</p>`,
- button('加密备份','backup','next','text after'),'storage')+
+ button('加密备份','backup','next','subtle after btn-sm'),'storage')+
  help('在绿联上如何找到数据？','<p>打开绿联 Docker，在叠应容器详情中查看存储挂载。默认查找 /data 和 /private 两行，对应的卷名通常带项目名前缀。实际位置以挂载信息为准。</p><p>更新时保留原项目和两个卷。网页导出的加密备份只包含数据库，完整备份需停服后同时备份两个卷。配置卷内含密钥，请勿共享。</p>')
 }
 function about(){
@@ -628,13 +790,13 @@ function about(){
 function restore(){
  return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
  ${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
- <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复')}</form>`))
+ <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复','btn-lg')}</form>`))
 }
 function security(){
- return stack(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost'))
+ return stack(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost btn-md'))
 }
 function change(){
- return stack(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码')}</form>`))
+ return stack(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码','btn-lg')}</form>`))
 }
 
 
@@ -683,7 +845,7 @@ function repaint(){
 }
 async function copyText(value){
  try{await navigator.clipboard.writeText(value);notify('地址已复制')}
- catch{dialog('复制地址','<p>请长按或选中下方地址复制。</p><code class="secret">'+esc(value)+'</code>')}
+ catch{dialog('复制地址','<p>请长按或选中下方地址复制。</p><div class="secret"><code>'+esc(value)+'</code></div>',{mode:'center',size:'s',footer:button('关闭','cancel','','primary btn-md')})}
 }
 // Older browsers need an explicit height for wrapped lines.
 if(!CSS.supports('field-sizing','content')){
@@ -751,10 +913,20 @@ async function act(action){
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
  if(type==='reload'){boot();return}
- if(type==='theme'){
-  document.documentElement.dataset.theme=themeMode()==='dark'?'light':'dark'
+ if(type==='theme'||type==='theme-light'||type==='theme-dark'){
+  const next=type==='theme'?(themeMode()==='dark'?'light':'dark'):type.slice(6)
+  document.documentElement.dataset.theme=next
+  syncThemeControls()
   if(page==='system')paint()
   notify('已切换为'+themeLabel()+'模式')
+  return
+ }
+ if(type==='accent'||type==='accent-mono'||type==='accent-cobalt'){
+  const next=type==='accent'?(accentMode()==='cobalt'?'mono':'cobalt'):type.slice(7)
+  document.documentElement.dataset.accent=next
+  syncThemeControls()
+  if(page==='system')paint()
+  notify('已切换为'+accentLabel()+'主题')
   return
  }
  if(type==='cancel'||type==='dismiss'){closeModal();return}
@@ -778,10 +950,27 @@ async function act(action){
  }
  if(type==='freeze'||type==='abandon'){
   const p=state.pending
-  confirmAction(type,type==='freeze'?'冻结写回':'解除未执行的写回',`设备「${esc(p.device)}」 · 第 ${p.rev} 版。解除已经落盘的写回会导致重复操作。`,'确认操作',`<input type="hidden" name="id" value="${p.rev}"><input type="hidden" name="request" value="${esc(p.request)}"><label class="check confirm-check"><input name="confirmed" type="checkbox" required><span>${type==='freeze'?'已停止对应设备写回，等待人工核对。':'已核对两台桌面和原同步记录，确认该写回从未执行。'}</span></label>`,'danger')
+  confirmAction(type,type==='freeze'?'冻结写回':'解除未执行的写回',`设备「${esc(p.device)}」 · 第 ${p.rev} 版。解除已经落盘的写回会导致重复操作。`,'确认操作',`<input type="hidden" name="id" value="${p.rev}"><input type="hidden" name="request" value="${esc(p.request)}"><label class="check confirm-check"><input name="confirmed" type="checkbox" required><span>${type==='freeze'?'已停止对应设备写回，等待人工核对。':'已核对两台桌面和原同步记录，确认该写回从未执行。'}</span></label>`,{mode:'danger',size:'s'})
  }
 }
 document.addEventListener('click',async e=>{
+ const trig=e.target.closest('button[data-menu-toggle]')
+ if(trig){
+  if(busy)return
+  e.stopPropagation()
+  openMenu(trig,false)
+  return
+ }
+ const menuItem=e.target.closest('[role="menuitem"][data-do]')
+ if(menuItem){
+  if(busy)return
+  const owner=activeMenuTrigger
+  closeMenus(false)
+  if(owner?.isConnected)owner.focus({preventScroll:true})
+  try{await act(menuItem.dataset.do)}catch(err){notify(err.message,true)}
+  return
+ }
+ if(activeMenuTrigger&&!e.target.closest('.more-menu'))closeMenus(false)
  const btn=e.target.closest('button[data-do]');if(!btn||busy)return
  // Let native dialogs restore focus to the launcher on WebKit as well.
  if(document.activeElement!==btn)btn.focus({preventScroll:true})
@@ -877,7 +1066,7 @@ async function boot(){
   const s=await api('session');version=(s.version||'').trim();release=serverVersion(s.release?.trim(),version);csrf=s.csrf
   if(csrf){window.history.replaceState({entry:current.id},'');await refresh(true)}
   else auth(s.claimed?'login':'claim')
- }catch(e){app.innerHTML=`<section class="auth"><div class="authbox">${empty('无法连接管理服务',esc(e.message),'alert',button('重新连接','reload','refresh','primary'))}</div></section>`}
+ }catch(e){app.innerHTML=`<section class="auth"><div class="authbox">${empty('无法连接管理服务',esc(e.message),'alert',button('重新连接','reload','refresh','primary btn-md'))}</div></section>`}
 }
 let polling=false
 async function poll(){

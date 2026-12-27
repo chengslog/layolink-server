@@ -12,12 +12,12 @@ function legacy(){
  const w=state.webdav
  if(!useLegacy())return missing('services')
  const warning=w.issue?davErrors.dav_setup:w.problem?davErrors[w.problem]:w.enabled&&!w.ready?'旧入口与当前证书不匹配。':''
- const actions=w.issue?'':(w.enabled?button('停用旧入口','dav-disable','','text danger'):button('检查并启用旧入口','dav-inspect','','ghost'))+(w.public?button('复制旧地址','dav-copy','copy','ghost'):'')
+ const actions=w.issue?'':(w.enabled?button('停用旧入口','dav-disable','','danger btn-md'):button('检查并启用旧入口','dav-inspect','','ghost btn-md'))+(w.public?button('复制旧地址','dav-copy','copy','ghost btn-md'):'')
  return stack(card('绿联 WebDAV',dl([['旧公网地址',esc(w.public||'等待证书')],['内网目标',esc(w.target||'待检查')],['当前状态',w.ready?'已启用':'未启用']])+(warning?info('请检查',esc(warning),'warn'):'')+
  `<div class="row">${actions}</div>`,tag('独立端口'))+
  (w.fingerprint?help('内网证书指纹','<code>'+esc(w.fingerprint)+'</code>'):'')+
  card('迁移到共享端口',`<p>保留此入口，先添加新域名。用手机流量验证并更新所有客户端后，再停用旧地址、关闭旧防火墙规则并移除独立端口映射。</p>
- ${serviceList().some(r=>r.spec.kind==='webdav')?button('查看新服务','services','services','ghost'):button('添加 WebDAV 转发','choose:webdav','plus','primary')}`)+
+ <div class="row">${serviceList().some(r=>r.spec.kind==='webdav')?button('查看新服务','services','services','ghost btn-md'):button('添加 WebDAV 转发','choose:webdav','plus','primary btn-md')}</div>`)+
  block(line('router','管理独立端口','','ports')))
 }
 function davDialog(op,probe){
@@ -38,7 +38,8 @@ function davDialog(op,probe){
   title='停用 WebDAV 转发';label='确认停用'
   fields+='<p>正在传输的文件可能中断。叠应同步与绿联原有 WebDAV 服务保持可用。</p><label class="check confirm-check"><input type="checkbox" required name="confirmed"><span>确认停用转发。我会在防火墙中单独关闭不再需要的放行规则。</span></label>'
  }
- dialog(title,'<form data-form="webdav">'+fields+primary(label)+'</form>',op==='enable'?'verify':op==='disable'?'danger':'center')
+ const opts=op==='enable'?{mode:'verify',size:'m'}:op==='disable'?{mode:'danger',size:'s'}:{mode:'center',size:'s'}
+ dialog(title,'<form data-form="webdav">'+fields+primary(label,'btn-md')+'</form>',opts)
 }
 async function davAct(type){
  if(type==='dav-copy'){

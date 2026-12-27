@@ -34,7 +34,7 @@ const backupStamp=t=>t?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shangh
 const mountLine='      - ./backups:/backups'
 function mountGuide(){
  return `<div class="mount-guide"><p>在绿联项目目录创建 <code>backups</code> 文件夹，允许容器用户 UID 1000 读写。在原服务的 <code>volumes</code> 下，紧接两个原卷追加这一行。</p>
- <div class="mount-snippet"><code>${esc(mountLine.trim())}</code>${button('复制','backup-copy','copy','text')}</div>
+ <div class="mount-snippet"><code>${esc(mountLine.trim())}</code>${button('复制','backup-copy','copy','subtle btn-sm')}</div>
  <p>保留项目名和两个原卷，重新部署后回到这里设置。请在容器详情里核对实际挂载路径。</p></div>`
 }
 function scheduleCard(){
@@ -55,10 +55,15 @@ function scheduleCard(){
   if(s.file)body+=`<div class="backup-file">${icon('webdav',17)}<code>${esc(s.file)}</code></div>`
  }
  const controls=[]
- if(s.enabled&&!working)controls.push(button('停用','backup-stop','','text danger'))
  if(s.mounted&&!working&&(!bad||s.enabled)){
-  if(s.enabled)controls.push(button('修改计划','schedule'),button('立即备份','backup-run','','primary'))
-  else controls.push(button('设置定时备份','schedule','clock','primary'))
+  if(s.enabled){
+   controls.push(button('修改计划','schedule','','ghost btn-md'),button('立即备份','backup-run','','primary btn-md'))
+   controls.push(moreMenu('backup-schedule',[{label:'停用定时备份',action:'backup-stop',ico:'alert',danger:true}],'btn-md','更多定时备份操作'))
+  }else{
+   controls.push(button('设置定时备份','schedule','clock','primary btn-md'))
+  }
+ }else if(s.enabled&&!working){
+  controls.push(button('停用定时备份','backup-stop','','danger btn-md'))
  }
  if(controls.length)body+='<div class="actions">'+controls.join('')+'</div>'
  return card('定时备份',body,status,'schedule-card')
@@ -68,7 +73,7 @@ function backup(){
  return stack(scheduleCard()+block(line('backup','下载加密备份','保存在当前设备','backup-download')+
   (state.previous?line('backup','下载恢复前的副本','使用上次恢复时的备份口令解密。','previous'):'')+
   line('upload','从备份恢复','选择 .db.age 文件','restore'))+
-  help('备份中有哪些内容？','<p>包含同步数据库里的同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则保留在配置卷中。恢复后需要重新配对设备。</p>'+button('查看数据存储位置','about','next','text after'))+
+  help('备份中有哪些内容？','<p>包含同步数据库里的同步数据、设备摘要和写回状态。管理密码、证书、解析凭据与转发规则保留在配置卷中。恢复后需要重新配对设备。</p>'+button('查看数据存储位置','about','next','subtle after btn-sm'))+
   (s.mounted?help('在绿联上哪里查看备份？','<p>在容器详情中查看 /backups 对应的 NAS 文件夹。按推荐配置，文件在原项目目录的 backups 文件夹里。</p><p>计划按北京时间执行。错过多次只补一份，失败后最迟一小时重试。定时和立即备份共用保留份数，只有新文件通过解密校验后才会清理本服务生成的旧文件。</p>'):''))
 }
 function schedule(){
@@ -80,7 +85,7 @@ function schedule(){
   ${field('保留份数（1 至 90）','keep','number',`required inputmode="numeric" min="1" max="90" step="1" value="${s.keep}"`)}
   ${inputs}
   <p>${s.enabled?'继续使用已有口令。下次备份成功后按新份数清理。如需更换口令，请先停用再重新设置。':'口令须与管理密码不同，将加密保存在配置卷中。请另外保存一份，恢复时需要原口令。'}</p>
-  ${primary(s.enabled?'保存计划':'启用并立即备份')}</form>`)+
+  ${primary(s.enabled?'保存计划':'启用并立即备份','btn-lg')}</form>`)+
   help('保存位置和保留规则','<p>文件写到 /backups 对应的 NAS 文件夹。可保留 1 至 90 份。立即备份也计入份数，旧文件在新备份校验成功后才会清理。</p>'))
 }
 async function backupAction(type){
