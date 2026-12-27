@@ -35,3 +35,11 @@ ref="ghcr.io/chengslog/layolink-server@$digest"
 docker pull --platform linux/amd64 "$ref"
 IMAGE_REVISION=2ee81f11d8d1323e4a729fc8e864d49f857f30fc RELEASE_VERSION=v1.3.25 inspect_go "$ref" "$ref"
 echo "PRE_FEEDS_IMAGE=$ref" >> "$GITHUB_ENV"
+
+# Upgrade a pre-existing, manually reviewed source with no auto flag.
+digest=sha256:689a1398a5cc28628eb71f3642c7bab79fea53004f2c31e4205642f67876c396
+test "$(lookup_tag v1.3.26)" = "$digest"
+ref="ghcr.io/chengslog/layolink-server@$digest"
+docker pull --platform linux/amd64 "$ref"
+IMAGE_REVISION=ccecd7286e00f5757a4a81d742cef346933c498f RELEASE_VERSION=v1.3.26 inspect_go "$ref" "$ref"
+echo "PRE_AUTO_IMAGE=$ref" >> "$GITHUB_ENV"

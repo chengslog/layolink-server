@@ -54,7 +54,7 @@ const message={
  apps_write:'写入未完成，原有文件请保留。请核对应用目录权限和可用空间。',
  apps_invalid:'请核对源清单与原配置卷，勿覆盖已有文件。',
  apps_cert:'请先配置有效的同步域名与 HTTPS 证书并发布应用。',
- github_changed:'候选已变化，请刷新结果后重新核对。',github_storage:'请检查私有目录和密钥。',apps_conflict:'同一构建号内容不同，已暂停发布，请使用新构建号。',apps_duplicate:'此版本已存在，无需重复上传。',
+ github_identity:'自动模式需要仓库、工作流和可信用户的数字 ID。',github_changed:'候选已变化，请刷新结果后重新核对。',github_storage:'请检查私有目录和密钥。',apps_conflict:'同一构建号内容不同，已暂停发布，请使用新构建号。',apps_duplicate:'此版本已存在，无需重复上传。',
  apps_busy:'已有版本正在上传，请稍后重试。',apps_build:'请提高整数构建号，并确认版本号没有回退。',apps_bundle:'请选择原始标识为 com.chengslog.chaoxi 的叠应包。',invalid_ipa:'请核对 IPA 结构、arm64 主程序、版本、构建号及更新说明。',
  ...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
@@ -368,27 +368,38 @@ function diagnostics(){
 function githubSources(feeds){
  if(feeds.broken)return info('无法读取 GitHub 来源','请检查私有目录和密钥，自动检查已暂停。','warn')
  const form=(s,op,body,label)=>`<form data-form="github"><input type="hidden" name="id" value="${esc(s.ID)}"><input type="hidden" name="operation" value="${op}">${body}${primary(label)}</form>`
- const edit=s=>form(s,'save',[
-  ['仓库','repo','Repo','owner/repo'],['可信工作流 ID','workflow','Workflow','数字编号'],['分支','branch','Branch','精确名称，可使用临时打包分支'],['产物名','artifact','Artifact','精确名称或以 * 结尾的前缀'],['指定运行编号（可选）','run','RunFilter','留空检查最新成功的手动运行']
- ].map(([label,key,prop,tip])=>field(label,key,'text',`value="${esc(s[prop])}" ${key==='run'?'':'required'}`,tip)).join('')+
- field('单仓库精细令牌','credential','password','autocomplete="new-password" '+(s.ID?'':'required'),s.ID?'留空沿用，切换仓库须重新填写。保存会清除待发布确认。':'仅授权此仓库 Actions 读取和默认元数据读取。')+
- `<label><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
+ const edit=s=>{
+  const input=(label,name,key,help='',required=true)=>field(label,name,'text',`value="${esc(s[key])}" ${required?'required':''}`,help)
+  return form(s,'save',input('仓库','repo','Repo','owner/repo')+input('可信工作流 ID','workflow','Workflow','数字编号')+
+   `<label><input type="checkbox" name="auto" ${s.Auto?'checked':''}>按 GitHub 发布信号自动发布</label>
+   <fieldset data-mode="manual" ${s.Auto?'hidden disabled':''}><legend>逐包确认（默认）</legend>
+    ${input('分支','branch','Branch','精确名称，可使用临时打包分支')}${input('产物名','artifact','Artifact','精确名称或以 * 结尾的前缀')}${input('指定运行编号（可选）','run','RunFilter','留空检查最新成功的手动运行',false)}
+   </fieldset>
+   <fieldset data-mode="auto" ${s.Auto?'':'hidden disabled'}><legend>自动发布授权</legend>
+    ${input('仓库数字 ID','repoID','RepoID')}${input('可信用户数字 ID','actorID','ActorID','必须由此用户触发工作流并创建发布状态。')}
+    <p>仅检查启用后首次手动触发且成功的 ios-check.yml 日常打包，匹配版本化或固定名称的单个未签名产物。无需填写临时分支和构建号。</p>
+    <details><summary>发布信号约定</summary><p>打包完成后，在完整提交上写入 success 提交状态。上下文使用下列格式，说明填写 ZIP 的 sha256:摘要，可追加「 | 用户说明」。缺少信号不会发布。</p><code class="app-hash">layolink/publish-ipa/v1/&lt;run&gt;/1/&lt;产物 ID&gt;/&lt;完整 SHA&gt;</code></details>
+   </fieldset>`+
+   field('单仓库精细令牌','credential','password','autocomplete="new-password" '+(s.ID?'':'required'),(s.ID?'留空沿用，切换仓库须重新填写。保存会清除待发布确认。':'')+'仅授权本仓库 Actions 读取和默认元数据读取，自动模式另需 Commit statuses 读取。')+
+   `<label><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
+ }
  const date=v=>v?new Date(v).toLocaleString():'暂无'
  const row=s=>{
   const c=s.Candidate
   const approve=c.Key&&!s.Approved?form(s,'approve',`<input type="hidden" name="key" value="${esc(c.Key)}">`+
+   field('用户更新说明（可选）','releaseNotes','text','maxlength="1000"','留空仅显示版本和构建号。')+
    field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"')+
    '<label><input type="checkbox" name="confirmed" required>我已核对打包用途、提交、摘要及说明，批准将此构建发布到私有源</label>','确认并拉取'):''
   return `<details open><summary class="app-hash">${esc(s.Repo)} · ${s.Enabled?'启用':'停用'}</summary>
    <p>${esc(s.Result||'尚未检查')}</p><small>上次检查 ${date(s.Checked)} · 上次成功 ${date(s.Success)}</small>
-   <p class="app-hash">${esc(s.Branch)} · 工作流 ${esc(s.Workflow)} · ${esc(s.Artifact)}</p>
+   <p class="app-hash">${s.Auto?"自动发布 · 可信用户 "+esc(s.ActorID):"逐包确认 · "+esc(s.Branch)} · 工作流 ${esc(s.Workflow)} · ${esc(s.Artifact)}</p>
    ${s.Enabled?form(s,'check','','立即检查'):''}
    ${c.Key?`<p class="app-hash">运行 #${esc(c.Run)} · ${esc(c.Name)}</p><code class="app-hash">${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code>
-   <p class="app-notes">更新说明（来自提交信息，源链接持有者可见）　${esc(c.Notes||'无')}</p>${s.Approved?'<p>已确认，等待拉取。重新保存来源可撤销。</p>':approve}`:''}
+   ${s.Approved?'<p>已确认，等待拉取。重新保存来源可撤销。</p>':approve}`:''}
    <details><summary>编辑来源</summary>${edit(s)}</details>
    <details><summary>删除来源</summary>${form(s,'delete','<p>保留已发布的版本。</p>','确认删除来源')}</details></details>`
  }
- return '<p>NAS 每 5 分钟检查一次。仅检查首次手动触发且成功的运行，每个产物需单独确认。请勿批准普通测试。检查结束后点「刷新结果」。</p>'+button('刷新结果','feed-refresh')+feeds.sources.map(row).join('')+'<details><summary>添加来源</summary>'+edit({})+'</details>'
+ return '<p>NAS 每 5 分钟检查一次。仅检查首次手动触发且成功的运行，默认逐包确认。自动模式仅接受可信用户的专用发布信号。检查结束后点「刷新结果」。</p>'+button('刷新结果','feed-refresh')+feeds.sources.map(row).join('')+'<details><summary>添加来源</summary>'+edit({})+'</details>'
 }
 function appManagement(){
  const a=state.apps, versions=a.versions||[]
@@ -534,6 +545,12 @@ document.addEventListener('input',e=>{
  if(e.target.closest('form[data-form=service]'))updateServiceForm()
 })
 document.addEventListener('change',e=>{
+ if(e.target.matches('form[data-form=github] [name=auto]')){
+  for(const group of e.target.form.querySelectorAll('[data-mode]')){
+   group.hidden=group.disabled=(group.dataset.mode==='auto')!==e.target.checked
+  }
+  return
+ }
  if(e.target.id==='log-filter'){filter=e.target.value;logDomain=''}
  else if(e.target.id==='domain-filter')logDomain=e.target.value
  else return

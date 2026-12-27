@@ -130,7 +130,7 @@ func TestGitHubSources(t *testing.T) {
 	}
 	m.mode = ""
 	c.syncFeed(&s)
-	if s.Success == "" || len(c.apps.app.Versions) != 1 || c.apps.app.Versions[0].Notes != "更新说明" {
+	if s.Success == "" || len(c.apps.app.Versions) != 1 || c.apps.app.Versions[0].Notes != "叠应 1.2.3（构建 42）" {
 		t.Fatal(s.Result)
 	}
 	c.syncFeed(&s)

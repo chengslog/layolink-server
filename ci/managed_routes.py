@@ -82,13 +82,13 @@ class RouteStack(Stack):
         self.fp = fp
         eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", self.id) == "healthy")
         info = self.admin("session", method="GET")
-        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25"}.get(image, os.environ.get("RELEASE_VERSION"))
+        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25", os.getenv("PRE_AUTO_IMAGE"): "v1.3.26"}.get(image, os.environ.get("RELEASE_VERSION"))
         assert info["release"] == expect
         assert info["claimed"] == (not fresh)
         if image == IMAGE:
             assert info["version"] == os.environ["GITHUB_SHA"]
             assert self.admin("health", method="GET") == {"ok": True}
-            for path, marker in (("/", b"/app.js"), ("/app.js", b"githubSources")):
+            for path, marker in (("/", b"/app.js"), ("/app.js", b"layolink/publish-ipa/v1/")):
                 conn = http.client.HTTPConnection(self.ip)
                 try:
                     conn.sock = self.connect(admin=True)
@@ -258,8 +258,20 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
             assert sudo("sha256sum", backup) == encrypted and completed() == name
             s.stop()
             print("PASS claimed v1.3.25 login, sync, App and backup before upgrade", flush=True)
+        if os.getenv("PRE_AUTO_IMAGE"):
+            s.launch(os.environ["PRE_AUTO_IMAGE"])
+            retained()
+            s.admin("github", dict(operation="save", repo="example/legacy", workflow="99", branch="demo",
+                                   artifact="Example", credential="github_" + "pat_" + secrets.token_hex(35)))
+            s.stop()
         s.launch(IMAGE)
         retained()
+        if os.getenv("PRE_AUTO_IMAGE"):
+            old, = s.admin("status")["apps"]["feeds"]["sources"]
+            assert old["Repo"] == "example/legacy" and not old["Auto"] and not old["Enabled"]
+            assert old["Branch"] == "demo" and old["Workflow"] == "99"
+            s.admin("github", dict(operation="delete", id=old["ID"]))
+            print("PASS v1.3.26 source stays in manual mode after upgrade", flush=True)
         assert saved == sudo("sha256sum", *stable) and s.shared("dav") == original
         assert sudo("sha256sum", backup) == encrypted and completed() == name
         s.verify_app(phone, latest, ipa, rotate=False)

@@ -267,7 +267,10 @@ func (c *console) commitIPA(stage string, meta appRelease, admin bool, token str
 	a := c.apps
 	id, v := inspectIPA(filepath.Join(stage, "LayoLink.ipa"))
 	check(id == layoBundle, 422, "apps_bundle")
-	check(meta.Build == "" || meta.Build == v.Build, 422, "github_build")
+	check((meta.Version == "" || meta.Version == v.Version) && (meta.Build == "" || meta.Build == v.Build), 422, "github_build")
+	if meta.Origin != "" && meta.Notes == "" {
+		meta.Notes = fmt.Sprintf("叠应 %s（构建 %s）", v.Version, v.Build)
+	}
 	v.Origin = meta.Origin
 	v.Size, v.Digest, v.Notes, v.Date = meta.Size, meta.Digest, meta.Notes, time.Now().UTC().Truncate(time.Second)
 	folder := v.Version + "-" + v.Build + "-" + secret(8)

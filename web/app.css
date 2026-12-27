@@ -492,3 +492,7 @@ form[data-form=app-upload] .primary{justify-self:end}
 @media(max-width:760px){
  form[data-form=app-upload]{--control-height:46px}
 }
+
+form[data-form=github] fieldset{margin:0;padding:0;border:0;min-width:0}
+form[data-form=github] fieldset:not([hidden]){display:grid;gap:12px}
+form[data-form=github] legend{font-weight:600;padding:0 0 8px}

@@ -278,6 +278,13 @@ def exercise(browser, info, directory, screenshots):
             # Disabled synthetic sources never contact GitHub.
             page.get_by_text("添加来源", exact=True).click()
             create = page.locator('form[data-form="github"]').filter(has_text="保存来源")
+            toggle = create.locator('[name="auto"]')
+            expect(toggle).not_to_be_checked()
+            toggle.check()
+            expect(create.locator('[name="branch"]')).to_be_disabled()
+            expect(create.locator('[name="actorID"]')).to_be_visible()
+            size(320, 640)
+            toggle.uncheck()
             fake = "github_" + "pat_" + "x" * 72
             for name, value in dict(repo="example/mobile", workflow="123", branch="demo", artifact="Example-*", credential=fake).items():
                 create.locator(f'[name="{name}"]').fill(value)

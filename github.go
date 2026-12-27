@@ -28,6 +28,10 @@ type githubFeeds struct {
 	transport http.RoundTripper
 }
 type githubFeed struct {
+	Auto                                                        bool
+	RepoID, ActorID                                             string
+	Since                                                       time.Time
+	Processed                                                   []string
 	ID, Repo, Workflow, Branch, Artifact, RunFilter             string
 	Enabled                                                     bool
 	Token                                                       string
@@ -52,6 +56,7 @@ func (f *githubFeeds) view() M {
 	list := append([]githubFeed{}, f.sources...)
 	for i := range list {
 		list[i].Token = ""
+		list[i].Processed = nil
 		if list[i].Busy {
 			list[i].Result = "检查中，请稍后刷新"
 		}
@@ -106,8 +111,21 @@ func (c *console) feedAction(b M) M {
 			require(other.ID == s.ID || (!strings.EqualFold(other.Repo, repo) && other.Token != token))
 		}
 		next := githubFeed{ID: s.ID, Repo: repo, Token: token, Workflow: str(b["workflow"]), Branch: str(b["branch"]), Artifact: str(b["artifact"]), RunFilter: str(b["run"]), Enabled: str(b["enabled"]) == "on"}
-		require(ghNumber.MatchString(next.Workflow) && ghBranch.MatchString(next.Branch) && !strings.Contains(next.Branch, "..") && ghArtifact.MatchString(next.Artifact) && (next.RunFilter == "" || ghNumber.MatchString(next.RunFilter)))
-		if repo == s.Repo {
+		next.Auto = str(b["auto"]) == "on"
+		if next.Auto {
+			next.RepoID, next.ActorID = str(b["repoID"]), str(b["actorID"])
+			check(ghNumber.MatchString(next.RepoID) && ghNumber.MatchString(next.ActorID) && ghNumber.MatchString(next.Workflow), 422, "github_identity")
+			next.Branch, next.RunFilter, next.Artifact = "daily-*", "", "LayoLink-…unsigned"
+			if next.Enabled {
+				next.Since = time.Now().UTC()
+				if s.Auto && s.Enabled && s.Repo == repo && s.Workflow == next.Workflow && s.ActorID == next.ActorID && s.RepoID == next.RepoID {
+					next.Since, next.Processed = s.Since, s.Processed
+				}
+			}
+		} else {
+			require(ghNumber.MatchString(next.Workflow) && ghBranch.MatchString(next.Branch) && !strings.Contains(next.Branch, "..") && ghArtifact.MatchString(next.Artifact) && (next.RunFilter == "" || ghNumber.MatchString(next.RunFilter)))
+		}
+		if repo == s.Repo && s.Auto == next.Auto {
 			next.Success = s.Success
 			next.Last = s.Last
 			next.LastResult = s.LastResult
@@ -119,10 +137,12 @@ func (c *console) feedAction(b M) M {
 	case "delete":
 		list = append(list[:i], list[i+1:]...)
 	case "approve":
-		check(s.Enabled && same(s.Candidate.Key, str(b["key"])) && s.Approved == "", 409, "github_changed")
+		check(!s.Auto && s.Enabled && same(s.Candidate.Key, str(b["key"])) && s.Approved == "", 409, "github_changed")
 		s.Build = str(b["build"])
 		n, e := strconv.ParseUint(s.Build, 10, 32)
 		require(e == nil && n > 0 && strconv.FormatUint(n, 10) == s.Build && str(b["confirmed"]) == "on")
+		s.Candidate.Notes = strings.TrimSpace(str(b["releaseNotes"]))
+		require(len(s.Candidate.Notes) <= 4000 && !strings.ContainsRune(s.Candidate.Notes, 0))
 		s.Approved = s.Candidate.Key
 		s.Result = "已确认，等待拉取"
 	case "check":
@@ -179,6 +199,9 @@ func (c *console) syncFeed(s *githubFeed) {
 				code := str(p.data["error"])
 				if reason := feedErrors[code]; reason != "" {
 					s.Result = reason
+					if s.Auto && code == "github_changed" {
+						s.Result = "下载期间信号或产物变化，已停止发布"
+					}
 				}
 				switch code {
 				case "apps_duplicate":
@@ -197,6 +220,10 @@ func (c *console) syncFeed(s *githubFeed) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	api := ghAPI{ctx, s, c.apps.feeds.transport}
+	if s.Auto {
+		c.syncAutomatic(api)
+		return
+	}
 	candidate := api.discover()
 	if s.Approved == "" {
 		if candidate.Key == s.Last {
@@ -209,6 +236,16 @@ func (c *console) syncFeed(s *githubFeed) {
 		return
 	}
 	check(candidate.Key == s.Approved, 409, "github_changed")
+	candidate.Notes = s.Candidate.Notes
+	v := c.pullCandidate(api, candidate, nil)
+	s.Success = time.Now().UTC().Format(time.RFC3339)
+	s.Result = "已发布 " + v.Version + " (" + v.Build + ")"
+	s.Last, s.LastResult = s.Approved, s.Result
+	s.Approved = ""
+	s.Candidate = ghCandidate{}
+}
+
+func (c *console) pullCandidate(api ghAPI, candidate ghCandidate, approval *publication) appRelease {
 	a := c.apps
 	check(a.feeds.download.TryLock(), 409, "apps_busy")
 	defer a.feeds.download.Unlock()
@@ -216,14 +253,16 @@ func (c *console) syncFeed(s *githubFeed) {
 	appWrite("stage", err)
 	defer os.RemoveAll(stage)
 	meta := api.download(stage, candidate)
+	if approval != nil {
+		// Re-read GitHub after the untrusted transfer, before committing to the catalog.
+		fresh, ok := api.confirmPublication(approval.RunID)
+		check(ok && fresh == *approval, 409, "github_changed")
+		meta.Version, meta.Build = approval.Version, approval.Build
+		meta.Origin += fmt.Sprintf(" · GitHub 状态 #%d", approval.StatusID)
+	}
 	check(a.upload.TryLock(), 409, "apps_busy")
 	defer a.upload.Unlock()
-	v := c.commitIPA(stage, meta, true, "")
-	s.Success = time.Now().UTC().Format(time.RFC3339)
-	s.Result = "已发布 " + v.Version + " (" + v.Build + ")"
-	s.Last, s.LastResult = s.Approved, s.Result
-	s.Approved = ""
-	s.Candidate = ghCandidate{}
+	return c.commitIPA(stage, meta, true, "")
 }
 
 var feedErrors = map[string]string{
@@ -251,7 +290,10 @@ type ghAPI struct {
 
 func (api ghAPI) get(path string, archive bool) io.ReadCloser {
 	client := http.Client{Transport: api.transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	target := "https://api.github.com/repos/" + api.s.Repo + "/actions/" + path
+	if !strings.HasPrefix(path, "commits/") {
+		path = "actions/" + path
+	}
+	target := "https://api.github.com/repos/" + api.s.Repo + "/" + path
 	for hop := 0; hop <= 1; hop++ {
 		req, e := http.NewRequestWithContext(api.ctx, "GET", target, nil)
 		check(e == nil, 422, "github_download")
@@ -296,6 +338,12 @@ type ghRepo struct {
 	Name string `json:"full_name"`
 }
 type ghRun struct {
+	Actor                     ghActor
+	Trigger                   ghActor `json:"triggering_actor"`
+	Path                      string
+	Title                     string    `json:"display_title"`
+	Created                   time.Time `json:"created_at"`
+	Updated                   time.Time `json:"updated_at"`
 	ID                        int64
 	Workflow                  int64 `json:"workflow_id"`
 	Attempt                   int   `json:"run_attempt"`
@@ -303,9 +351,9 @@ type ghRun struct {
 	Branch                    string `json:"head_branch"`
 	SHA                       string `json:"head_sha"`
 	Repository                ghRepo
-	Head                      ghRepo                       `json:"head_repository"`
-	PRs                       []json.RawMessage            `json:"pull_requests"`
-	Commit                    struct{ ID, Message string } `json:"head_commit"`
+	Head                      ghRepo              `json:"head_repository"`
+	PRs                       []json.RawMessage   `json:"pull_requests"`
+	Commit                    struct{ ID string } `json:"head_commit"`
 }
 
 func (api ghAPI) discover() ghCandidate {
@@ -331,19 +379,7 @@ func (api ghAPI) discover() ghCandidate {
 	check(r.Attempt == 1 && r.Event == "workflow_dispatch" && r.Status == "completed" && r.Conclusion == "success", 422, "github_run")
 	check(r.Branch == s.Branch && ghSHA.MatchString(r.SHA) && r.Commit.ID == r.SHA, 422, "github_run")
 	check(r.Repository.ID > 0 && r.Head == r.Repository && strings.EqualFold(r.Repository.Name, s.Repo) && r.PRs != nil && len(r.PRs) == 0, 422, "github_run")
-	var page struct {
-		Count     int `json:"total_count"`
-		Artifacts []struct {
-			ID           int64
-			Name, Digest string
-			Expired      bool
-			Size         int64 `json:"size_in_bytes"`
-			Run          struct {
-				ID  int64
-				SHA string `json:"head_sha"`
-			} `json:"workflow_run"`
-		}
-	}
+	var page artifactPage
 	api.read(path+"/artifacts?per_page=100", &page)
 	check(page.Count == len(page.Artifacts), 422, "github_expired")
 	var c ghCandidate
@@ -353,11 +389,7 @@ func (api ghAPI) discover() ghCandidate {
 		}
 		check(!a.Expired && c.Run == "" && a.ID > 0 && a.Run.ID == r.ID && a.Run.SHA == r.SHA, 422, "github_expired")
 		check(a.Size > 0 && a.Size <= maxIPA+(1<<20) && len(a.Name) <= 255 && ghDigest.MatchString(a.Digest), 422, "github_download")
-		notes := strings.TrimSpace(r.Commit.Message)
-		if len(notes) > 4000 || strings.ContainsRune(notes, 0) {
-			notes = ""
-		}
-		c = ghCandidate{Run: run, SHA: r.SHA, ArtifactID: a.ID, Name: a.Name, Digest: a.Digest, Size: a.Size, Notes: notes}
+		c = ghCandidate{Run: run, SHA: r.SHA, ArtifactID: a.ID, Name: a.Name, Digest: a.Digest, Size: a.Size}
 		raw, _ := json.Marshal([]any{s.ID, r.Repository.ID, c})
 		c.Key = hash(string(raw))
 	}
@@ -379,6 +411,7 @@ func (api ghAPI) download(dir string, c ghCandidate) appRelease {
 	z, e := zip.NewReader(tmp, n)
 	validIPA(e == nil && len(z.File) == 1)
 	f := z.File[0]
+	validIPA(!api.s.Auto || f.Name == c.Name+".ipa")
 	validIPA(f.Mode().IsRegular() && strings.HasSuffix(f.Name, ".ipa") && !strings.ContainsAny(f.Name, "/\\:\x00") && f.UncompressedSize64 <= maxIPA && f.Flags&1 == 0)
 	in, e := f.Open()
 	validIPA(e == nil)
@@ -393,4 +426,23 @@ func (api ghAPI) download(dir string, c ghCandidate) appRelease {
 	appWrite("sync", flush)
 	appWrite("close", closeErr)
 	return appRelease{Origin: api.s.Repo + " · #" + c.Run + " · " + c.SHA, Build: api.s.Build, Notes: c.Notes, Size: n, Digest: fmt.Sprintf("%x", h.Sum(nil))}
+}
+
+type artifactPage struct {
+	Count     int `json:"total_count"`
+	Artifacts []struct {
+		ID           int64
+		Name, Digest string
+		Expired      bool
+		Expires      time.Time `json:"expires_at"`
+		Created      time.Time `json:"created_at"`
+		Size         int64     `json:"size_in_bytes"`
+		Run          struct {
+			RepoID int64  `json:"repository_id"`
+			HeadID int64  `json:"head_repository_id"`
+			Branch string `json:"head_branch"`
+			ID     int64
+			SHA    string `json:"head_sha"`
+		} `json:"workflow_run"`
+	}
 }
