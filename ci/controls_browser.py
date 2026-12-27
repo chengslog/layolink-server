@@ -116,18 +116,61 @@ VARIANTS = {
 CHECK = """() => {
  const issues=[], root=modal.open?modal:document
  if(document.documentElement.scrollWidth>innerWidth+1||modal.open&&modal.scrollWidth>modal.clientWidth+1)issues.push('overflow')
- const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'
+ const visible=e=>(typeof e.checkVisibility==='function'?e.checkVisibility():true)&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'
+ const touchBox=el=>{
+  const r=el.getBoundingClientRect()
+  const af=getComputedStyle(el,'::after')
+  const has=af&&af.content&&af.content!=='none'&&af.content!=='normal'
+  return {
+   visW:r.width, visH:r.height,
+   hitW:Math.max(r.width, has?(parseFloat(af.width)||0):0),
+   hitH:Math.max(r.height, has?(parseFloat(af.height)||0):0),
+  }
+ }
+ const expectedMobileH=el=>{
+  if(el.closest('dialog .dialog-foot, .stack > .actions, .welcome')||el.classList.contains('btn-lg'))return 44
+  if(el.matches('header button.control.icon, button.control.back'))return 34
+  if(el.matches('.device-actions button.control.ghost, .repo-list > .top .repo-tools button.control.icon'))return 34
+  if(el.closest('.repo-row > .repo-tools, .schedule-card .actions'))return 34
+  if(el.matches('button.control.icon, .port-tools button.control.icon, .summary-head button.control'))return 32
+  if(el.classList.contains('btn-sm'))return 28
+  return 34
+ }
+ const isSquareMobileIcon=el=>el.matches('button.control.icon, button.control.back, .summary-head button.control, .device-actions button.control.ghost')
  const controls=[...root.querySelectorAll('button,summary,input[type=file]')].filter(visible)
  for(const el of controls){
   const r=el.getBoundingClientRect(), key=el.dataset.do||el.dataset.menuToggle||el.tagName
+  const tb=touchBox(el)
   if(r.left< -1||r.right>innerWidth+1)issues.push('outside '+key)
-  if(innerWidth<=760&&(r.width<43.9||r.height<43.9))issues.push('target '+key)
+  if(innerWidth<=760&&(tb.hitW<43.8||tb.hitH<43.8))issues.push('target('+Math.round(tb.hitW)+'x'+Math.round(tb.hitH)+') '+key)
   if(el.tagName==='BUTTON'&&!el.textContent.trim()&&!el.getAttribute('aria-label'))issues.push('name '+key)
-  if(el.matches('button,summary')&&el.scrollWidth>el.clientWidth+2)issues.push('clipped '+key)
+  if(el.matches('button,summary')&&!(innerWidth<=760&&isSquareMobileIcon(el))&&el.scrollWidth>el.clientWidth+2)issues.push('clipped '+key)
   if(el.matches('button.control')){
    const st=getComputedStyle(el)
    if(parseFloat(st.borderTopWidth)<0.5||st.borderTopColor==='rgba(0, 0, 0, 0)')issues.push('borderless '+key)
    if(innerWidth>760&&![30,36,44].some(h=>Math.abs(r.height-h)<=1))issues.push('height('+Math.round(r.height)+') '+key)
+   if(innerWidth<=760){
+    const exp=expectedMobileH(el)
+    if(Math.abs(tb.visH-exp)>1.0)issues.push('mobile-vis-h('+Math.round(tb.visH)+'!='+exp+') '+key)
+    if(isSquareMobileIcon(el)&&Math.abs(tb.visW-exp)>1.0)issues.push('mobile-vis-w('+Math.round(tb.visW)+'!='+exp+') '+key)
+    if(tb.visH<43&&r.top>=8&&r.bottom<=innerHeight-8&&r.left>=8&&r.right<=innerWidth-8){
+     const cx=r.left+r.width/2
+     const topHit=document.elementFromPoint(cx, r.top-3)
+     const botHit=document.elementFromPoint(cx, r.bottom+3)
+     if(topHit&&!el.contains(topHit)&&botHit&&!el.contains(botHit))issues.push('hit-clipped '+key)
+    }
+   }
+  }
+ }
+ if(innerWidth<=760){
+  for(const row of root.querySelectorAll('.service-row')){
+   const badge=row.querySelector('.service-state .badge')
+   const ico=row.querySelector('.service-tools button.control.icon')
+   if(badge&&ico&&visible(badge)&&visible(ico)){
+    const br=badge.getBoundingClientRect(), ir=ico.getBoundingClientRect()
+    const delta=Math.abs((br.top+br.height/2)-(ir.top+ir.height/2))
+    if(delta>2.0)issues.push('service-align('+delta.toFixed(1)+')')
+   }
   }
  }
  for(const group of root.querySelectorAll('.actions,.repo-tools,.dialog-actions,.device-actions,.ios-links,.service-tools')){

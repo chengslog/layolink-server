@@ -1849,32 +1849,72 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
   .repo-row > .repo-tools { grid-row: 3; justify-content: flex-start; }
 }
 
-/* Mobile Layout & Solid Tabbar (<= 760px) */
+/* Mobile Layout & Solid Tabbar (<= 760px)
+   Decoupled Visual Scale (lg 44 / md 34 / sm 28 / topbar 34 / inline 32)
+   with Centered Transparent ::after Touch Targets >= 44x44px */
 @media (max-width: 760px) {
   :root {
     --ds-card-pad: 16px;
     --ds-section-gap: 14px;
     --ds-gutter: 16px;
-    --ds-btn-lg-h: 44px;
-    --ds-btn-md-h: 44px;
-    --ds-btn-sm-h: 44px;
-    --ds-btn-md-px: 14px;
-    --ds-btn-sm-px: 12px;
-    --ds-btn-md-fs: 14px;
-    --ds-btn-sm-fs: 13.5px;
+    --ds-btn-lg-h: var(--ds-btn-mobile-lg-h);
+    --ds-btn-md-h: var(--ds-btn-mobile-md-h);
+    --ds-btn-md-px: var(--ds-btn-mobile-md-px);
+    --ds-btn-md-fs: var(--ds-btn-mobile-md-fs);
+    --ds-btn-md-r: var(--ds-btn-mobile-md-r);
+    --ds-btn-sm-h: var(--ds-btn-mobile-sm-h);
+    --ds-btn-sm-px: var(--ds-btn-mobile-sm-px);
+    --ds-btn-sm-fs: var(--ds-btn-mobile-sm-fs);
+    --ds-btn-sm-r: var(--ds-btn-mobile-sm-r);
     --ds-btn-gap: 8px;
     --ds-input-height: 44px;
     --bottom: env(safe-area-inset-bottom, 0px);
     --t: env(safe-area-inset-top, 0px);
   }
   body { font-size: 15px; }
-  button, button.icon, button.text, .port-tools button.icon, button.primary, form button.primary, .check, summary {
+  .check, summary, .line, .navitem, .port-toggle, .numbers button {
     min-height: 44px;
     min-width: 44px;
   }
-  button.control, button[type="submit"] { min-width: 44px; }
-  button.control.icon svg, button.control.back svg { width: 18px; height: 18px; }
-  input:not([type="checkbox"]), select, .filters select, .app-upload-notes { font-size: 16px; min-height: 44px; }
+  button.control, button[type="submit"] {
+    position: relative;
+  }
+  button.control::after, button[type="submit"]::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: max(100%, var(--ds-touch-min));
+    height: max(100%, var(--ds-touch-min));
+    min-width: var(--ds-touch-min);
+    min-height: var(--ds-touch-min);
+    pointer-events: auto;
+  }
+  /* Inline / card / modal-close icon buttons: 32x32 visual + 44x44 touch hit area */
+  button.control.icon,
+  .port-tools button.control.icon,
+  .summary-head button.control {
+    --btn-h: var(--ds-btn-mobile-inline-icon);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    --btn-icon: 15px;
+    width: var(--ds-btn-mobile-inline-icon);
+    min-width: var(--ds-btn-mobile-inline-icon);
+    padding: 0;
+    gap: 0;
+  }
+  /* Same-row same-height 34x34 icon buttons when paired with 34px md text actions */
+  .device-actions button.control.ghost,
+  .repo-list > .top .repo-tools button.control.icon {
+    --btn-h: var(--ds-btn-mobile-md-h);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    --btn-icon: 15px;
+    width: var(--ds-btn-mobile-md-h);
+    min-width: var(--ds-btn-mobile-md-h);
+    padding: 0;
+    gap: 0;
+  }
+  input:not([type="checkbox"]), select, textarea, .filters select, .app-upload-notes { font-size: 16px; min-height: 44px; }
   .check { padding: 6px 0; align-items: flex-start; }
   .confirm-check, form[data-form="ports"] .check { padding: 10px 12px; }
   input[type="checkbox"] { width: 19px; height: 19px; min-height: 19px; margin-top: 2px; }
@@ -1897,9 +1937,10 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
     position: sticky;
     top: 0;
     z-index: 20;
-    padding: var(--t) 10px 0;
+    padding: var(--t) 12px 0;
     background: var(--ds-bg-surface);
     border-bottom: 1px solid var(--ds-border-subtle);
+    overflow: visible;
   }
   .headerInner {
     position: relative;
@@ -1909,17 +1950,28 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
     border-radius: 0;
     box-shadow: none;
     background: transparent;
+    overflow: visible;
     display: grid;
     grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
     gap: 0;
   }
   #title { grid-column: 2; font-size: 17px; font-weight: var(--ds-weight-semibold); text-align: center; }
   #crumb { grid-column: 1; }
-  .head-tools { grid-column: 3; }
+  .head-tools { grid-column: 3; gap: 10px; }
   .small-brand, #crumb:has(.small-brand) { display: block; }
   .small-brand img { display: block; width: 82px; max-width: 100%; height: 40px; object-fit: contain; object-position: left; }
   .back span { position: absolute; clip-path: inset(100%); height: 1px; width: 1px; overflow: hidden; }
-  .control.back, .summary-head button.control, .device-actions button.control.ghost { width: 44px; padding: 0; gap: 0; }
+  /* Topbar icon buttons (back / refresh): 34x34 visual + 44x44 touch hit area */
+  header button.control.icon,
+  button.control.back {
+    --btn-h: var(--ds-btn-mobile-topbar-icon);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    --btn-icon: 16px;
+    width: var(--ds-btn-mobile-topbar-icon);
+    min-width: var(--ds-btn-mobile-topbar-icon);
+    padding: 0;
+    gap: 0;
+  }
   .summary-head button.control .control-label,
   .device-actions button.control.ghost .control-label {
     position: absolute;
@@ -2007,8 +2059,8 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
   .badge { font-size: 11.5px; padding: 2px 8px; }
 
   .theme-pref-row { flex-direction: column; align-items: stretch; }
-  .theme-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .theme-swatch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .theme-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .theme-swatch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .theme-swatch-grid > .control { padding-inline: 10px; }
 
   .summary { padding: 20px var(--ds-card-pad) 16px; }
@@ -2026,19 +2078,20 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
-    gap: 4px 10px;
-    padding: 16px 0;
+    gap: 3px 10px;
+    padding: 14px 0;
     min-width: 0;
+    align-items: center;
   }
   .service-main .grow { display: contents; }
-  .service-main .tile { grid-column: 1; grid-row: 1 / 3; }
-  .service-main .service-title { grid-column: 2; grid-row: 1; align-self: center; font-size: 15px; gap: 5px; }
-  .service-main .grow small { margin: 0; grid-column: 2 / -1; grid-row: 2; align-self: start; font-size: 12.5px; }
-  .service-main .service-state { grid-column: 3; grid-row: 1; }
+  .service-main .tile { grid-column: 1; grid-row: 1 / 3; align-self: center; }
+  .service-main .service-title { grid-column: 2; grid-row: 1; align-self: end; font-size: 15px; gap: 5px; }
+  .service-main .grow small { margin: 0; grid-column: 2; grid-row: 2; align-self: start; font-size: 12.5px; }
+  .service-main .service-state { grid-column: 3; grid-row: 1 / 3; align-self: center; display: inline-flex; align-items: center; }
   .service-main > .chevron, .service-toggle, .service-tools > span { display: none; }
   .service-tools button.control.service-toggle { display: none; }
-  .service-tools { display: flex; gap: 0; margin: 0; min-width: 44px; }
-  .service-row { gap: 2px; }
+  .service-tools { display: inline-flex; align-items: center; gap: 0; margin: 0; min-width: var(--ds-btn-mobile-inline-icon); }
+  .service-row { gap: 8px; align-items: center; }
   .service-card > .top { margin-bottom: 4px; }
   .port-caption { display: block; margin: 2px 0 0; font-size: 12px; }
   .service-card > .top h2 { line-height: 1.3; }
@@ -2059,7 +2112,13 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
   .welcome .tile { margin: auto; }
   .welcome h2 { font-size: 20px; margin: 16px 0 8px; }
   .welcome p { max-width: 345px; margin: auto; }
-  .welcome button { width: 100%; margin-top: 20px; }
+  .welcome button {
+    --btn-h: var(--ds-btn-mobile-lg-h);
+    --btn-fs: var(--ds-btn-lg-fs);
+    --btn-r: var(--ds-btn-lg-r);
+    width: 100%;
+    margin-top: 20px;
+  }
 
   .device-meta { font-size: 12px; }
   .device-meta .seen::before { margin: 0 4px; }
@@ -2107,16 +2166,28 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  dialog .dialog-foot > .control { min-width: 0; width: 100%; }
+  dialog .dialog-foot > .control {
+    --btn-h: var(--ds-btn-mobile-lg-h);
+    --btn-fs: var(--ds-btn-lg-fs);
+    --btn-r: var(--ds-btn-lg-r);
+    min-width: 0;
+    width: 100%;
+  }
   .secret { flex-wrap: wrap; }
 
   .stack > .actions:has(> .control:nth-child(2)) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .stack > .actions > .control { width: 100%; min-width: 0; }
+  .stack > .actions > .control {
+    --btn-h: var(--ds-btn-mobile-lg-h);
+    --btn-fs: var(--ds-btn-lg-fs);
+    --btn-r: var(--ds-btn-lg-r);
+    width: 100%;
+    min-width: 0;
+  }
 
-  /* Repo tools & schedule actions cleanly aligned with ··· menu on mobile */
+  /* Repo tools & schedule actions cleanly aligned with ··· menu on mobile (34px same-row same-height) */
   .repo-row > .repo-tools {
     width: 100%;
     display: flex;
@@ -2124,11 +2195,30 @@ form[data-form="github"] legend { font-weight: var(--ds-weight-semibold); paddin
     align-items: center;
     gap: 8px;
   }
-  .repo-row > .repo-tools > .control { flex: 1 1 0; min-width: 0; }
+  .repo-row > .repo-tools > .control {
+    --btn-h: var(--ds-btn-mobile-md-h);
+    --btn-fs: var(--ds-btn-mobile-md-fs);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    flex: 1 1 0;
+    min-width: 0;
+  }
   .repo-row > .repo-tools > .more-menu { flex: none; margin-left: auto; }
+  .repo-row > .repo-tools > .more-menu > .control.icon,
+  .schedule-card .actions > .more-menu > .control.icon {
+    --btn-h: var(--ds-btn-mobile-md-h);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    width: var(--ds-btn-mobile-md-h);
+    min-width: var(--ds-btn-mobile-md-h);
+  }
   .ios-links { width: 100%; justify-content: flex-start; }
   .schedule-card .actions { width: 100%; justify-content: flex-end; flex-wrap: nowrap; }
-  .schedule-card .actions > .control { flex: 1 1 0; min-width: 0; }
+  .schedule-card .actions > .control {
+    --btn-h: var(--ds-btn-mobile-md-h);
+    --btn-fs: var(--ds-btn-mobile-md-fs);
+    --btn-r: var(--ds-btn-mobile-md-r);
+    flex: 1 1 0;
+    min-width: 0;
+  }
   .schedule-card .actions > .more-menu { flex: none; }
 
   #toast { bottom: calc(92px + var(--bottom)); font-size: 14px; }

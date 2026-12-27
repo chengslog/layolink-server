@@ -236,6 +236,18 @@
   --ds-btn-sm-gap: 6px;
   --ds-btn-sm-r: 6px;
   --ds-btn-gap: 8px;
+  --ds-touch-min: 44px;
+  --ds-btn-mobile-lg-h: 44px;
+  --ds-btn-mobile-md-h: 34px;
+  --ds-btn-mobile-md-px: 12px;
+  --ds-btn-mobile-md-fs: 13px;
+  --ds-btn-mobile-md-r: 8px;
+  --ds-btn-mobile-sm-h: 28px;
+  --ds-btn-mobile-sm-px: 10px;
+  --ds-btn-mobile-sm-fs: 12px;
+  --ds-btn-mobile-sm-r: 7px;
+  --ds-btn-mobile-topbar-icon: 34px;
+  --ds-btn-mobile-inline-icon: 32px;
   --ds-input-height: 40px;
   --ds-input-pad-x: 12px;
   --ds-modal-s: 440px;

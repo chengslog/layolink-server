@@ -107,7 +107,14 @@ def dashboard_check(page):
         expect(add).to_be_visible()
         assert add.evaluate("""el => {
             const r = el.getBoundingClientRect()
-            return (innerWidth <= 760 ? r.height >= 44 : Math.round(r.height) === 36) &&
+            const af = getComputedStyle(el, '::after')
+            const has = af && af.content && af.content !== 'none' && af.content !== 'normal'
+            const hitW = Math.max(r.width, has ? (parseFloat(af.width) || 0) : 0)
+            const hitH = Math.max(r.height, has ? (parseFloat(af.height) || 0) : 0)
+            const sizeOk = innerWidth <= 760
+                ? (Math.round(r.height) === 34 && hitW >= 43.8 && hitH >= 43.8)
+                : Math.round(r.height) === 36
+            return sizeOk &&
                 getComputedStyle(el).borderTopStyle === 'solid' &&
                 document.documentElement.scrollWidth <= innerWidth
         }""")

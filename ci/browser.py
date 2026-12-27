@@ -234,10 +234,19 @@ def exercise(browser, info, directory, screenshots):
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         check_edges()
         if width <= 760:
-            # A small painted icon must still have a finger-sized hit area.
+            # A compact painted button must still expand its effective hit area to >= 44x44 via ::after.
             small = page.evaluate("""() => [...document.querySelectorAll('#app button, #app summary')]
                 .filter(e => e.checkVisibility() && e.getClientRects().length && e.offsetParent !== null)
-                .filter(e => e.offsetWidth < 44 || e.offsetHeight < 44)
+                .filter(e => {
+                    const r = e.getBoundingClientRect()
+                    const af = getComputedStyle(e, '::after')
+                    const has = af && af.content && af.content !== 'none' && af.content !== 'normal'
+                    const hitW = Math.max(r.width, has ? (parseFloat(af.width) || 0) : 0)
+                    const hitH = Math.max(r.height, has ? (parseFloat(af.height) || 0) : 0)
+                    const badHit = hitW < 43.8 || hitH < 43.8
+                    const badVis = e.matches('button.control') && ![28, 32, 34, 44].some(h => Math.abs(r.height - h) <= 1)
+                    return badHit || badVis
+                })
                 .map(e => e.dataset.do?.split(':')[0] || e.tagName)""")
             assert not small, (width, small)
 
