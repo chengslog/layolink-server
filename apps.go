@@ -132,7 +132,22 @@ func (a *appCatalog) status() M {
 	feeds := a.feeds.view()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return M{"feeds": feeds, "issue": a.issue, "publishing": a.keys.PublishHash != "", "bundle": a.app.Bundle, "versions": a.app.Versions}
+	// The phone advertises only the first entry as latest. Never substitute
+	// an older file if the currently advertised package has disappeared.
+	ready := false
+	if a.issue == "" && len(a.app.Versions) > 0 && len(a.keys.Read) == 64 {
+		v := a.app.Versions[0]
+		if root, e := os.OpenRoot(a.dir); e == nil {
+			defer root.Close()
+			if st, e := root.Stat(v.Download); e == nil && st.Mode().IsRegular() && st.Size() == v.Size && v.Size > 0 {
+				if f, e := root.Open(v.Download); e == nil {
+					ready = true
+					f.Close()
+				}
+			}
+		}
+	}
+	return M{"packageReady": ready, "feeds": feeds, "issue": a.issue, "publishing": a.keys.PublishHash != "", "bundle": a.app.Bundle, "versions": a.app.Versions}
 }
 func (c *console) appAction(operation string) M {
 	a := c.apps

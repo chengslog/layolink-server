@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -145,6 +146,12 @@ func TestAutomaticReleaseGuards(t *testing.T) {
 			c.apps.feeds.transport = m
 			s := githubFeed{Auto: true, Enabled: true, Since: time.Now().Add(-time.Hour), Repo: "example/public", RepoID: "12", ActorID: "77", Workflow: "33", Token: "github_pat_example"}
 			c.syncFeed(&s)
+			if mode == "missing" && (s.observation.Stage != "unsigned" || s.observation.Version != "1.2.3" || s.observation.Build != "5") {
+				t.Fatal("unapproved hint")
+			}
+			if in(mode, "historical", "PR", "rerun", "targeted", "actor", "failed") && s.observation.Run != "" {
+				t.Fatal("ineligible run shown")
+			}
 			if len(c.apps.app.Versions) != 0 || s.Success != "" {
 				t.Fatal("unapproved release")
 			}
@@ -214,5 +221,33 @@ func TestAutomaticReleaseAcrossBranches(t *testing.T) {
 	c.syncFeed(&f.sources[0])
 	if f.sources[0].Result != feedErrors["apps_conflict"] || len(c.apps.app.Versions) != 4 || m.reads != 1 {
 		t.Fatal("conflict not paused")
+	}
+}
+
+func TestLegacyFeedView(t *testing.T) {
+	v := newVault(filepath.Join(t.TempDir(), "vault"))
+	token := "github_pat_" + strings.Repeat("x", 60)
+	old := []M{{"ID": "one", "Repo": "example/first", "Workflow": "33", "Token": token, "Branch": "demo", "Enabled": true, "Artifact": "demo"}, {"ID": "two", "Repo": "example/second", "Workflow": "55", "Auto": true, "Enabled": true, "ActorID": "99", "RepoID": "88", "Processed": []string{"50"}, "Token": token + "y"}}
+	must(v.save(feedFile, old))
+	before, e := os.ReadFile(filepath.Join(v.dir, feedFile))
+	must(e)
+	a := loadApps(t.TempDir(), v)
+	a.feeds.sources[0].Busy = true
+	a.feeds.sources[1].observation = feedObservation{Run: "51", Stage: "listed"}
+	raw, e := json.Marshal(a.status())
+	must(e)
+	if bytes.Contains(raw, []byte(token)) || !bytes.Contains(raw, []byte(`"Checking":true`)) || !bytes.Contains(raw, []byte(`"Run":"51"`)) {
+		t.Fatal("admin view")
+	}
+	after, e := os.ReadFile(filepath.Join(v.dir, feedFile))
+	must(e)
+	if !bytes.Equal(before, after) {
+		t.Fatal("view rewrote settings")
+	}
+	must(v.save(feedFile, a.feeds.sources))
+	b := loadApps(t.TempDir(), v)
+	x, y := b.feeds.sources[0], b.feeds.sources[1]
+	if x.Auto || !x.Enabled || x.Token != token || x.Branch != "demo" || !y.Auto || !y.Enabled || y.ActorID != "99" || y.RepoID != "88" || y.Processed[0] != "50" || y.observation.Run != "" || x.Busy {
+		t.Fatal("source settings changed")
 	}
 }

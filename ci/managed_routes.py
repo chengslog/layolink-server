@@ -82,7 +82,8 @@ class RouteStack(Stack):
         self.fp = fp
         eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", self.id) == "healthy")
         info = self.admin("session", method="GET")
-        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25", os.getenv("PRE_AUTO_IMAGE"): "v1.3.26"}.get(image, os.environ.get("RELEASE_VERSION"))
+        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25", os.getenv("PRE_AUTO_IMAGE"): "v1.3.26",
+                  os.getenv("PRE_DASHBOARD_IMAGE"): "v1.3.28"}.get(image, os.environ.get("RELEASE_VERSION"))
         assert info["release"] == expect
         assert info["claimed"] == (not fresh)
         if image == IMAGE:
@@ -264,8 +265,26 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
             s.admin("github", dict(operation="save", repo="example/legacy", workflow="99", branch="demo",
                                    artifact="Example", credential="github_" + "pat_" + secrets.token_hex(35)))
             s.stop()
+        if os.getenv("PRE_DASHBOARD_IMAGE"):
+            s.launch(os.environ["PRE_DASHBOARD_IMAGE"])
+            retained()
+            # Disabled synthetic sources never contact GitHub.
+            secret = "github_" + "pat_" + secrets.token_hex(35)
+            s.admin("github", dict(operation="save", repo="example/automatic", workflow="77",
+                                   auto="on", repoID="301", actorID="42", credential=secret))
+            automatic, = [f for f in s.admin("status")["apps"]["feeds"]["sources"] if f["Auto"]]
+            s.stop()
         s.launch(IMAGE)
         retained()
+        if os.getenv("PRE_DASHBOARD_IMAGE"):
+            catalog = s.admin("status")["apps"]
+            assert catalog["packageReady"] and catalog["versions"][0]["buildVersion"] == "1"
+            src, = [f for f in catalog["feeds"]["sources"] if f["Auto"]]
+            assert not src["Enabled"] and src["ID"] == automatic["ID"]
+            assert (src["Repo"], src["Workflow"], src["RepoID"], src["ActorID"]) == ("example/automatic", "77", "301", "42")
+            assert secret not in json.dumps(catalog) and secret not in s.logs()
+            s.admin("github", dict(operation="delete", id=src["ID"]))
+            print("PASS v1.3.28 upgrade kept automatic source identity, disabled state and historical IPA", flush=True)
         if os.getenv("PRE_AUTO_IMAGE"):
             old, = s.admin("status")["apps"]["feeds"]["sources"]
             assert old["Repo"] == "example/legacy" and not old["Auto"] and not old["Enabled"]

@@ -43,3 +43,11 @@ ref="ghcr.io/chengslog/layolink-server@$digest"
 docker pull --platform linux/amd64 "$ref"
 IMAGE_REVISION=ccecd7286e00f5757a4a81d742cef346933c498f RELEASE_VERSION=v1.3.26 inspect_go "$ref" "$ref"
 echo "PRE_AUTO_IMAGE=$ref" >> "$GITHUB_ENV"
+
+# Last release before the application dashboard. Use only the pinned image.
+digest=sha256:c20a382e5aaac75a6f16731668b041e4a19d6bb89cc5c3a886efaaad518b248f
+test "$(lookup_tag v1.3.28)" = "$digest"
+ref="ghcr.io/chengslog/layolink-server@$digest"
+docker pull --platform linux/amd64 "$ref"
+IMAGE_REVISION=9c15074721ce1fead8b21c32904c565cdf6180c8 RELEASE_VERSION=v1.3.28 inspect_go "$ref" "$ref"
+echo "PRE_DASHBOARD_IMAGE=$ref" >> "$GITHUB_ENV"
