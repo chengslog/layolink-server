@@ -99,9 +99,14 @@ const password=()=>field('管理密码','password','password','required maxlengt
 const newPass=(label,name)=>field(label,name,'password','required minlength="12" maxlength="256" autocomplete="new-password" placeholder="至少 12 个字符"')
 const repeatPass=()=>field('再次输入密码','repeat','password','required autocomplete="new-password"')
 const errorBox='<p class="error" role="alert" hidden></p>'
-const button=(label,action,ico='',cls='')=>`<button type="button" class="${cls}" data-do="${action}">${ico?icon(ico,17):''}${label}</button>`
+// Navigation rows and switches have their own semantics and layout.
+const button=(label,action,ico='',cls='',checking=false)=>{
+ const risk=/^(?:service-off:|port-forget:|app-rotate$|app-disable$)/.test(action)
+ const glyph=ico||({'feed-edit':'edit','feed-delete':'trash','feed-check':'refresh','app-rotate':'refresh'}[action.split(':')[0]]||'')
+ return `<button type="button" class="control ${cls}${risk?' danger':''}" data-do="${action}"${checking?' disabled aria-busy="true"':''}>${glyph?icon(glyph,17):''}<span class="control-label">${label}</span></button>`
+}
 const badge=(text,kind='')=>`<span class="badge ${kind}">${esc(text)}</span>`
-const primary=label=>`${errorBox}<button type="submit" class="primary">${label}</button>`
+const primary=label=>`${errorBox}<button type="submit" class="primary control">${label}</button>`
 const info=(title,text,type='')=>`<div class="notice ${type}">${icon(type==='warn'?'alert':'cert',20)}<div><strong>${title}</strong><p>${text}</p></div></div>`
 const releaseText=()=>'叠应同步 '+release
 const releaseLabel=()=>`<small class="release-label">${esc(releaseText())}</small>`
@@ -119,6 +124,16 @@ modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal()})
 function dialog(title,content){
  closeModal()
  modal.innerHTML=`<div class="top"><h2>${title}</h2>${button('<span class="sr">关闭</span>','cancel','close','icon')}</div>${content}`
+ const form=modal.querySelector('form')
+ if(form){
+  const submit=form.querySelector('[type=submit]')
+  const op=form.elements.namedItem('operation')?.value
+  const destructive=['delete','remove','disable','rotate','close','forget'].includes(op)||
+   ['revoke','abandon','freeze'].includes(form.dataset.form)||(form.dataset.form==='apps'&&op==='publisher'&&state.apps.publishing)
+  if(destructive)submit.classList.add('destructive')
+  submit.insertAdjacentHTML('beforebegin',`<div class="dialog-actions">${button('取消','dismiss')}</div>`)
+  submit.previousElementSibling.append(submit)
+ }
  modal.setAttribute('aria-label',title)
  modal.showModal()
  modal.scrollTop=0
@@ -422,7 +437,7 @@ function feedSummary(s,versions){
   <div class="repo-head"><h3>${esc(s.Repo)}</h3><div class="repo-mode">${badge(s.Enabled?'启用':'停用',s.Enabled?'good':'')}${badge(s.Auto?'自动发布':'逐包确认',s.Auto?'blue':'')}</div></div>
   <div class="repo-tools">
    ${review&&!checking?button('核对并批准','feed-approve:'+id,'','primary'):''}
-   ${s.Enabled?`<button type="button" data-do="feed-check:${id}" ${checking?'disabled aria-busy="true"':''}>${checking?'检查中':'立即检查'}</button>`:''}
+   ${s.Enabled?button(checking?'检查中':'立即检查','feed-check:'+id,'','',checking):''}
    ${button('编辑','feed-edit:'+id,'','text')}${button('删除','feed-delete:'+id,'','text danger')}
   </div>
   <div class="repo-data">
@@ -498,7 +513,7 @@ async function feedOperation(type,id){
 }
 function appHistory(a){
  const versions=a.versions||[]
- const history=versions.map(v=>`<details data-build="${esc(v.buildVersion)}"><summary>${iosVersion(v)} · ${databaseSize(v.size)} · ${appDate(v.date)}</summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
+ const history=versions.map(v=>`<details data-build="${esc(v.buildVersion)}"><summary><span class="history-label"><span>${iosVersion(v)} · ${databaseSize(v.size)}</span><time>${appDate(v.date)}</time></span></summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
  return card('版本历史',history||'<p>尚未发布版本</p>')
 }
 // Keep password fields, file inputs and open dialogs out of the refreshed DOM.
@@ -536,7 +551,7 @@ function appManagement(){
  card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
  '<div id="apps-history">'+appHistory(a)+'</div>'+
  card('安装与存储',guide+location)+
- card('构建服务上传','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher')+(a.publishing?button('停用发布令牌','app-disable'):'')+'</div>'))
+ card('构建服务上传','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher','','primary')+(a.publishing?button('停用发布令牌','app-disable','','danger'):'')+'</div>'))
 }
 function appSecret(value,qr){
  let image=''
@@ -703,13 +718,13 @@ async function act(action){
  if(type.startsWith('dav-')){await davAct(type);return}
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
- if(type==='cancel'){closeModal();return}
+ if(type==='cancel'||type==='dismiss'){closeModal();return}
  if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
  if(type==='copy-url'||type==='copy-secret'){
   try{await navigator.clipboard.writeText(type==='copy-url'?endpoint():document.querySelector('#once').textContent)}
   catch{if(type==='copy-secret'){document.querySelector('#once').focus();window.getSelection().selectAllChildren(document.querySelector('#once'));modal.querySelector('small').textContent='复制受限，已选中内容。请手动复制并私密保管。';return}throw Error('浏览器未允许复制，请手动复制地址。')}
-  if(type==='copy-secret')modal.querySelector('[data-do="copy-secret"]').textContent='已复制'
+  if(type==='copy-secret')modal.querySelector('[data-do="copy-secret"] .control-label').textContent='已复制'
   else notify('已复制，请注意剪贴板安全')
   return
  }
@@ -731,7 +746,14 @@ document.addEventListener('click',async e=>{
  const btn=e.target.closest('button[data-do]');if(!btn||busy)return
  // Let native dialogs restore focus to the launcher on WebKit as well.
  if(document.activeElement!==btn)btn.focus({preventScroll:true})
+ const pending=btn.dataset.do==='refresh'
+ if(pending){
+  if(btn.disabled)return
+  btn.disabled=true
+  btn.setAttribute('aria-busy','true')
+ }
  try{await act(btn.dataset.do)}catch(err){notify(err.message,true)}
+ finally{if(pending){btn.disabled=false;btn.removeAttribute('aria-busy')}}
 })
 document.addEventListener('submit',async e=>{
  e.preventDefault()
@@ -739,6 +761,8 @@ document.addEventListener('submit',async e=>{
  const form=e.target,cmd=form.dataset.form,fd=new FormData(form),b=Object.fromEntries(fd)
  const out=form.querySelector('.error'),submit=form.querySelector('[type=submit]')
  out.hidden=true;busy=true;document.body.setAttribute('aria-busy','true');submit.disabled=true;submit.setAttribute('aria-busy','true')
+ const dismiss=modal.querySelectorAll('[data-do=cancel],[data-do=dismiss]')
+ dismiss.forEach(el=>el.disabled=true)
  try{
   if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
@@ -801,7 +825,7 @@ document.addEventListener('submit',async e=>{
   }
   out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)
  }
- finally{busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
+ finally{dismiss.forEach(el=>el.disabled=false);busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
 function serverVersion(tag,revision){
  const usable=value=>value&&!/^(development|latest|unknown)$/i.test(value)
