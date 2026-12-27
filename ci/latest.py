@@ -76,7 +76,7 @@ def version_position(page, area):
         if (!top || !el.contains(top) || r.top < 0 || r.left < 0 || r.right > innerWidth ||
             r.bottom > innerHeight || document.documentElement.scrollWidth > innerWidth ||
             el.scrollWidth > el.clientWidth + 1 || parseFloat(css.fontSize) < 12 ||
-            css.color !== 'rgb(100, 116, 139)') return false
+            css.color !== 'rgb(82, 82, 91)') return false
         if (area === 'auth' || area === 'sidebar') {
             const previous = el.previousElementSibling
             const p = previous.getBoundingClientRect()
@@ -99,7 +99,7 @@ def dashboard_check(page):
     page.locator('aside [data-do="apps"]').click()
     expect(page.locator("#title")).to_have_text("应用管理")
     expect(page.locator(".ios-release")).to_contain_text("尚未发布 iOS 版本")
-    expect(page.locator(".repo-list")).to_contain_text("暂无来源")
+    expect(page.locator(".repo-list")).to_contain_text("暂无 GitHub 来源")
     expect(page.locator("form[data-form=app-upload] input[type=file]")).to_be_visible()
     for width in (1366, 390, 320):
         page.set_viewport_size({"width": width, "height": 800})
@@ -107,7 +107,7 @@ def dashboard_check(page):
         expect(add).to_be_visible()
         assert add.evaluate("""el => {
             const r = el.getBoundingClientRect()
-            return r.height >= (innerWidth <= 760 ? 44 : 38) &&
+            return (innerWidth <= 760 ? r.height >= 44 : Math.round(r.height) === 36) &&
                 getComputedStyle(el).borderTopStyle === 'solid' &&
                 document.documentElement.scrollWidth <= innerWidth
         }""")

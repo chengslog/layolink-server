@@ -13,6 +13,7 @@ web/*
 !web/webdav.js
 !web/services.js
 !web/backups.js
+!web/tokens.css
 !web/app.css
 !web/index.html
 !web/logo-horizontal.svg
