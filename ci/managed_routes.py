@@ -82,9 +82,22 @@ class RouteStack(Stack):
         self.fp = fp
         eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", self.id) == "healthy")
         info = self.admin("session", method="GET")
-        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24"}.get(image, os.environ.get("RELEASE_VERSION"))
+        expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25"}.get(image, os.environ.get("RELEASE_VERSION"))
         assert info["release"] == expect
         assert info["claimed"] == (not fresh)
+        if image == IMAGE:
+            assert info["version"] == os.environ["GITHUB_SHA"]
+            assert self.admin("health", method="GET") == {"ok": True}
+            for path, marker in (("/", b"/app.js"), ("/app.js", b"githubSources")):
+                conn = http.client.HTTPConnection(self.ip)
+                try:
+                    conn.sock = self.connect(admin=True)
+                    conn.request("GET", path, headers={"Host": f"{self.gateway}:18444"})
+                    response = conn.getresponse()
+                    assert response.status == 200 and marker in response.read()
+                finally:
+                    conn.close()
+            print("PASS running image release, revision, management page, GitHub sources and health", flush=True)
         status = sudo("cat", f"/proc/{d['State']['Pid']}/status")
         fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
         assert all(fields[k].split() == ["1000"]*4 for k in ("Uid", "Gid"))
@@ -238,12 +251,34 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
         encrypted = sudo("sha256sum", backup)
         verify_backup(backup, plan, "routes")
         s.stop()
+        if os.getenv("PRE_FEEDS_IMAGE"):
+            s.launch(os.environ["PRE_FEEDS_IMAGE"])
+            retained()
+            s.verify_app(phone, latest, ipa, rotate=False)
+            assert sudo("sha256sum", backup) == encrypted and completed() == name
+            s.stop()
+            print("PASS claimed v1.3.25 login, sync, App and backup before upgrade", flush=True)
         s.launch(IMAGE)
         retained()
         assert saved == sudo("sha256sum", *stable) and s.shared("dav") == original
         assert sudo("sha256sum", backup) == encrypted and completed() == name
         s.verify_app(phone, latest, ipa, rotate=False)
         print("PASS shared HTTPS second rebuild, sync snapshot and devices, login, App, age archive and both TLS identities retained", flush=True)
+        credential = "github_" + "pat_" + secrets.token_hex(35)
+        s.admin("github", dict(operation="save", repo="example/mobile", workflow="123", branch="test",
+                               artifact="Demo", credential=credential))
+        s.stop()
+        s.launch(IMAGE)
+        retained()
+        src, = s.admin("status")["apps"]["feeds"]["sources"]
+        assert not src["Enabled"] and src["Repo"] == "example/mobile"
+        assert credential not in json.dumps(src) and credential not in s.logs()
+        s.admin("github", dict(operation="delete", id=src["ID"]))
+        assert not s.admin("status")["apps"]["feeds"]["sources"]
+        assert sudo("sha256sum", backup) == encrypted and completed() == name
+        assert s.shared("dav") == original
+        s.verify_app(phone, latest, ipa, rotate=False)
+        print("PASS four-bind rebuild retained disabled source, app, backup, route, login and devices", flush=True)
         # Only a new issuance may replace current and write previous.
         assert s.action("renew", domain="dav.example.test")["ok"]
         eventually(lambda: s.ready("dav") and s.shared("dav") != original, 90)

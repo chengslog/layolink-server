@@ -25,6 +25,7 @@ const appRoute = "/api/apps/layolink/"
 const maxIPA = 256 << 20
 
 type appRelease struct {
+	Origin       string            `json:"origin,omitempty"`
 	Version      string            `json:"version"`
 	Build        string            `json:"buildVersion"`
 	Date         time.Time         `json:"date"`
@@ -71,6 +72,7 @@ func (app sourceApp) source(base string) appSource {
 
 type appKeys struct{ Read, PublishHash string }
 type appCatalog struct {
+	feeds  githubFeeds
 	dir    string
 	mu     sync.RWMutex
 	upload sync.Mutex
@@ -90,6 +92,7 @@ func loadApps(dir string, v vault) *appCatalog {
 		}
 		return a
 	}
+	a.feeds.load(v)
 	a.issue = "apps_invalid"
 	if err := v.load("app-keys", &a.keys); err != nil && !os.IsNotExist(err) {
 		return a
@@ -126,9 +129,10 @@ func loadApps(dir string, v vault) *appCatalog {
 }
 
 func (a *appCatalog) status() M {
+	feeds := a.feeds.view()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return M{"issue": a.issue, "publishing": a.keys.PublishHash != "", "bundle": a.app.Bundle, "versions": a.app.Versions}
+	return M{"feeds": feeds, "issue": a.issue, "publishing": a.keys.PublishHash != "", "bundle": a.app.Bundle, "versions": a.app.Versions}
 }
 func (c *console) appAction(operation string) M {
 	a := c.apps
@@ -256,8 +260,15 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	appWrite("stage", err)
 	defer os.RemoveAll(stage)
 	meta := receiveIPA(w, r, stage)
+	send(w, 201, c.commitIPA(stage, meta, admin, token))
+}
+
+func (c *console) commitIPA(stage string, meta appRelease, admin bool, token string) appRelease {
+	a := c.apps
 	id, v := inspectIPA(filepath.Join(stage, "LayoLink.ipa"))
 	check(id == layoBundle, 422, "apps_bundle")
+	check(meta.Build == "" || meta.Build == v.Build, 422, "github_build")
+	v.Origin = meta.Origin
 	v.Size, v.Digest, v.Notes, v.Date = meta.Size, meta.Digest, meta.Notes, time.Now().UTC().Truncate(time.Second)
 	folder := v.Version + "-" + v.Build + "-" + secret(8)
 	v.Download = folder + "/LayoLink.ipa"
@@ -271,6 +282,12 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	if len(app.Versions) == 0 {
 		app = sourceApp{Name: "叠应", Developer: "LayoLink", Description: "叠应 · 私有更新", Bundle: id}
 	} else {
+		for _, old := range app.Versions {
+			if old.Build == v.Build {
+				check(old.Digest == v.Digest, 409, "apps_conflict")
+				check(false, 409, "apps_duplicate")
+			}
+		}
 		previous, _ := strconv.Atoi(app.Versions[0].Build)
 		next, _ := strconv.Atoi(v.Build)
 		check(next > previous && !olderAppVersion(v.Version, app.Versions[0].Version), 409, "apps_build")
@@ -301,7 +318,7 @@ func (c *console) publishApp(w http.ResponseWriter, r *http.Request, admin bool)
 	appWrite("publish", durableRename(stage, filepath.Join(a.dir, folder)))
 	appWrite("index", atomicFile(filepath.Join(a.dir, "source.json"), raw))
 	a.app = app
-	send(w, 201, v)
+	return v
 }
 
 func (c *console) withApps(next http.Handler) http.Handler {
@@ -345,7 +362,11 @@ func (c *console) withApps(next http.Handler) http.Handler {
 		check(ok, 404, "not_found")
 		switch name {
 		case "source.json":
-			send(w, 200, app.source(base))
+			public := app.source(base)
+			for i := range public.Apps[0].Versions {
+				public.Apps[0].Versions[i].Origin = ""
+			}
+			send(w, 200, public)
 		case "icon.png":
 			b, e := resources.ReadFile("web/app-icon.png")
 			must(e)

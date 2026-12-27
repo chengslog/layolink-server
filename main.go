@@ -296,6 +296,7 @@ func main() {
 	if imported {
 		fmt.Println("只读迁移已完成，原数据库未修改。")
 	}
+	go admin.pollFeeds()
 	errs := make(chan error, 3)
 	// An optional, separate TLS listener. It shares certificate rotation only,
 	// never the sync or management HTTP handlers. No opt-in, no listening socket.

@@ -148,6 +148,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = M{"ok": true}
 	case "status":
 		result = c.status()
+	case "github":
+		result = c.feedAction(b)
 	case "apps":
 		result = c.appAction(str(b["operation"]))
 	case "schedule":

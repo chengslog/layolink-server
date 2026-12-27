@@ -275,6 +275,21 @@ def exercise(browser, info, directory, screenshots):
                 notes.evaluate("e => e.form.reset()")
                 expect(notes).to_have_value("")
                 assert notes.bounding_box()["height"] == compact
+            # Disabled synthetic sources never contact GitHub.
+            page.get_by_text("添加来源", exact=True).click()
+            create = page.locator('form[data-form="github"]').filter(has_text="保存来源")
+            fake = "github_" + "pat_" + "x" * 72
+            for name, value in dict(repo="example/mobile", workflow="123", branch="demo", artifact="Example-*", credential=fake).items():
+                create.locator(f'[name="{name}"]').fill(value)
+            size(320, 640)
+            create.locator('[type="submit"]').click()
+            expect(page.get_by_text("example/mobile · 停用", exact=True)).to_be_visible()
+            assert fake not in page.content()
+            page.get_by_text("编辑来源", exact=True).click()
+            expect(page.locator('[name="credential"]:visible')).to_have_value("")
+            page.get_by_text("删除来源", exact=True).click()
+            button("确认删除来源").click()
+            expect(page.get_by_text("example/mobile · 停用", exact=True)).to_have_count(0)
             field("ipa").set_input_files(directory / "demo.ipa")
             notes.fill(long_text)
             button("发布到私有源").click()

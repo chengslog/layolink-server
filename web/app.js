@@ -54,6 +54,7 @@ const message={
  apps_write:'写入未完成，原有文件请保留。请核对应用目录权限和可用空间。',
  apps_invalid:'请核对源清单与原配置卷，勿覆盖已有文件。',
  apps_cert:'请先配置有效的同步域名与 HTTPS 证书并发布应用。',
+ github_changed:'候选已变化，请刷新结果后重新核对。',github_storage:'请检查私有目录和密钥。',apps_conflict:'同一构建号内容不同，已暂停发布，请使用新构建号。',apps_duplicate:'此版本已存在，无需重复上传。',
  apps_busy:'已有版本正在上传，请稍后重试。',apps_build:'请提高整数构建号，并确认版本号没有回退。',apps_bundle:'请选择原始标识为 com.chengslog.chaoxi 的叠应包。',invalid_ipa:'请核对 IPA 结构、arm64 主程序、版本、构建号及更新说明。',
  ...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
@@ -364,6 +365,31 @@ function diagnostics(){
  return (currentIssues.length?card('当前事项',issueRows(currentIssues)):block(`<div class="line static">${tile('pulse','good')}<span><b>暂无待处理问题</b><small>以下日志包含本次启动以来的历史记录。</small></span></div>`))+
  card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
 }
+function githubSources(feeds){
+ if(feeds.broken)return info('无法读取 GitHub 来源','请检查私有目录和密钥，自动检查已暂停。','warn')
+ const form=(s,op,body,label)=>`<form data-form="github"><input type="hidden" name="id" value="${esc(s.ID)}"><input type="hidden" name="operation" value="${op}">${body}${primary(label)}</form>`
+ const edit=s=>form(s,'save',[
+  ['仓库','repo','Repo','owner/repo'],['可信工作流 ID','workflow','Workflow','数字编号'],['分支','branch','Branch','精确名称，可使用临时打包分支'],['产物名','artifact','Artifact','精确名称或以 * 结尾的前缀'],['指定运行编号（可选）','run','RunFilter','留空检查最新成功的手动运行']
+ ].map(([label,key,prop,tip])=>field(label,key,'text',`value="${esc(s[prop])}" ${key==='run'?'':'required'}`,tip)).join('')+
+ field('单仓库精细令牌','credential','password','autocomplete="new-password" '+(s.ID?'':'required'),s.ID?'留空沿用，切换仓库须重新填写。保存会清除待发布确认。':'仅授权此仓库 Actions 读取和默认元数据读取。')+
+ `<label><input type="checkbox" name="enabled" ${s.Enabled?'checked':''}>启用检查</label>`,'保存来源')
+ const date=v=>v?new Date(v).toLocaleString():'暂无'
+ const row=s=>{
+  const c=s.Candidate
+  const approve=c.Key&&!s.Approved?form(s,'approve',`<input type="hidden" name="key" value="${esc(c.Key)}">`+
+   field('预期构建号','build','text','required inputmode="numeric" pattern="[1-9][0-9]*"')+
+   '<label><input type="checkbox" name="confirmed" required>我已核对打包用途、提交、摘要及说明，批准将此构建发布到私有源</label>','确认并拉取'):''
+  return `<details open><summary class="app-hash">${esc(s.Repo)} · ${s.Enabled?'启用':'停用'}</summary>
+   <p>${esc(s.Result||'尚未检查')}</p><small>上次检查 ${date(s.Checked)} · 上次成功 ${date(s.Success)}</small>
+   <p class="app-hash">${esc(s.Branch)} · 工作流 ${esc(s.Workflow)} · ${esc(s.Artifact)}</p>
+   ${s.Enabled?form(s,'check','','立即检查'):''}
+   ${c.Key?`<p class="app-hash">运行 #${esc(c.Run)} · ${esc(c.Name)}</p><code class="app-hash">${esc(c.SHA)}</code><code class="app-hash">${esc(c.Digest)}</code>
+   <p class="app-notes">更新说明（来自提交信息，源链接持有者可见）　${esc(c.Notes||'无')}</p>${s.Approved?'<p>已确认，等待拉取。重新保存来源可撤销。</p>':approve}`:''}
+   <details><summary>编辑来源</summary>${edit(s)}</details>
+   <details><summary>删除来源</summary>${form(s,'delete','<p>保留已发布的版本。</p>','确认删除来源')}</details></details>`
+ }
+ return '<p>NAS 每 5 分钟检查一次。仅检查首次手动触发且成功的运行，每个产物需单独确认。请勿批准普通测试。检查结束后点「刷新结果」。</p>'+button('刷新结果','feed-refresh')+feeds.sources.map(row).join('')+'<details><summary>添加来源</summary>'+edit({})+'</details>'
+}
 function appManagement(){
  const a=state.apps, versions=a.versions||[]
  const location='<p>文件保存在 compose.yaml 同级的 <code>./Apps/</code>，与备份目录并列。每个版本包含 LayoLink.ipa 和 notes.txt，根目录保存 source.json。</p>'
@@ -377,9 +403,10 @@ function appManagement(){
  <p><strong>安全提示</strong>　持链接者可下载全部版本，请妥善保管链接。无需向 NAS 提供 Apple 凭据。</p>
  <details><summary>技术详情</summary><p>原始应用标识（Bundle ID）<code>${esc(a.bundle||'com.chengslog.chaoxi')}</code></p></details>
  </div>`
- const history=versions.map(v=>`<details><summary>${esc(v.version)} (${esc(v.buildVersion)}) · ${databaseSize(v.size)} · ${esc(new Date(v.date).toLocaleDateString())}</summary><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
+ const history=versions.map(v=>`<details><summary>${esc(v.version)} (${esc(v.buildVersion)}) · ${databaseSize(v.size)} · ${esc(new Date(v.date).toLocaleDateString())}</summary><p class="app-hash">${esc(v.origin||'手动上传或原发布接口')}</p><p class="app-notes">${esc(v.localizedDescription)||'暂无更新说明'}</p><small>SHA-256</small><code class="app-hash">${esc(v.sha256)}</code></details>`).join('')
  return stack(card('叠应 · LayoLink',guide+source)+
  card('上传版本',`<form data-form="app-upload">${field('IPA 文件','ipa','file','required accept=".ipa"','单架构 arm64，最大 256 MiB。构建号须递增。')}<label>更新说明<textarea class="app-upload-notes" name="notes" rows="1" maxlength="4000"></textarea></label>${primary('发布到私有源')}</form>`)+
+ card('GitHub Actions',githubSources(a.feeds))+
  card('版本历史',location+(history||'<p>尚未发布版本</p>'))+
  card('自动发布','<p>仅供构建服务上传 IPA。此令牌独立于同步配对和只读链接。</p><div class="actions">'+button(a.publishing?'更换发布令牌':'创建发布令牌','app-publisher')+(a.publishing?button('停用发布令牌','app-disable'):'')+'</div>'))
 }
@@ -515,6 +542,7 @@ document.addEventListener('change',e=>{
 })
 async function act(action){
  const [type,ix]=action.split(':')
+ if(type==='feed-refresh')return refresh(true)
  if(type==='back'){back();return}
  if(type==='device')return go('device','',false,{device:state.devices[Number(ix)].id})
  if(type==='route')return go('route',serviceList()[Number(ix)].spec.domain)
@@ -592,7 +620,7 @@ document.addEventListener('submit',async e=>{
    data=new FormData()
    for(const k of ['pass','confirm','file'])data.append(k,fd.get(k))
   }
-  if(cmd==='ports'||cmd==='schedule'){
+  if(cmd==='ports'||cmd==='schedule'||cmd==='github'){
    // Drop input values immediately, including on a timeout or key mismatch.
    for(const el of form.querySelectorAll('input[type=password]'))el.value=''
   }

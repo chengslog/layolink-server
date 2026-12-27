@@ -27,3 +27,11 @@ test "$(lookup_tag v1.3.24)" = "$digest"
 ref="ghcr.io/chengslog/layolink-server@$digest"
 docker pull --platform linux/amd64 "$ref"
 IMAGE_REVISION=d15cb33905af22a1a28013987dbc50a1cfdb89fb RELEASE_VERSION=v1.3.24 inspect_go "$ref" "$ref"
+
+# Last release before GitHub sources. Reopen a claimed, populated instance.
+digest=sha256:89f803ef95af161504aca1dc11dc875424484acb108c20bbc651750e25db7de3
+test "$(lookup_tag v1.3.25)" = "$digest"
+ref="ghcr.io/chengslog/layolink-server@$digest"
+docker pull --platform linux/amd64 "$ref"
+IMAGE_REVISION=2ee81f11d8d1323e4a729fc8e864d49f857f30fc RELEASE_VERSION=v1.3.25 inspect_go "$ref" "$ref"
+echo "PRE_FEEDS_IMAGE=$ref" >> "$GITHUB_ENV"
