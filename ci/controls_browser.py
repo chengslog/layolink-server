@@ -241,10 +241,21 @@ def exercise(browser, info, directory, shots):
                 theme_btn.click()
                 assert page.evaluate("document.documentElement.dataset.theme") == "light"
                 assert theme_btn.get_attribute("data-icon") == "moon"
-                accent_btn=page.locator('.head-tools [data-do=accent]')
+                accent_btn=page.locator('.head-tools [data-menu-toggle="accent"]')
                 accent_btn.click()
+                assert accent_btn.get_attribute("aria-expanded") == "true"
+                assert page.locator('#menu-accent [role="menuitemradio"]').count() == 8
+                page.locator('#menu-accent [data-do="accent-cobalt"]').click()
                 assert page.evaluate("document.documentElement.dataset.accent") == "cobalt"
                 accent_btn.click()
+                page.locator('#menu-accent [data-do="accent-crimson"]').click()
+                assert page.evaluate("document.documentElement.dataset.accent") == "crimson"
+                accent_btn.click()
+                page.keyboard.press("Escape")
+                assert accent_btn.get_attribute("aria-expanded") == "false"
+                assert accent_btn.evaluate("e=>document.activeElement===e")
+                accent_btn.click()
+                page.locator('#menu-accent [data-do="accent-mono"]').click()
                 assert page.evaluate("document.documentElement.dataset.accent") == "mono"
             summary=page.locator("details summary").first
             summary.focus()

@@ -44,10 +44,21 @@ const paths={
  sun:'M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41'
 }
 const desktopRoots=new Set(['overview','devices','handoff','services','cert','ports','apps','diagnostics','backup','security','about'])
+const ACCENTS=[
+ {id:'mono',label:'极简墨黑'},
+ {id:'cobalt',label:'经典工程蓝'},
+ {id:'nordic',label:'北欧钢蓝'},
+ {id:'forest',label:'森系墨绿'},
+ {id:'plum',label:'暮紫黑曜'},
+ {id:'editorial',label:'复古纸墨'},
+ {id:'crimson',label:'深绯暗红'},
+ {id:'titanium',label:'钛金香槟'}
+]
+const accentIds=new Set(ACCENTS.map(a=>a.id))
 const themeMode=()=>document.documentElement.dataset.theme==='dark'?'dark':'light'
-const accentMode=()=>document.documentElement.dataset.accent==='cobalt'?'cobalt':'mono'
+const accentMode=()=>accentIds.has(document.documentElement.dataset.accent)?document.documentElement.dataset.accent:'mono'
 const themeLabel=()=>themeMode()==='dark'?'深色':'浅色'
-const accentLabel=()=>accentMode()==='cobalt'?'经典工程蓝':'极简墨黑'
+const accentLabel=(id=accentMode())=>ACCENTS.find(a=>a.id===id)?.label||'极简墨黑'
 const themeIconName=()=>themeMode()==='dark'?'sun':'moon'
 const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${name==='more'?'2.6':'1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -173,7 +184,7 @@ function openMenu(trigger,focusFirst=false){
  positionMenu(trigger,pop)
  activeMenuTrigger=trigger
  menuScrollY=window.scrollY
- if(focusFirst)pop.querySelector('[role="menuitem"]')?.focus({preventScroll:true})
+ if(focusFirst)pop.querySelector('[role^="menuitem"]')?.focus({preventScroll:true})
 }
 window.addEventListener('scroll',()=>{
  if(!activeMenuTrigger)return
@@ -192,7 +203,7 @@ document.addEventListener('keydown',e=>{
  }
  const pop=document.getElementById(activeMenuTrigger.getAttribute('aria-controls'))
  if(!pop||pop.hidden){activeMenuTrigger=null;return}
- const items=[...pop.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+ const items=[...pop.querySelectorAll('[role^="menuitem"]:not(:disabled)')]
  if(e.key==='Escape'){e.preventDefault();closeMenus(true);return}
  if(e.key==='Tab'){closeMenus(false);return}
  if(!items.length)return
@@ -361,6 +372,10 @@ const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-
 const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
 
+function accentPopoverItems(){
+ const cur=accentMode()
+ return '<div class="accent-pop-title">主题色（8 套 · 本次会话）</div>'+ACCENTS.map(a=>`<button type="button" class="menu-item accent-option" role="menuitemradio" aria-checked="${cur===a.id}" data-do="accent-${a.id}"><span class="accent-option-main"><span class="swatch-dot ${a.id}" aria-hidden="true"></span><span>${a.label}</span></span><span class="accent-option-tag">${cur===a.id?'当前':a.id}</span></button>`).join('')
+}
 function syncThemeControls(){
  const modeBtn=document.querySelector('.head-tools [data-do="theme"]')
  if(modeBtn){
@@ -370,18 +385,19 @@ function syncThemeControls(){
   modeBtn.setAttribute('title',nextLabel)
   modeBtn.dataset.icon=themeIconName()
  }
- const accentBtn=document.querySelector('.head-tools [data-do="accent"]')
+ const accentBtn=document.querySelector('.head-tools [data-menu-toggle="accent"]')
  if(accentBtn){
-  const nextAccent=accentMode()==='cobalt'?'极简墨黑':'经典工程蓝'
-  const label='切换主题色（当前：'+accentLabel()+'，点击切换为'+nextAccent+'）'
+  const label='选择主题色（当前：'+accentLabel()+'）'
   accentBtn.setAttribute('aria-label',label)
   accentBtn.setAttribute('title',label)
  }
+ const pop=document.getElementById('menu-accent')
+ if(pop)pop.innerHTML=accentPopoverItems()
 }
 function shell(){
  const n=(key,label,ic=key)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem">${icon(ic,19)}<span>${label}</span></button>`
  const t=(key,label)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem"><span class="tab-ico">${icon(key,20)}</span><span>${label}</span></button>`
- const accentSwitch=`<button type="button" class="control subtle icon btn-md theme-desktop" data-do="accent" aria-label="切换主题色"><span class="accent-dot" aria-hidden="true"></span><span class="control-label"><span class="sr">切换主题色</span></span></button>`
+ const accentSwitch=`<div class="more-menu theme-desktop"><button type="button" class="control subtle icon btn-md more-trigger" data-menu-toggle="accent" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-accent" aria-label="选择主题色"><span class="accent-dot" aria-hidden="true"></span><span class="control-label"><span class="sr">选择主题色</span></span></button><div class="menu-popover accent-popover" id="menu-accent" role="menu" aria-label="主题色选择" hidden>${accentPopoverItems()}</div></div>`
  app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航">
  ${n('overview','概览')}
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
@@ -753,8 +769,8 @@ function appearanceCard(){
  const curTheme=themeMode(), curAccent=accentMode()
  const choice=(label,action,pressed,lead)=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span></button>`
  return card('外观与主题',`<div class="theme-prefs">
-  <div class="theme-pref-row"><div class="theme-pref-label"><b>主题色</b><small>本次会话内生效，不写入本地存储</small></div>
-   <div class="theme-choices">${choice('极简墨黑','accent-mono',curAccent==='mono','<span class="swatch-dot mono" aria-hidden="true"></span>')}${choice('经典工程蓝','accent-cobalt',curAccent==='cobalt','<span class="swatch-dot cobalt" aria-hidden="true"></span>')}</div></div>
+  <div class="theme-pref-row theme-accent-row"><div class="theme-pref-label"><b>主题色（8 套）</b><small>本次会话内生效，不写入本地存储 · 与 LayoDS v1.2 同源</small></div>
+   <div class="theme-swatch-grid">${ACCENTS.map(a=>choice(a.label,'accent-'+a.id,curAccent===a.id,`<span class="swatch-dot ${a.id}" aria-hidden="true"></span>`)).join('')}</div></div>
   <div class="theme-pref-row"><div class="theme-pref-label"><b>外观模式</b><small>支持浅色与深色高对比度切换</small></div>
    <div class="theme-choices">${choice('浅色','theme-light',curTheme==='light',icon('sun',15))}${choice('深色','theme-dark',curTheme==='dark',icon('moon',15))}</div></div>
  </div>`)
@@ -921,8 +937,9 @@ async function act(action){
   notify('已切换为'+themeLabel()+'模式')
   return
  }
- if(type==='accent'||type==='accent-mono'||type==='accent-cobalt'){
-  const next=type==='accent'?(accentMode()==='cobalt'?'mono':'cobalt'):type.slice(7)
+ if(type==='accent'||type.startsWith('accent-')){
+  const req=type==='accent'?ACCENTS[(ACCENTS.findIndex(a=>a.id===accentMode())+1)%ACCENTS.length].id:type.slice(7)
+  const next=accentIds.has(req)?req:'mono'
   document.documentElement.dataset.accent=next
   syncThemeControls()
   if(page==='system')paint()
@@ -961,7 +978,7 @@ document.addEventListener('click',async e=>{
   openMenu(trig,false)
   return
  }
- const menuItem=e.target.closest('[role="menuitem"][data-do]')
+ const menuItem=e.target.closest('[role^="menuitem"][data-do]')
  if(menuItem){
   if(busy)return
   const owner=activeMenuTrigger

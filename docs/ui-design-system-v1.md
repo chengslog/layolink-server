@@ -1,9 +1,10 @@
-# 叠应同步前端设计系统规范与改版交付文档（LayoDS v1.1）
+# 叠应同步前端设计系统规范与改版交付文档（LayoDS v1.2）
 
 - **项目**：`layolink-server` 管理后台（覆盖全站 27 个页面入口：3 个认证页 + 24 个控制台路由）
-- **隔离分支**：`chengslog/ui-design-system-v1`（基于 v1 基线 `064668b` 演进）
+- **隔离分支**：`chengslog/ui-design-system-v1`（基于 v1 基线 `064668b` → v1.1 `5a20ed4` 演进至 v1.2）
+- **同源设计系统仓库**：[`chengslog/layolink-design-system`](https://github.com/chengslog/layolink-design-system)（`LayoDS v1.2`），`web/tokens.css` 与独立仓库 `tokens/tokens.css` 逐字节完全同源。
 - **品牌锚点**：严格沿用 `BRAND.md` 锁定之纯黑白几何网络 `L` 矢量标识（`web/logo-horizontal.svg`、`web/logo-vertical.svg`，SHA-256 校验与 `TestApprovedArtwork` 完全保持不变），零外部 CDN、零 `localStorage`/`sessionStorage` 写入。
-- **核心目标**：基于用户对 v1 成果及交互对照台的正式定稿，完整落地个人 UI 设计系统 **LayoDS v1.1** 的 6 项核心规范，并将设计变量层（`web/tokens.css`）与组件标准沉淀为可跨项目复用的个人基线。
+- **核心目标**：在 v1.1 悬浮 Bento 壳层、全有框按钮、3 档尺寸、单行上限与居中弹层规范基础上，同步升级至 **LayoDS v1.2 全套 8 主题 × 浅/深（16 组语义主题）**。
 
 ---
 
@@ -20,39 +21,25 @@
 
 ---
 
-## 二、基础视觉变量与双轴主题体系（`web/tokens.css`）
+## 二、基础视觉变量与 8 套主题体系（`web/tokens.css` · 与 LayoDS v1.2 同源）
 
-`web/tokens.css` 采用 **Primitive（原语层）→ Semantic（语义层）→ Component（组件层）** 三层解耦架构，完整支持 `data-theme="light" | "dark"` × `data-accent="mono" | "cobalt"` 四个正交主题组合：
+`web/tokens.css` 与独立仓库 `chengslog/layolink-design-system/tokens/tokens.css` 保持 100% 逐字节同步，采用 **Primitive（原语层）→ Semantic（语义层）→ Component（组件层）** 三层解耦架构，完整支持 `data-theme="light" | "dark" | "auto"` × **8 套主题色** 共 **16 组语义主题**（默认 `<html data-theme="light" data-accent="mono">`）：
 
-- **默认启用（`<html data-theme="light" data-accent="mono">`）**：
-  - **极简墨黑 · 浅色（`mono-light`）**：中性锌灰画布 `#f6f6f7`、实体白卡 `#ffffff`、柔和次表面 `#f1f1f3`、内嵌面 `#fafafa`、边框 `#e4e4e7` / 控件边 `#d4d4d8`、主强调与主按钮 `#111827`（Hover `#27272a`，文字 `#ffffff`）、激活柔和底 `#f4f4f5` + 激活字 `#09090b` + 边框 `#d4d4d8`。
-  - **极简墨黑 · 深色（`mono-dark`）**：纯中性深锌灰不偏蓝——画布 `#09090b`、实体卡片 `#121215`、柔和次表面 `#1c1c21`、内嵌面 `#16161a`、边框 `#27272a` / 控件边 `#3f3f46`、主按钮 `#f4f4f5`（Hover `#ffffff`，深字 `#09090b`）、激活柔和底 `#222227` + 激活字 `#fafafa` + 边框 `#3f3f46`。
-- **第二预设（`data-accent="cobalt"`）**：
-  - **经典工程蓝 · 浅色（`cobalt-light`）**：冷石板画布 `#f5f7fa` + 主强调 `#2563eb`（白字 `#ffffff`）。
-  - **经典工程蓝 · 深色（`cobalt-dark`）**：深石板画布 `#0b1120` + 卡片 `#111827` + 主强调 `#2563eb`（白字 `#ffffff`）。
+| 标识 | 中文名 | 英文名 | 浅色（画布 / 卡片 / 主强调） | 深色（画布 / 卡片 / 主强调） | 16 项最低对比度 |
+|---|---|---|---|---|---:|
+| **`mono`**（默认） | 极简墨黑 | Obsidian Mono | `#f6f6f7` / `#ffffff` / `#111827` | `#09090b` / `#121215` / `#f4f4f5` | **4.83 : 1** |
+| **`cobalt`** | 经典工程蓝 | Classic Cobalt | `#f5f7fa` / `#ffffff` / `#2563eb` | `#0b1120` / `#111827` / `#2563eb` | **4.83 : 1** |
+| **`nordic`** | 北欧钢蓝 | Nordic Steel | `#f3f5f8` / `#ffffff` / `#1e3a5f` | `#0b1018` / `#121926` / `#2b5c94` | **4.83 : 1** |
+| **`forest`** | 森系墨绿 | Forest Sage | `#f4f6f4` / `#ffffff` / `#165b33` | `#0a100d` / `#111a15` / `#1d7042` | **4.83 : 1** |
+| **`plum`** | 暮紫黑曜 | Nocturne Plum | `#f6f5fa` / `#ffffff` / `#5b21b6` | `#0d0b14` / `#151221` / `#6d28d9` | **4.83 : 1** |
+| **`editorial`** | 复古纸墨 | Editorial Sepia | `#f4f1ea` / `#fdfcf9` / `#292524` | `#141210` / `#1d1a17` / `#ede7dc` | **4.83 : 1** |
+| **`crimson`** | 深绯暗红 | Crimson Ink | `#f7f5f6` / `#ffffff` / `#9f1239` | `#120c0f` / `#1b1216` / `#be123c` | **5.21 : 1** |
+| **`titanium`** | 钛金香槟 | Titanium Sand | `#f5f4f0` / `#ffffff` / `#714f14` | `#0f0e0c` / `#181612` / `#e8d5a8` | **4.83 : 1** |
+
+- **Crimson 危险态隔离**：在 `crimson` 主题下，危险按钮与危险实底特意偏转至暖朱红橙（`#c92a00` / `#b32400` / `#ff9f76`），与深酒红主强调（`#9f1239` / `#be123c`）在色相与风险图标语义上清晰区分。
 - **黑白几何 `L` Logo 深色反白**：所有深色组合自动应用 `--ds-logo-filter: invert(1) brightness(0.95)`，零改 SVG 源码。
-- **纯内存会话级切换**：严禁写入 `localStorage` / `sessionStorage`；桌面顶栏右侧提供「色点主题切换」+「月亮/太阳外观切换（浅色显月亮、深色显太阳）」快捷入口，系统设置页提供「外观与主题」完整双轴切换卡片。
-
-### 双主题 4 组合 Chrome 实测 WCAG 2.1 AA 对比度表（64 / 64 全部达标）
-
-| 语义组合 | `mono-light` | `mono-dark` | `cobalt-light` | `cobalt-dark` | 结论 |
-|---|---:|---:|---:|---:|---|
-| 主标题 / 卡片面 | **19.90 : 1** | **17.91 : 1** | **17.85 : 1** | **16.96 : 1** | AAA |
-| 主标题 / 画布面 | **18.42 : 1** | **19.06 : 1** | **16.63 : 1** | **18.00 : 1** | AAA |
-| 正文 / 卡片面 | **10.44 : 1** | **12.65 : 1** | **10.35 : 1** | **11.95 : 1** | AAA |
-| 辅助说明 / 卡片面 | **7.73 : 1** | **7.30 : 1** | **6.20 : 1** | **6.92 : 1** | AA+ / AAA |
-| 辅助说明 / 画布面 | **7.16 : 1** | **7.76 : 1** | **5.78 : 1** | **7.34 : 1** | AA+ / AAA |
-| 轻量按钮 / 柔和底 | **9.26 : 1** | **11.48 : 1** | **9.45 : 1** | **10.99 : 1** | AAA |
-| 主按钮文字 / 主强调底 | **17.74 : 1** | **18.10 : 1** | **5.17 : 1** | **5.17 : 1** | AA / AAA |
-| 激活导航 / 激活柔和底 | **18.10 : 1** | **15.17 : 1** | **6.16 : 1** | **8.04 : 1** | AA+ / AAA |
-| 破坏性确认 / 危险实底 | **4.83 : 1** | **4.83 : 1** | **4.83 : 1** | **4.83 : 1** | AA |
-| 链接文字 / 卡片面 | **19.90 : 1** | **17.91 : 1** | **6.70 : 1** | **9.84 : 1** | AA+ / AAA |
-| 成功徽章 | **5.21 : 1** | **10.03 : 1** | **5.21 : 1** | **9.36 : 1** | AA+ / AAA |
-| 警告徽章 | **6.84 : 1** | **10.28 : 1** | **6.84 : 1** | **9.73 : 1** | AA+ / AAA |
-| 危险徽章 / 常规危险按钮 | **5.91 : 1** | **8.61 : 1** | **5.91 : 1** | **8.21 : 1** | AA+ / AAA |
-| 信息徽章 | **6.16 : 1** | **8.62 : 1** | **6.16 : 1** | **8.04 : 1** | AA+ / AAA |
-| 中性徽章 | **9.26 : 1** | **10.71 : 1** | **6.92 : 1** | **9.85 : 1** | AA+ / AAA |
-| 只读属性标签 | **7.03 : 1** | **6.62 : 1** | **7.24 : 1** | **6.36 : 1** | AA+ / AAA |
+- **纯内存会话级切换**：严禁写入 `localStorage` / `sessionStorage`；桌面顶栏右侧提供紧凑「8 色主题色点浮层菜单（`#menu-accent`）」+「月亮/太阳外观切换（浅色显月亮、深色显太阳）」快捷入口；**系统设置 -> 外观与主题** 卡片整齐展示全部 8 套主题色（桌面 4×2 / 移动 2×4，触控 `≥ 44px`）及浅/深外观切换。
+- **全部 16 组主题 × 16 语义对（256 / 256）WCAG 2.1 AA 对比度全部达标**，详见独立仓库 `docs/SPEC.md` 与 `scripts/audit.py`。
 
 ---
 
@@ -106,11 +93,11 @@
 ## 五、改动清单、CI 测试脚本适配与全量验证结果
 
 ### 5.1 本次改动文件清单（仅隔离分支 `chengslog/ui-design-system-v1`）
-- `web/tokens.css`：重构为正交双轴主题 Token（`mono-light` / `mono-dark` / `cobalt-light` / `cobalt-dark`）、悬浮壳层尺寸、3 档按钮尺寸与 3 档居中弹窗宽度。
-- `web/index.html`：默认属性更新为 `<html lang="zh-CN" data-theme="light" data-accent="mono">`。
-- `web/app.css`：落地悬浮卡片式 Bento 桌面壳层、顶栏防漏字遮罩、4 级全有框按钮、3 档零杂散按钮尺寸、`···` 溢出菜单、居中 S/M/L 三段式弹窗及「外观与主题」控件样式，全面移除 `dialog.drawer`。
-- `web/app.js`、`web/ports.js`、`web/services.js`、`web/webdav.js`、`web/backups.js`：实现 `moreMenu()` 与视口自适应定位/键盘无障碍、居中三档弹窗构造函数、全站按钮归档与 `≤ 2` 收敛、动态月亮/太阳图标联动与双轴主题内存级切换。
-- `docs/ui-design-system-v1.md`：更新为本 LayoDS v1.1 完整规范文档。
+- `web/tokens.css`：与独立仓库 `chengslog/layolink-design-system/tokens/tokens.css`（LayoDS v1.2）逐字节同步，完整内置 8 套主题 × 浅/深（16 组语义主题）+ `auto` 系统暗黑适配。
+- `web/index.html`：默认 `<html lang="zh-CN" data-theme="light" data-accent="mono">`（极简墨黑浅色）。
+- `web/app.css`：悬浮卡片式 Bento 桌面壳层、顶栏防漏字遮罩、4 级全有框按钮、3 档零杂散按钮尺寸、`···` 溢出菜单、居中 S/M/L 三段式弹窗、桌面顶栏 8 色紧凑选择浮层及系统设置 8 套主题色响应式网格（桌面 4×2 / 移动 2×4）。
+- `web/app.js`、`web/ports.js`、`web/services.js`、`web/webdav.js`、`web/backups.js`：实现 8 套主题纯内存会话级切换（顶栏色点浮层 + 系统设置 8 色卡）、动态月亮/太阳图标联动、`moreMenu()` 与居中三档弹窗。
+- `docs/ui-design-system-v1.md`：更新为与 LayoDS v1.2（8 主题 / 16 组语义主题）同步的规范文档。
 
 ### 5.2 自动化测试脚本适配明细
 - `ci/browser.py`：更新默认断言以匹配 v1.1 规范（侧栏卡片宽 `232px` 与 `12px` 圆角、顶栏卡片 `12px` 圆角、默认 `mono-light` 画布 `rgb(246, 246, 247)` 与主按钮 `rgb(17, 24, 39)`）；适配应用管理来源行「编辑」「删除」及定时备份「停用定时备份」改为先点击 `···` 按钮展开 `[role="menu"]` 再点选对应菜单项。
