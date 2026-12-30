@@ -126,6 +126,10 @@ func (f *fixtureCA) handleDNS(w http.ResponseWriter, r *http.Request) {
 				f.reject(w, "unexpected alias or already exists")
 				return
 			}
+			if f.failure == "alias-denied" {
+				send(w, 403, M{"Code": "Forbidden.RAM", "Message": "DO-NOT-ECHO " + fakeConfig.Secret, "RequestId": "unit"})
+				return
+			}
 			f.aliases[label] = fakeDomain
 			f.aliasAdds++
 			send(w, 200, M{"RecordId": "56789001234567", "RequestId": "unit"})

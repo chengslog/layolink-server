@@ -135,6 +135,28 @@ class RouteStack(Stack):
             probe(self, True)
         eventually(lambda: self.ready(label), 90)
 
+    def management(self, enabled):
+        name = "console.example.test"
+        context = ssl.create_default_context(cafile=str(self.root))
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        with socket.create_connection((self.ip6, 8443), timeout=8) as raw:
+            try:
+                sock = context.wrap_socket(raw, server_hostname=name)
+            except ssl.SSLError as error:
+                assert not enabled and not isinstance(error, ssl.SSLCertVerificationError)
+                return
+            with sock:
+                assert enabled and sock.version() == "TLSv1.3"
+                serial = hashlib.sha256(sock.getpeercert(True)).digest()
+                client = http.client.HTTPConnection(self.ip6, 8443)
+                client.sock = sock
+                client.request("GET", "/api/session", headers={"Host": name + ":18443"})
+                response = client.getresponse()
+                assert response.status == 200 and not response.getheader("Set-Cookie")
+                result = json.loads(response.read())
+                assert result["remote"] and not result["csrf"] and "claimUntil" not in result
+                return serial
+
     def shared(self, label, method="GET", payload=None):
         name = label + ".example.test"
         c = http.client.HTTPConnection(self.ip6, 8443)
@@ -396,6 +418,28 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
         s.stop()
         s.launch(IMAGE)
         assert s.shared("dav") == renewed
+        assert not s.admin("status")["remote"]["enabled"]
+        s.management(False)
+        approval = s.admin("remote", dict(operation="preview", subdomain="console", password=s.password))
+        assert approval["dns"] == "add" and approval["public"] == "console.example.test:18443"
+        s.management(False)
+        assert s.admin("remote", dict(operation="enable", ticket=approval["ticket"], confirmed=True))["ok"]
+        eventually(lambda: s.admin("status")["remote"]["ready"], 90)
+        remote_leaf = s.management(True)
+        assert s.shared("dav") == renewed and s.rpc("init", phone)["view"]["packet"] == packet
+        assert len(s.admin("status")["services"]["rules"]) == 1
+        s.stop()
+        s.launch(IMAGE)
+        assert s.management(True) == remote_leaf
+        assert s.admin("remote", dict(operation="disable", confirmed=True))["ok"]
+        s.management(False)
+        s.stop()
+        s.launch(IMAGE)
+        s.management(False)
+        assert not s.admin("status")["remote"]["enabled"]
+        assert s.shared("dav") == renewed and sudo("sha256sum", backup) == encrypted
+        probe(s, True)
+        print("PASS opt-in remote TLS on managed volumes, separate route and session, reopen, disable and no reactivation", flush=True)
         s.stop()
         print("PASS shared HTTPS final native reopen after restored fixture and renewal, independent password accepted", flush=True)
     finally:

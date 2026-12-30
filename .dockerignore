@@ -8,12 +8,17 @@
 !web
 web/*
 !web/app.js
+!web/theme.js
+!web/theme.css
+!web/remote.js
 !web/app-icon.png
 !web/ports.js
 !web/webdav.js
 !web/services.js
 !web/backups.js
 !web/tokens.css
+!web/controls.css
+!web/controls.js
 !web/app.css
 !web/index.html
 !web/logo-horizontal.svg

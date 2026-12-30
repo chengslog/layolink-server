@@ -1,4 +1,7 @@
 """End-to-end console acceptance with synthetic devices and loopback-only fixtures."""
+import contextlib
+import http.server
+import threading
 import hashlib
 import http.client
 import json
@@ -16,11 +19,55 @@ import traceback
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from fixture_tls import VerifiedOrigin, chromium_options, lan_origin
 
 
-def dav_navigation(browser):
-    base = "https://webdav.example.test:18443"
-    with browser.new_context(ignore_https_errors=True, http_credentials={
+@contextlib.contextmanager
+def dav_site(info):
+    name = "webdav.example.test:18443"
+    if os.getenv("LAYOLINK_NATIVE_TLS"):
+        yield "https://" + name
+        return
+    # Request interception runs before Chromium emits Sec-Fetch-Site. For
+    # desktop hosts without isolated NSS, receive the actual navigation on a
+    # disposable loopback socket. Verify every upstream HTTPS connection.
+    dav = VerifiedOrigin(name, "127.0.0.1:" + str(info["port"]), info["ca"])
+
+    class Index(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.headers.get("Host") != authority or not self.path.startswith("/"):
+                return self.send_error(400)
+            client = http.client.HTTPSConnection("webdav.example.test", 18443, context=dav.trust, timeout=10)
+            try:
+                client.sock = dav.connect()
+                headers = {k: v for k, v in self.headers.items() if k.lower() != "host"}
+                client.request("GET", self.path, headers=headers)
+                response = client.getresponse()
+                self.send_response(response.status)
+                for k, v in response.getheaders():
+                    if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                        self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(response.read())
+            finally:
+                client.close()
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Index) as server:
+        authority = "127.0.0.1:" + str(server.server_port)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield "http://" + authority
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def dav_navigation(browser, info):
+    with dav_site(info) as base, browser.new_context(service_workers="block", http_credentials={
         "origin": base, "username": "client", "password": "fixture-only",
     }) as ctx:
         page = ctx.new_page()
@@ -50,14 +97,10 @@ def exercise(browser, info, directory, screenshots):
     passphrase = secrets.token_urlsafe(21)
     hostname = "sync.example.test"
     private = ssl.create_default_context(cadata=info["ca"])
-    host = urlparse(url)
-    with socket.create_connection((host.hostname, host.port)) as sock:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE  # Pin the generated one-time fixture certificate below.
-        with ctx.wrap_socket(sock) as conn:
-            assert hashlib.sha256(conn.getpeercert(True)).hexdigest().upper() == info["fingerprint"]
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 980},
+    lan = lan_origin(info)
+    with lan.connect() as conn:
+        assert hashlib.sha256(conn.getpeercert(True)).hexdigest().upper() == info["fingerprint"]
+    ctx = browser.new_context(viewport={"width": 1440, "height": 980},
                               locale="zh-CN", accept_downloads=True, service_workers="block")
     page = ctx.new_page()
     page.set_default_timeout(10000)
@@ -65,8 +108,21 @@ def exercise(browser, info, directory, screenshots):
     page.on("response", lambda res: print("Management API returned", res.status, urlparse(res.url).path)
             if res.url.startswith(url + "/api/") and res.status >= 400 else None)
     page.on("pageerror", lambda e: errors.append(type(e).__name__))
-    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/")
-               or route.request.url.startswith("blob:") else route.abort())
+    offline = False
+
+    def verified(route):
+        if offline:
+            return route.abort("internetdisconnected")
+        if route.request.url.startswith("blob:"):
+            return route.continue_()
+        lan.serve(route)
+
+    page.route("**/*", verified)
+
+    def choose(field_id, value):
+        page.locator(f"#{field_id}-control").click()
+        page.locator(f'#{field_id}-list [role="option"][data-value="{value}"]').click()
+        expect(page.locator("#" + field_id)).to_have_value(value)
 
     def field(name):
         return page.locator(f'input[name="{name}"]:visible').last
@@ -141,7 +197,7 @@ def exercise(browser, info, directory, screenshots):
     assert page.locator(".brand img").evaluate("e=>e.naturalHeight===744")
     assert page.locator("aside").bounding_box()["width"] == 232
     assert page.locator("aside").evaluate("e=>getComputedStyle(e).borderRadius") == "12px"
-    assert page.locator(".headerInner").evaluate("e=>getComputedStyle(e).borderRadius") == "12px"
+    assert page.locator(".topbar-surface").evaluate("e=>getComputedStyle(e).borderRadius") == "12px"
     assert page.locator("body").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(246, 246, 247)"
     assert page.locator(".welcome button").evaluate("e=>getComputedStyle(e).backgroundColor") == "rgb(17, 24, 39)"
     shot("02-setup")
@@ -165,7 +221,7 @@ def exercise(browser, info, directory, screenshots):
     for name, role in [("家中电脑", "writer"), ("工作笔记本", "writer"), ("iPhone", "editor")]:
         act("add")
         field("id").fill(name)
-        page.locator('form[data-form="register"] select').select_option(role)
+        choose("device-role", role)
         expect(field("password")).to_have_count(0)
         button("生成设备令牌").click()
         expect(page.locator("#once")).to_be_visible()
@@ -232,6 +288,9 @@ def exercise(browser, info, directory, screenshots):
     def size(width=430, height=932):
         page.set_viewport_size({"width": width, "height": height})
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+        assert page.evaluate(r"""() => [...document.querySelectorAll('.path-preview code, #full-url')]
+            .filter(el=>/:\d+\/?$/.test(el.textContent))
+            .every(el=>el.querySelector('.url-port')?.getClientRects().length===1)"""), width
         check_edges()
         if width <= 760:
             # A compact painted button must still expand its effective hit area to >= 44x44 via ::after.
@@ -338,7 +397,7 @@ def exercise(browser, info, directory, screenshots):
             page.locator('.menu-popover:visible [role="menuitem"]', has_text="删除").click()
             button("确认删除来源").click()
             expect(page.get_by_text("example/mobile", exact=True)).to_have_count(0)
-            field("ipa").set_input_files(directory / "demo.ipa")
+            field("ipa").set_input_files({"name": "demo.ipa", "mimeType": "application/octet-stream", "buffer": (directory / "demo.ipa").read_bytes()})
             notes.fill(long_text)
             button("发布到私有源").click()
             expect(page.locator("#view")).to_contain_text("1.2.3 (7)")
@@ -353,8 +412,10 @@ def exercise(browser, info, directory, screenshots):
             act("cancel")
         if sub == "device:0":
             expect(page.locator("#view .presence")).to_have_text("在线")
+            offline = True
             ctx.set_offline(True)
             expect(page.locator("#view .presence")).to_have_text("状态未知")
+            offline = False
             ctx.set_offline(False)
             expect(page.locator("#view .presence")).to_have_text("在线", timeout=16000)
         widths()
@@ -396,7 +457,7 @@ def exercise(browser, info, directory, screenshots):
     for name, proto, port_number in [("家庭影音","tcp",20960), ("相册备份","tcp",21910), ("家庭游戏","udp",25025)]:
         act("port-add")
         field("name").fill(name)
-        page.locator("dialog select").select_option(proto)
+        choose("firewall-protocol", proto)
         field("port").fill(str(port_number))
         assert port_submit() == 200
     act("port-close:1")
@@ -416,7 +477,7 @@ def exercise(browser, info, directory, screenshots):
     expect(field("password")).to_have_count(0)
     field("sshPassword").fill(info["routerPass"])
     page.locator('dialog button[type="submit"]').click()
-    expect(page.locator("dialog .error")).to_contain_text("非保留端口")
+    expect(page.locator("dialog .field-error")).to_contain_text("非保留端口")
     expect(field("sshPassword")).to_have_value("")
     expect(field("password")).to_have_count(0)
     field("port").fill("23001")
@@ -477,7 +538,12 @@ def exercise(browser, info, directory, screenshots):
     expect(field("subdomain")).to_have_value("webdav")
     expect(field("ip")).to_have_value("192.168.7.21")
     expect(page.locator("#full-url")).to_contain_text("webdav.example.test:18443")
+    field("port").fill("18444")
+    expect(page.locator("#service-port-error")).to_contain_text("管理端口")
+    field("port").fill("80")
+    expect(page.locator("#service-port-error")).to_contain_text("WebDAV 仅支持 HTTPS")
     field("port").fill("5006")
+    expect(page.locator("#service-port-error")).to_be_hidden()
     shot("14-add-service")
     widths()
     shot("15-mobile-add-service")
@@ -497,14 +563,84 @@ def exercise(browser, info, directory, screenshots):
     button("确认并启用").click()
     expect(page.locator("#title")).to_have_text("外网访问")
     expect(page.locator('[data-do="route:0"]')).to_contain_text("已启用",timeout=16000)
-    dav_navigation(browser)
+    dav_navigation(browser, info)
     act("template")
     act("choose:web")
+    port = field("port")
+    issue = page.locator("#service-port-error")
+    scheme = page.get_by_role("combobox", name="内网协议")
+    dns = page.get_by_role("combobox", name="解析方式")
+    checks = []
+    page.on("request", lambda req: checks.append(req.method) if req.url == url + "/api/services" else None)
+    field("name").fill("管理端")
+    field("subdomain").fill("admin")
+    port.fill("18444")
+    expect(port).to_have_attribute("aria-invalid", "true")
+    expect(port).to_have_attribute("aria-describedby", "service-port-error")
+    expect(issue).to_contain_text("18444 是叠应保留的管理端口")
+    expect(issue).to_contain_text("可信局域网")
+    expect(issue).to_contain_text("管理安全 → 远程管理")
+    button("检查并预览").click()
+    expect(port).to_be_focused()
+    shot("16a-management-port")
+    dns.press("Enter")
+    dns.press("End")
+    dns.press("Enter")
+    expect(page.locator("#dns-hint")).to_contain_text("暂勿修改解析记录")
+    dns.press("Enter")
+    dns.press("Home")
+    dns.press("Enter")
+    expect(page.locator("#dns-hint")).to_contain_text("确认启用后")
+    for value, hint in [("0", "整数"), ("1.5", "整数"), ("1e4", "整数"), ("65536", "整数"),
+                        ("1023", "1024 以下"), ("80", "仅支持 HTTP"), ("5006", "仅供 WebDAV"),
+                        ("8443", "保留端口"), ("18443", "同步端口")]:
+        port.fill(value)
+        expect(issue).to_contain_text(hint)
+    for value in ("443", "1024", "65535", "8888"):
+        port.fill(value)
+        expect(issue).to_be_hidden()
+        assert port.get_attribute("aria-invalid") is None
+    assert not checks
     field("name").fill("家庭相册")
     field("subdomain").fill("photos")
-    field("port").fill("8888")
-    page.locator('select[name="scheme"]').select_option("http")
+    # The loopback site actually speaks HTTP. HTTPS must fail without a downgrade.
+    button("检查并预览").click()
+    expect(issue).to_contain_text("明文 HTTP")
+    expect(port).to_be_focused()
+    assert checks == ["POST"]
+    # The same target can go offline before a retry. Do not retain the earlier diagnosis.
+    page.route(url + "/api/services", lambda r: r.fulfill(status=502, json={"error": "route_offline"}), times=1)
+    button("检查并预览").click()
+    expect(page.locator(".submit-row .error")).to_contain_text("未能连接")
+    expect(issue).to_be_hidden()
+    scheme.press("Enter")
+    scheme.press("End")
+    expect(scheme).to_have_text("HTTPS")
+    scheme.press("Escape")
+    expect(scheme).to_be_focused()
+    expect(scheme).to_have_attribute("aria-expanded", "false")
+    scheme.press("Space")
+    scheme.press("ArrowDown")
+    scheme.press("Enter")
+    expect(scheme).to_have_text("HTTP")
+    expect(issue).to_be_hidden()
+    expect(page.locator(".submit-row .error")).to_be_hidden()
+    port.fill("443")
+    expect(issue).to_contain_text("仅支持 HTTPS")
+    port.fill("8888")
+    dns.press("Enter")
+    dns.press("End")
+    dns.press("Tab")
+    expect(dns).to_have_text("自动添加或沿用 CNAME")
+    assert checks == ["POST", "POST"]
     field("websocket").check()
+    button("检查并预览").click()
+    expect(page.locator("#view")).to_contain_text("内网一段使用 HTTP")
+    expect(page.locator(".ds-picker-list")).to_have_count(0)
+    page.go_back()
+    expect(scheme).to_have_text("HTTP")
+    expect(port).to_have_value("8888")
+    expect(field("websocket")).to_be_checked()
     button("检查并预览").click()
     expect(page.locator("#view")).to_contain_text("内网一段使用 HTTP")
     field("confirmed").check()
@@ -640,7 +776,7 @@ def exercise(browser, info, directory, screenshots):
     act("restore")
     restore_file = page.locator('form[data-form="restore"] [name="file"]').element_handle()
     form = page.locator('form[data-form="restore"]')
-    form.locator('[name="file"]').set_input_files(str(dest))
+    form.locator('[name="file"]').set_input_files({"name": dest.name, "mimeType": "application/octet-stream", "buffer": dest.read_bytes()})
     form.locator('[name="pass"]').fill(passphrase)
     expect(form.locator('[name="password"]')).to_have_count(0)
     form.locator('[name="confirm"]').check()
@@ -698,8 +834,8 @@ def run(exercise=exercise):
             info = json.loads((path / "fixture.json").read_text())
             with sync_playwright() as p:
                 exe = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
-                mapping = f"--host-resolver-rules=MAP webdav.example.test:18443 127.0.0.1:{info['port']}"
-                with p.chromium.launch(executable_path=exe, args=["--disable-background-networking", "--no-proxy-server", mapping]) as browser:
+                options = chromium_options(path, "webdav.example.test", "127.0.0.1:" + str(info["port"]), info["ca"])
+                with p.chromium.launch(executable_path=exe, **options) as browser:
                     exercise(browser, info, path, shots)
         finally:
             (path / "stop").touch()

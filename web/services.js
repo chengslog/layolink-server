@@ -5,11 +5,11 @@ const serviceErrors={
  route_setup:'请先配置同步域名，等主证书生效后再添加转发。',route_name:'请填写不超过 40 个字的服务名称。',
  route_domain:'请填写一个子域名前缀，只能使用字母、数字和中划线。同步域名保留给叠应使用。',
  route_target:'请填写 NAS 同一网段的内网 IPv4 地址，不能使用网关、网络地址或广播地址。',route_kind:'请核对服务类型和内网协议。WebDAV 仅支持 HTTPS。',
- route_port:'该端口无效或受保护，请核对内网端口与协议。',route_duplicate:'该域名已有服务，请换一个前缀，或在原服务中修改。',
+ route_port:'该内网端口不符合转发要求。请核对业务服务的监听设置，请勿转发管理后台。',route_duplicate:'该域名已有服务，请换一个前缀，或在原服务中修改。',
  route_limit:'最多添加 24 条转发，请先移除不再使用的服务。',route_busy:'另一项检查正在进行，请稍后重试。',
  route_stale:'本次检查已过期或规则有变化，请返回重新检查。',route_storage:'无法读取转发规则。请检查原项目的配置卷、内网地址和公网端口。',
  route_exposed:'该端口已有公网放行或路由器状态待核对。请先在防火墙核对并关闭对应规则。',route_private:'这个端口是转发的内网目标，不能同时直接放行。',
- route_pin:'内网证书已更换或过期。访问已暂停，请检查服务并重新核对指纹。',route_offline:'内网服务没有响应。请检查地址、端口、协议和 NAS 防火墙。',
+ route_pin:'内网证书已更换或过期。访问已暂停，请检查服务并重新核对指纹。',route_offline:'未能连接内网服务。请确认服务已启动，核对实际监听地址、端口和协议，并确认 NAS 能访问它。',
  route_response:'内网服务返回了错误或不支持的跳转。请核对服务的外部访问地址。',route_manual:'没有查到指向同步域名的 CNAME，请核对记录并等待解析更新。',
  route_permission:'权限不足。请检查解析区的 DescribeDomainRecords、AddDomainRecord 授权，或改用手动解析。',route_dns:'无法确认阿里云解析结果。请先核对云解析记录和凭据，再检查服务。',
  route_conflict:'已有同名解析，已停止操作。请换一个子域名或核对原记录，已有记录会保留。',
@@ -19,6 +19,8 @@ const serviceErrors={
 const missing=target=>stack(block(line('refresh','记录已变更','返回列表重新查看',target)))
 const serviceURL=r=>'https://'+r.public+'/'
 const localURL=s=>s.scheme+'://'+s.ip+':'+s.port
+// Leave a natural break before the port so its digits stay together on phones.
+const previewAddress=url=>esc(url).replace(/:\d+\/?$/,'<wbr><span class="url-port">$&</span>')
 const syncName=()=>state.certificate.serving||state.certificate.domain
 const useLegacy=()=>state.webdav.issue!=='unmapped'
 const templateName=k=>k==='webdav'?'绿联 WebDAV':'通用 Web 服务'
@@ -74,7 +76,57 @@ function template(){
  return stack(card('选择服务类型',
  line('webdav','绿联 WebDAV','使用绿联账号访问文件','choose:webdav')+
  line('web','通用 Web 服务','网站、相册、API 或 WebSocket','choose:web'))+
- help('共享入口如何工作？','<p>域名分别指向现有的同步地址，叠应根据域名选择内网服务和证书。同步服务始终保留原地址。</p>'))
+ help('共享入口如何工作？','<p>域名分别指向现有的同步地址，叠应根据域名选择内网服务和证书。同步服务始终保留原地址。</p><p>请勿转发管理端口。要在外网管理叠应，请从可信局域网的「管理安全 → 远程管理」配置独立域名并绑定通行密钥。</p>'))
+}
+function servicePortMessage(reason,port,kind){
+ switch(reason){
+ case 'invalid':return '请输入 1 到 65535 之间的整数作为内网端口。'
+ case 'http_response':return '端口 '+port+' 返回了明文 HTTP 响应，无法建立 HTTPS 连接。请核对业务服务的协议和 HTTPS 监听端口。'
+ case 'admin':return port+' 是叠应保留的管理端口，不能通过公网域名转发。如需远程登录，请在可信局域网进入「管理安全 → 远程管理」配置独立域名。'
+ case 'sync':return port+' 是叠应保留的同步端口，不能作为内网目标。请核对业务服务实际监听的端口。'
+ case 'webdav':return port+' 仅供 WebDAV 转发。若要访问文件，请选择「绿联 WebDAV」并核对其 HTTPS 端口。'
+ case 'reserved':return port+' 是受保护的保留端口，不能转发。请核对目标是否为允许公开访问的业务服务。'
+ case 'restricted':return '1024 以下仅支持 HTTP 的 80 端口和 HTTPS 的 443 端口。请核对业务服务的监听设置。'
+ case 'protocol':
+  if(kind==='webdav')return 'WebDAV 仅支持 HTTPS。请核对绿联「文件服务」中的 WebDAV HTTPS 端口。'
+  return '端口 '+port+' 仅支持 '+(port===80?'HTTP':'HTTPS')+'。请核对业务服务实际使用的协议和端口。'
+ default:return serviceErrors.route_port
+ }
+}
+function servicePortReason(value,scheme,kind){
+ const port=Number(value)
+ if(!/^\d+$/.test(value)||port<1||port>65535)return 'invalid'
+ // Older servers do not publish portRules. Keep their final check authoritative.
+ const rules=state.services.portRules
+ let rule=rules?.[port]
+ if(!rules){
+  if(port===18444||port===Number(location.port))return 'admin'
+  if(port===Number(state.port))return 'sync'
+  if(state.ports?.reserved?.includes(port))return 'reserved'
+  rule=({80:'http',443:'https',5006:'webdav'})[port]
+ }
+ if(rule==='http'||rule==='https')return scheme===rule?'':'protocol'
+ if(rule==='webdav'&&kind==='webdav')return ''
+ return rule||(port<1024?'restricted':'')
+}
+function showServicePortError(form,text,focus=false){
+ const port=form.elements.port,alert=form.querySelector('#service-port-error')
+ form.querySelector('#service-port-hint').hidden=!!text
+ alert.hidden=!text
+ if(alert.textContent!==text)alert.textContent=text
+ port.setAttribute('aria-describedby',text?alert.id:'service-port-hint')
+ if(text)port.setAttribute('aria-invalid','true')
+ else port.removeAttribute('aria-invalid')
+ if(form.elements.manualDNS.value==='manual')updateServiceDNS(form)
+ if(focus){port.focus({preventScroll:true});port.scrollIntoView({block:'center'})}
+}
+function validateServicePort(form,required=false){
+ const {port,scheme}=form.elements
+ const reason=(port.value||required)?servicePortReason(port.value,scheme?.value||'https',current.kind):''
+ const text=reason?servicePortMessage(reason,Number(port.value),current.kind):''
+ port.setCustomValidity(text)
+ showServicePortError(form,text,required&&!!text&&form.querySelector(':invalid')===port)
+ return !text
 }
 function editService(){
  const c=state.certificate,rule=current.editing?serviceList().find(r=>r.spec.domain===current.arg):null
@@ -89,29 +141,45 @@ function editService(){
  ${card('公网入口',`${field('服务名称','name','text',`value="${esc(s.name)}" required maxlength="40" autocomplete="off" placeholder="例如，家庭相册"`)}
  <label>子域名<span class="suffix"><input type="text" name="subdomain" ${hostAttrs} value="${esc(prefix)}" placeholder="photos" ${rule?'readonly':''}><span>.${esc(c.zone)}</span></span></label>
  <output id="full-url" aria-live="polite"></output>`,tag('HTTPS · '+state.port,'blue'))}
- ${card('内网目标',`<div class="host-pair">${field('IPv4 地址','ip','text',`value="${esc(s.ip)}" maxlength="15" placeholder="192.168.31.131" autocomplete="off" required`)}
- ${field('端口','port','number',`value="${esc(s.port)}" min="1" max="65535" required inputmode="numeric" placeholder="8080"`)}</div>
- ${dav?'<p>请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。</p>':`<label>内网协议<select name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></label><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,tag(templateName(current.kind)))}
- ${card('域名解析',`<label><span class="sr">解析方式</span><select name="manualDNS"><option value="auto" ${s.manualDNS?'':'selected'}>自动添加或沿用 CNAME</option><option value="manual" ${s.manualDNS?'selected':''}>手动添加 CNAME</option></select></label><p id="dns-hint"></p>`)}
+ ${card('内网目标',`<div class="service-target"><div class="host-pair">${field('IPv4 地址','ip','text',`value="${esc(s.ip)}" maxlength="15" placeholder="192.168.7.21" autocomplete="off" required`)}
+ ${field('端口','port','text',`id="service-port" value="${esc(s.port)}" required inputmode="numeric" pattern="[0-9]+" autocomplete="off" aria-describedby="service-port-hint" placeholder="实际端口"`)}</div>
+ <p id="service-port-hint">${dav?'请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。':'请填写业务服务实际监听的内网端口。不要转发管理后台。'}</p>
+ <p id="service-port-error" class="ds-error-banner" role="alert" hidden></p></div>
+ ${dav?'':`<div class="service-select"><label for="service-scheme">内网协议</label><select id="service-scheme" name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></div><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,tag(templateName(current.kind)))}
+ ${card('域名解析',`<div class="service-select"><label for="service-dns">解析方式</label><select id="service-dns" name="manualDNS" aria-describedby="dns-hint"><option value="auto" ${s.manualDNS?'':'selected'}>自动添加或沿用 CNAME</option><option value="manual" ${s.manualDNS?'selected':''}>手动添加 CNAME</option></select></div><p id="dns-hint"></p>`)}
  <div class="submit-row">${errorBox}<button class="primary control btn-lg" type="submit">检查并预览${icon('arrow',16)}</button></div></form>`)
 }
-function updateServiceForm(){
+function updateServiceForm(changed){
  const form=app.querySelector('form[data-form=service]')
  if(!form)return
- const label=form.elements.namedItem('subdomain').value.trim().toLowerCase(),c=state.certificate
- form.querySelector('#full-url').textContent=label?'https://'+label+'.'+c.zone+':'+state.port+'/':'填写后显示完整外网地址'
- form.querySelector('#dns-hint').textContent=form.elements.manualDNS.value==='manual'?
- '在阿里云添加 CNAME，主机记录填 '+(label||'子域名前缀')+'，记录值填 '+c.domain+'。完成后再检查。':
- '确认启用后才会添加指向 '+c.domain+' 的记录。已有记录不会被覆盖。'
+ if(changed)form.querySelector('.submit-row .error').hidden=true
+ if(!changed||['port','scheme','ip'].includes(changed.name))validateServicePort(form)
+ if(!changed||changed.name==='subdomain'){
+  const label=form.elements.subdomain.value.trim().toLowerCase()
+  form.querySelector('#full-url').innerHTML=label?previewAddress('https://'+label+'.'+state.certificate.zone+':'+state.port+'/'):'填写后显示完整外网地址'
+ }
+ if(!changed||['manualDNS','subdomain'].includes(changed.name))updateServiceDNS(form)
+}
+function updateServiceDNS(form){
+ const hint=form.querySelector('#dns-hint'),c=state.certificate
+ if(form.elements.manualDNS.value!=='manual'){
+  hint.textContent='确认启用后才会添加指向 '+c.domain+' 的记录。已有记录不会被覆盖。'
+ }else if(!form.querySelector('#service-port-error').hidden){
+  hint.textContent='请先核对内网目标，暂勿修改解析记录。'
+ }else{
+  const label=form.elements.subdomain.value.trim().toLowerCase()
+  hint.textContent='在阿里云添加 CNAME，主机记录填 '+(label||'子域名前缀')+'，记录值填 '+c.domain+'。完成后再检查。'
+ }
 }
 function confirmService(){
  const p=current.preview
  if(!p)return missing('services')
- const s=p.spec,secure=s.scheme==='https'
+ const s=p.spec,secure=s.scheme==='https',badRequest=s.kind==='web'&&p.status===400
  const dns={add:'新增 CNAME',existing:'沿用 CNAME',manual:'已核对手动解析'}[p.dns]
  return stack(`<form class="service-form" data-form="apply">
- ${card(esc(s.name),`<div class="path-preview"><span>公网地址</span><code>https://${esc(p.public)}/</code>${icon('arrow',17)}<span>内网目标</span><code>${esc(localURL(s))}</code></div>
- ${dl([['本地检查',s.kind==='webdav'?'要求绿联登录':'HTTP '+p.status],['域名解析',dns+' → '+esc(p.base)],['公网证书','自动申请与续签']])}`,badge('本地检查通过','good'))}
+ ${card(esc(s.name),`<div class="path-preview"><span>公网地址</span><code>${previewAddress('https://'+p.public+'/')}</code>${icon('arrow',17)}<span>内网目标</span><code>${previewAddress(localURL(s))}</code></div>
+ ${dl([['本地检查',s.kind==='webdav'?'要求绿联登录':'HTTP '+p.status],['域名解析',dns+' → '+esc(p.base)],['公网证书','自动申请与续签']])}`,badRequest?badge('需核对响应','warn'):badge('本地检查通过','good'))}
+ ${badRequest?info('目标拒绝了检查请求','请返回核对内网协议、实际监听端口和服务允许的域名。确认能正常访问业务服务后再启用。','warn'):''}
  ${secure?card('核对内网证书',`<p>请在可信局域网核对目标服务的 SHA-256 指纹。有效至 ${date(s.expires)}。</p><code class="fingerprint">${esc(s.fingerprint)}</code>`):
  info('内网一段使用 HTTP','容器到目标的连接未加密。仅在可信局域网中使用。','warn')}
  <div class="submit-row">${s.kind==='web'?'<p>检查仅确认服务响应。请确保应用要求登录，并且只授予必要的访问权限。</p>':''}<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>${secure?'已核对指纹和服务登录保护':'已确认明文风险和服务登录保护'}，允许通过此域名公开访问，并同意申请公开证书。</span></label>
@@ -121,8 +189,8 @@ function confirmService(){
 function config(){
  const c=state.certificate
  return stack(card('同步域名',`<form data-form="configure" data-draft>
- ${field('完整域名','domain','text',`required maxlength="253" placeholder="sync.layolink.com" value="${esc(c.domain)}"`,'保留绿联 DDNS 对 AAAA 的更新，此处不含端口和协议。')}
- ${field('阿里云解析区','zone','text',`required maxlength="253" placeholder="layolink.com" value="${esc(c.zone)}"`)}
+ ${field('完整域名','domain','text',`required maxlength="253" placeholder="sync.example.test" value="${esc(c.domain)}"`,'保留绿联 DDNS 对 AAAA 的更新，此处不含端口和协议。')}
+ ${field('阿里云解析区','zone','text',`required maxlength="253" placeholder="example.test" value="${esc(c.zone)}"`)}
  <div class="divider"></div><h3>专用 RAM 凭据</h3><p>签发需要添加和删除此解析区的记录，自动转发还需查询记录。${c.configured?'保留现有凭据时，两项均留空。':''}</p>
  ${field('AccessKey ID','access','password',`autocomplete="off" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
  ${field('AccessKey Secret','secret','password',`autocomplete="new-password" maxlength="128" ${c.configured?'placeholder="已加密保存"':'required'}`)}
@@ -161,7 +229,7 @@ function certDetail(){
 }
 function domainPicker(){
  const hosts=[...new Set([...certList().map(x=>x.cert.domain),...state.events.map(e=>e.domain),logDomain].filter(Boolean))]
- return `<label><span class="sr">筛选域名</span><select id="domain-filter"><option value="">全部域名</option>${hosts.map(h=>`<option ${logDomain===h?'selected':''}>${esc(h)}</option>`).join('')}</select></label>`
+ return `<div class="picker-field"><label class="sr" for="domain-filter">筛选域名</label><select id="domain-filter"><option value="all">全部域名</option>${hosts.map(h=>`<option value="${esc(h)}" ${logDomain===h?'selected':''}>${esc(h)}</option>`).join('')}</select></div>`
 }
 async function serviceAction(type,i){
  const r=serviceList()[Number(i)]

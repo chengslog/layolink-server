@@ -6,10 +6,10 @@ const titles={
  overview:'概览',devices:'同步管理',services:'外网访问',system:'系统设置',
  pair:'添加设备',device:'设备详情',handoff:'写回状态',cert:'域名与证书',config:'配置域名与凭据',certDetail:'证书详情',
  ports:'防火墙',legacy:'旧入口详情',route:'服务详情',template:'添加服务',editService:'填写服务',confirmService:'确认转发',
- apps:'应用管理',diagnostics:'诊断与日志',backup:'加密备份',schedule:'备份计划',restore:'从备份恢复',security:'管理安全',change:'修改管理密码',about:'服务信息'
+ apps:'应用管理',diagnostics:'诊断与日志',backup:'加密备份',schedule:'备份计划',restore:'从备份恢复',security:'管理安全',remote:'远程管理',change:'修改管理密码',about:'服务信息'
 }
 const tabs={overview:'概览',devices:'同步',services:'外网访问',system:'系统'}
-const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','apps','diagnostics','backup','schedule','restore','security','change','about']}
+const groups={devices:['devices','device','pair','handoff'],services:['services','cert','certDetail','config','legacy','ports','route','template','editService','confirmService'],system:['system','apps','diagnostics','backup','schedule','restore','security','remote','change','about']}
 const groupOf=k=>Object.entries(groups).find(([,set])=>set.includes(k))?.[0]||'overview'
 const paths={
  apps:'M12 3 3 7.5 12 12l9-4.5zM3 7.5v9L12 21l9-4.5v-9M12 12v9',
@@ -44,22 +44,6 @@ const paths={
  sun:'M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41'
 }
 const desktopRoots=new Set(['overview','devices','handoff','services','cert','ports','apps','diagnostics','backup','security','about'])
-const ACCENTS=[
- {id:'mono',label:'极简墨黑'},
- {id:'cobalt',label:'经典工程蓝'},
- {id:'nordic',label:'北欧钢蓝'},
- {id:'forest',label:'森系墨绿'},
- {id:'plum',label:'暮紫黑曜'},
- {id:'editorial',label:'复古纸墨'},
- {id:'crimson',label:'深绯暗红'},
- {id:'titanium',label:'钛金香槟'}
-]
-const accentIds=new Set(ACCENTS.map(a=>a.id))
-const themeMode=()=>document.documentElement.dataset.theme==='dark'?'dark':'light'
-const accentMode=()=>accentIds.has(document.documentElement.dataset.accent)?document.documentElement.dataset.accent:'mono'
-const themeLabel=()=>themeMode()==='dark'?'深色':'浅色'
-const accentLabel=(id=accentMode())=>ACCENTS.find(a=>a.id===id)?.label||'极简墨黑'
-const themeIconName=()=>themeMode()==='dark'?'sun':'moon'
 const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${name==='more'?'2.6':'1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const fmt=(t,seconds=false)=>t?new Date(t).toLocaleString('zh-CN',{hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:seconds?'2-digit':undefined}):'暂无记录'
@@ -74,7 +58,7 @@ const message={
  apps_cert:'请先配置有效的同步域名与 HTTPS 证书并发布应用。',
  github_identity:'自动模式需要仓库、工作流和可信用户的数字 ID。',github_changed:'候选已变化，请刷新结果后重新核对。',github_storage:'请检查私有目录和密钥。',apps_conflict:'同一构建号内容不同，已暂停发布，请使用新构建号。',apps_duplicate:'此版本已存在，无需重复上传。',
  apps_busy:'已有版本正在上传，请稍后重试。',apps_build:'请提高整数构建号，并确认版本号没有回退。',apps_bundle:'请选择原始标识为 com.chengslog.chaoxi 的叠应包。',invalid_ipa:'请核对 IPA 结构、arm64 主程序、版本、构建号及更新说明。',
- ...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
+ ...remoteErrors,...portErrors,...davErrors,...serviceErrors,...scheduleErrors,confirm:"请先核对并确认操作。",
  credentials:'验证未通过，请检查密码或一次性代码。',claim_unavailable:'认领码已过期或已被使用。请检查是否已认领，首次安装可在绿联重启容器获取新码。',
  password:'请使用至少 12 个字符的管理密码。',login_required:'会话已失效，请重新登录。',slow_down:'尝试次数过多，请在 5 分钟后再试。',csrf:'会话已更换，请刷新页面后重试。',
  origin:'请从局域网管理地址重新打开页面。',lan_only:'此入口仅允许使用配置的局域网 IP 访问。',dns_config:'请检查域名、解析区、凭据、等待时间和服务协议。密钥必须成对填写。',
@@ -108,7 +92,14 @@ async function api(cmd,data={},download=false){
  if(!r.ok){
   if(['login_required','csrf'].includes(result.error)){signOut()}
   if(cmd==='app-upload'&&result.error==='apps_write')throw Error(appWriteMessage(result.failure))
-  throw Error(cmd==='schedule'&&result.failure?backupMessage(result.error,result.failure):message[result.error]||'操作未完成，请检查输入和服务状态。')
+  if(cmd==='services'&&(['route_port','route_exposed'].includes(result.error)||result.error==='route_offline'&&result.reason==='http_response')){
+   const spec=data.operation==='apply'?current.preview?.spec:data
+   const text=result.error==='route_exposed'?message.route_exposed:servicePortMessage(result.reason,spec?.port,spec?.kind)
+   throw Object.assign(Error(text),{field:'port'})
+  }
+  const text=cmd==='schedule'&&result.failure?backupMessage(result.error,result.failure):message[result.error]||'操作未完成，请检查输入和服务状态。'
+  const fields={route_domain:'subdomain',route_duplicate:'subdomain',route_target:'ip',route_name:'name',route_conflict:'subdomain',remote_reserved:'subdomain',remote_device:'name',remote_compare:'code',remote_pair:'code',remote_login:'password',credentials:data.code?'code':'password',password:data.next?'next':'password',device_name:'id',duplicate:'id',backup_pass:'pass',port_invalid:'port'}
+  throw Object.assign(Error(text),{field:fields[result.error],code:result.error})
  }
  return result
 }
@@ -216,13 +207,17 @@ document.addEventListener('keydown',e=>{
 
 function auth(mode){
  closeMenus(false)
+ clearPickers(app)
+ if(isRemote)return remoteAuth(mode)
  const claim=mode==='claim',reset=mode==='reset'
+ document.title='叠应同步 · 局域网管理'
  app.innerHTML=`<section class="auth"><div class="authbox"><div class="joinBrand"><img src="/logo-vertical.svg?v=2" alt="叠应同步"></div>
  <form data-form="${mode}" class="authform"><h2>${claim?'认领管理后台':reset?'重置管理密码':'欢迎回来'}</h2>
  <p>${claim?'请在绿联 Docker 容器日志中查找一次性认领码，并核对管理证书指纹。有效期为 15 分钟。':reset?'输入上次保存的恢复码。重置后原会话全部退出，将生成新的恢复码。':'使用此 NAS 上创建的管理密码登录。'}</p>
  ${claim||reset?field(claim?'一次性认领码':'恢复码','code','password','required autocomplete="one-time-code"')+newPass(claim?'设置管理密码':'新管理密码','password')+repeatPass():password()}
  ${primary(claim?'认领并登录':reset?'重置并登录':'登录','btn-lg')}
  ${claim?'':button(reset?'返回登录':'忘记密码',reset?'login':'reset','','subtle btn-md')}</form><small class="private">${icon('security',15)} 仅限局域网管理</small>${releaseLabel()}</div></section>`
+ mountHeader()
 }
 let modalTrigger=null
 function modalTabbables(){
@@ -233,6 +228,7 @@ function closeModal(restoreFocus=false){
  clearTimeout(secretTimer)
  const prev=modalTrigger
  modalTrigger=null
+ clearPickers(modal)
  if(modal.open)modal.close()
  modal.className=''
  modal.replaceChildren()
@@ -304,6 +300,7 @@ function dialog(title,content,opts='center'){
  }
  modal.setAttribute('aria-label',title)
  modal.showModal()
+ enhancePickers(modal)
  modal.querySelector('.dialog-body')?.scrollTo(0,0)
  modal.querySelector('h2')?.focus({preventScroll:true})
 }
@@ -348,6 +345,7 @@ function appear(){
   if(el.type==='checkbox')el.checked=current.draft[el.name]
   else el.value=current.draft[el.name]
  }
+ enhancePickers(app)
  if(page==='editService')updateServiceForm()
  window.scrollTo(0,current.y)
  const h=document.querySelector('#title')
@@ -376,7 +374,7 @@ function back(){
 }
 window.addEventListener('popstate',e=>{
  if(modal.open){closeModal();window.history.pushState({entry:current.id},'');return}
- if(!csrf||!state)return
+ if(!csrf||!state||isRemote)return
  const i=trail.findIndex(v=>v.id===e.state?.entry)
  if(i<0){window.history.replaceState({entry:current.id},'');return}
  remember()
@@ -386,6 +384,7 @@ window.addEventListener('popstate',e=>{
 })
 function signOut(){
  csrf='';state=null;refreshID++
+ clearRemoteSecrets()
  statusStale=false;lastCheck=0
  current=frame('overview');trail=[];tabScroll={};filter='all';logDomain='';page='overview'
  closeMenus(false)
@@ -402,43 +401,58 @@ const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-
 const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
 
-function accentPopoverItems(){
- const cur=accentMode()
- return '<div class="accent-pop-title">主题色（8 套 · 本次会话）</div>'+ACCENTS.map(a=>`<button type="button" class="menu-item accent-option" role="menuitemradio" aria-checked="${cur===a.id}" data-do="accent-${a.id}"><span class="accent-option-main"><span class="swatch-dot ${a.id}" aria-hidden="true"></span><span>${a.label}</span></span><span class="accent-option-tag">${cur===a.id?'当前':a.id}</span></button>`).join('')
+// Keep one disclosure controller for the entire document, including sign-in.
+const headerBar=document.createElement('header')
+let appearance
+function mountHeader(){
+ const main=app.querySelector('.main'),host=main||app.querySelector('.authbox')
+ appearance?.close()
+ if(!headerBar.childElementCount){
+  headerBar.className='ds-topbar-wrap ds-appearance'
+  headerBar.innerHTML=`<div class="topbar-surface"><div class="headerInner ds-theme-row">
+  <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">
+  ${iconBtn('刷新状态','refresh','refresh','subtle btn-md')}
+  <button type="button" class="control subtle btn-md ds-theme-trigger" aria-expanded="false" aria-controls="appearance-options"><span class="ds-swatch-dot" aria-hidden="true"></span><span class="control-label">主题</span><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+  </div></div><div id="appearance-options" class="ds-theme-options" role="group" aria-label="主题" hidden>
+  <div class="ds-theme-modes ds-segmented" role="group" aria-label="明暗模式">${[['light','浅色'],['dark','深色'],['auto','跟随系统']].map(([mode,label])=>`<button type="button" data-set-theme="${mode}" class="control ds-btn btn-md"><span class="control-label">${label}</span></button>`).join('')}</div>
+  <small data-theme-label role="status"></small></div></div>`
+  headerBar.addEventListener('layods:themechange',({detail})=>{
+   if(detail.persistence==='unavailable'&&detail.source==='selection')notify('无法保存外观偏好，仅本页生效。',true)
+  })
+ }
+ host.prepend(headerBar)
+ if(window.LayoDSTheme)appearance??=LayoDSTheme.mount(headerBar)
+ else headerBar.querySelector('.ds-theme-trigger').hidden=true
 }
-function syncThemeControls(){
- const modeBtn=document.querySelector('.head-tools [data-do="theme"]')
- if(modeBtn){
-  const nextLabel=themeMode()==='dark'?'切换到浅色模式':'切换到深色模式'
-  modeBtn.innerHTML=icon(themeIconName(),15)+`<span class="control-label"><span class="sr">${nextLabel}</span></span>`
-  modeBtn.setAttribute('aria-label',nextLabel)
-  modeBtn.setAttribute('title',nextLabel)
-  modeBtn.dataset.icon=themeIconName()
+
+const pickers=new Map()
+function clearPickers(host){
+ for(const [field,picker] of pickers){
+  if(host.contains(field)||!field.isConnected){picker.destroy();pickers.delete(field)}
  }
- const accentBtn=document.querySelector('.head-tools [data-menu-toggle="accent"]')
- if(accentBtn){
-  const label='选择主题色（当前：'+accentLabel()+'）'
-  accentBtn.setAttribute('aria-label',label)
-  accentBtn.setAttribute('title',label)
+}
+function enhancePickers(host){
+ if(!window.LayoDSControls)return
+ for(const field of host.querySelectorAll('select:not([multiple])')){
+  if(pickers.has(field)){pickers.get(field).refresh();continue}
+  if(!field.hidden&&field.id&&field.labels.length)pickers.set(field,LayoDSControls.select(field,{searchable:field.options.length>10}))
  }
- const pop=document.getElementById('menu-accent')
- if(pop)pop.innerHTML=accentPopoverItems()
+}
+function fieldControl(el){
+ return pickers.has(el)?document.getElementById(el.id+'-control'):el
 }
 function shell(){
  const n=(key,label,ic=key)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem">${icon(ic,19)}<span>${label}</span></button>`
  const t=(key,label)=>`<button type="button" data-do="${key}" data-nav="${key}" class="navitem"><span class="tab-ico">${icon(key,20)}</span><span>${label}</span></button>`
- const accentSwitch=`<div class="more-menu theme-desktop"><button type="button" class="control subtle icon btn-md more-trigger" data-menu-toggle="accent" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-accent" aria-label="选择主题色"><span class="accent-dot" aria-hidden="true"></span><span class="control-label"><span class="sr">选择主题色</span></span></button><div class="menu-popover accent-popover" id="menu-accent" role="menu" aria-label="主题色选择" hidden>${accentPopoverItems()}</div></div>`
  app.innerHTML=`<div class="layout"><aside>${brand}<nav aria-label="主导航">
  ${n('overview','概览')}
  <h2>同步管理</h2>${n('devices','设备管理')}${n('handoff','写回状态')}
  <h2>外网访问</h2>${n('services','服务转发')}${n('cert','域名与证书')}${n('ports','防火墙','router')}
  <h2>系统设置</h2>${n('apps','应用管理')}${n('diagnostics','诊断与日志')}${n('backup','加密备份')}${n('security','管理安全')}${n('about','服务信息')}
  </nav><div class="foot">${icon('security',17)}<div class="grow"><span>局域网管理</span>${releaseLabel()}</div>${iconBtn('退出登录','logout','logout','subtle btn-sm')}</div></aside>
- <div class="main"><header><div class="headerInner">
- <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">${accentSwitch}${iconBtn('切换外观模式','theme',themeIconName(),'subtle btn-md theme-desktop')}${iconBtn('刷新状态','refresh','refresh','subtle btn-md')}</div>
- </div></header><div class="content"><div id="stale-banner" hidden></div><div id="view"></div></div></div>
+ <div class="main"><div class="content"><div id="stale-banner" hidden></div><div id="view"></div></div></div>
  <nav class="tabbar" aria-label="底部导航">${Object.entries(tabs).map(([k,v])=>t(k,v)).join('')}</nav></div>`
- syncThemeControls()
+ mountHeader()
 }
 function renderStaleBanner(){
  const slot=document.querySelector('#stale-banner')
@@ -449,9 +463,11 @@ function renderStaleBanner(){
 }
 function paint(){
  closeMenus(false)
+ clearPickers(app)
+ if(isRemote)return paintRemote()
  if(!app.querySelector('.layout'))shell()
  const group=groupOf(page), root=Object.hasOwn(tabs,page)
- const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',restore:'backup',schedule:'backup'})[page]||page
+ const currentNav=({pair:'devices',device:'devices',config:'cert',certDetail:'cert',editService:'services',template:'services',confirmService:'services',route:'services',legacy:'services',change:'security',remote:'security',restore:'backup',schedule:'backup'})[page]||page
  document.querySelectorAll('nav [data-nav]').forEach(el=>{
   const selected=el.dataset.nav===(el.closest('aside')?currentNav:group)
   if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')
@@ -464,9 +480,9 @@ function paint(){
  const trailLabel=trail.at(-1)?.key||group
  document.querySelector('#crumb').innerHTML=root?(page==='overview'?brand.replace('class="brand"','class="small-brand"'):''):button(`<span><span class="sr">返回</span>${titles[trailLabel]}</span>`,'back','back','subtle back btn-md')
  document.querySelector('#title').textContent=title
- syncThemeControls()
  renderStaleBanner()
  document.querySelector('#view').innerHTML=renderers[page]()
+ enhancePickers(app)
  if(page==='editService')updateServiceForm()
 }
 const caption=(title,note)=>title+(note?' <small class="port-caption">'+esc(note)+'</small>':'')
@@ -564,7 +580,7 @@ function pair(){
  const intro=state.rev?'在新设备的同步设置中填写服务地址和本次生成的令牌。已有设备继续使用原令牌。':'为第一台设备生成专属令牌。其他设备连接时，请沿用同一套配对密钥。'
  return stack(card('设备信息',`<form data-form="register" data-draft>
  ${field('设备名称','id','text','required maxlength="64" placeholder="例如，家中的电脑" autocomplete="off"')}
- <label>设备权限<select name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></label>
+ <div class="picker-field"><label for="device-role">设备权限</label><select id="device-role" name="role"><option value="writer">Windows 桌面 · 可写回</option><option value="editor">iPhone · 可编辑</option><option value="reader">只读 · 仅查看</option></select></div>
  <p>${intro}</p>${primary('生成设备令牌','btn-lg')}</form>`))
 }
 function handoff(){
@@ -590,7 +606,7 @@ function eventList(events,compact=false){
 function diagnostics(){
  const currentIssues=issues()
  const events=state.events.filter(e=>(filter==='all'||category(e)===filter)&&(!logDomain||e.domain===logDomain))
- const picker=`<div class="filters"><label><span class="sr">日志分类</span><select id="log-filter">${Object.entries(categories).map(([k,v])=>`<option value="${k}" ${k===filter?'selected':''}>${v}</option>`).join('')}</select></label>${filter==='cert'?domainPicker():''}</div>`
+ const picker=`<div class="filters"><div class="picker-field"><label class="sr" for="log-filter">日志分类</label><select id="log-filter">${Object.entries(categories).map(([k,v])=>`<option value="${k}" ${k===filter?'selected':''}>${v}</option>`).join('')}</select></div>${filter==='cert'?domainPicker():''}</div>`
  return (currentIssues.length?card('当前事项',issueRows(currentIssues)):block(`<div class="line static">${tile('pulse','good')}<span><b>暂无待处理问题</b><small>以下日志包含本次启动以来的历史记录。</small></span></div>`))+
  card('事件日志',picker+eventList(events),'<small>最近 80 条</small>')
 }
@@ -795,20 +811,8 @@ async function appOperation(op){
  confirmAction('apps',prompt[0],prompt[1],prompt[0],`<input type="hidden" name="operation" value="${op}">`)
 }
 
-function appearanceCard(){
- const curTheme=themeMode(), curAccent=accentMode()
- const choice=(label,action,pressed,lead,trail='')=>`<button type="button" class="control subtle btn-md" data-do="${action}" aria-pressed="${pressed}">${lead}<span class="control-label">${label}</span>${trail}</button>`
- const checkMark=`<span class="theme-check" aria-hidden="true">${icon('check',14)}</span>`
- return card('外观与主题',`<div class="theme-prefs">
-  <div class="theme-pref-row theme-accent-row"><div class="theme-pref-label"><b>主题色（8 套）</b><small>本次会话内生效，不写入本地存储 · 基于 LayoDS v1.3</small></div>
-   <div class="theme-swatch-grid">${ACCENTS.map(a=>choice(a.label,'accent-'+a.id,curAccent===a.id,`<span class="swatch-dot ${a.id}" aria-hidden="true"></span>`,checkMark)).join('')}</div></div>
-  <div class="theme-pref-row"><div class="theme-pref-label"><b>外观模式</b><small>支持浅色与深色高对比度切换</small></div>
-   <div class="theme-choices">${choice('浅色','theme-light',curTheme==='light',icon('sun',15))}${choice('深色','theme-dark',curTheme==='dark',icon('moon',15))}</div></div>
- </div>`)
-}
 function system(){
  return stack(block(line('apps','应用管理','叠应 · 私有更新源','apps')+line('diagnostics','诊断与日志','','diagnostics',issues().length?badge('待处理 '+issues().length,'warn'):'')+line('backup','加密备份','','backup'))+
- appearanceCard()+
  block(line('security','管理安全','','security')+line('about','服务信息',releaseText(),'about'))+button('退出登录','logout','','full ghost btn-md'))
 }
 function databaseSize(bytes){
@@ -832,22 +836,24 @@ function storageCard(){
  help('在绿联上如何找到数据？','<p>打开绿联 Docker，在叠应容器详情中查看存储挂载。默认查找 /data 和 /private 两行，对应的卷名通常带项目名前缀。实际位置以挂载信息为准。</p><p>更新时保留原项目和两个卷。网页导出的加密备份只包含数据库，完整备份需停服后同时备份两个卷。配置卷内含密钥，请勿共享。</p>')
 }
 function about(){
- return stack(card('叠应同步',dl([['服务版本',`<span class="mono">${esc(release)}</span>`],['源码提交',`<span class="mono">${esc(version.slice(0,12))}</span>`],['AGPL-3.0-only',/^[a-f0-9]{40}$/.test(version)?`<a href="https://github.com/chengslog/layolink-server/tree/${version}" rel="noreferrer" target="_blank">获取对应源码</a>`:'开发构建'],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['管理入口','仅限局域网 IPv4'],['公网 HTTPS 端口',`<span class="mono">${esc(state.port)}</span>`]]))+storageCard())
+ return stack(card('叠应同步',dl([['服务版本',`<span class="mono">${esc(release)}</span>`],['源码提交',`<span class="mono">${esc(version.slice(0,12))}</span>`],['AGPL-3.0-only',/^[a-f0-9]{40}$/.test(version)?`<a href="https://github.com/chengslog/layolink-server/tree/${version}" rel="noreferrer" target="_blank">获取对应源码</a>`:'开发构建'],['启动时间',fmt(state.started)],['最近访问',fmt(state.last)],['数据来源',state.migrated?'旧卷只读迁移':'当前数据卷'],['同步协议','版本 2'],['本机管理','仅限局域网 IPv4'],['远程管理',state.remote?remoteBadge(state.remote):'未配置'],['公网 HTTPS 端口',`<span class="mono">${esc(state.port)}</span>`]]))+storageCard())
 }
 function restore(){
  return stack(card('恢复数据库',`<form data-form="restore"><p>这会覆盖当前数据库，撤销全部设备令牌、重置游标并冻结未决写回。恢复前会自动保留一份加密副本。</p>
  ${field('选择 .age 文件','file','file','required accept=".age"')}${field('原备份口令','pass','password','required autocomplete="off"')}
- <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。</span></label>${primary('校验并恢复','btn-lg')}</form>`))
+ <label class="check"><input type="checkbox" required name="confirm" value="RESTORE"><span>已暂停所有客户端，确认覆盖当前数据库，随后将重新配对。远程管理也将停用。</span></label>${primary('校验并恢复','btn-lg')}</form>`))
 }
 function security(){
- return stack(block(line('security','修改管理密码','','change'))+card('登录与会话',dl([['管理范围','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost btn-md'))
+ const r=state.remote
+ return stack(block(line('security','修改管理密码','','change')+(r?line('services','远程管理',r.ready?r.public:r.suspended?'需在本机重新确认':'独立域名 · 密码与通行密钥','remote',remoteBadge(r)):''))+
+ card('局域网登录',dl([['管理入口','仅限局域网 IPv4'],['连续无操作','30 分钟后退出'],['最长登录时间','8 小时']]))+button('退出登录','logout','','full ghost btn-md'))
 }
 function change(){
- return stack(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码同时失效。</p>${primary('修改并生成新恢复码','btn-lg')}</form>`))
+ return stack(card('更新管理员凭据',`<form data-form="password">${password()}${newPass('新管理密码','next')}${repeatPass()}<p>其他会话将退出，原恢复码失效。远程管理将停用，通行密钥需重新绑定。</p>${primary('修改并生成新恢复码','btn-lg')}</form>`))
 }
 
 
-const renderers={apps:appManagement,overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,schedule,about,change}
+const renderers={remote:remoteManagement,apps:appManagement,overview,devices,pair,device,handoff,services,route,template,editService,confirmService,legacy,cert,certDetail,config,ports:portView,system,diagnostics,security,restore,backup,schedule,about,change}
 const formPages=['apps','editService','confirmService','pair','config','schedule','restore','change']
 function setStale(){
  if(statusStale||!csrf||!state)return
@@ -861,7 +867,7 @@ async function refresh(touch=false,preserve=false){
  let data
  try{data=await api('status',{touch})}
  catch(err){
-  if(ticket===csrf&&seq===refreshID)setStale()
+  if(ticket===csrf&&seq===refreshID){if(isRemote)signOut();else setStale()}
   throw err
  }
  if(ticket!==csrf||!csrf||seq!==refreshID)return
@@ -873,13 +879,14 @@ async function refresh(touch=false,preserve=false){
  state=data
  if(!preserve){paint();return}
  if(page==='apps'){updateAppStatus();return}
- if(!changed||formPages.includes(page))return
+ if(!changed||formPages.includes(page)||app.querySelector('[role=combobox][aria-expanded=true]'))return
  repaint()
 }
 function repaint(){
  const expanded=[...app.querySelectorAll('details[open] summary')].map(n=>n.textContent)
  const activeEl=document.activeElement
  const focused=activeEl?.dataset.do
+ const combo=activeEl?.matches('[role=combobox]')?activeEl.id:''
  const summary=activeEl?.matches('summary')?activeEl.textContent:null
  const y=window.scrollY
  paint()
@@ -887,6 +894,7 @@ function repaint(){
   if(expanded.includes(el.textContent))el.parentElement.open=true
   if(summary===el.textContent)el.focus({preventScroll:true})
  }
+ if(combo)document.getElementById(combo)?.focus({preventScroll:true})
  if(focused)[...app.querySelectorAll('button[data-do]')].find(n=>n.dataset.do===focused&&n.offsetWidth)?.focus({preventScroll:true})
  window.scrollTo(0,y)
 }
@@ -911,15 +919,61 @@ if(!CSS.supports('field-sizing','content')){
   if(notes)fitNotes(notes)
  })
 }
+// Associate each message with its field, including enhanced Select controls.
+// Keep the native constraint engine and give the first invalid field focus.
+let errorID=0
+function clearFieldError(el){
+ const id=el.dataset?.errorId
+ if(!id)return
+ document.getElementById(id)?.remove()
+ const ids=(el.getAttribute('aria-describedby')||'').split(' ').filter(v=>v&&v!==id)
+ if(ids.length)el.setAttribute('aria-describedby',ids.join(' '))
+ else el.removeAttribute('aria-describedby')
+ delete el.dataset.errorId
+ el.removeAttribute('aria-invalid')
+ pickers.get(el)?.refresh()
+}
+function fieldError(el,text,focus){
+ clearFieldError(el)
+ const alert=document.createElement('p')
+ alert.className='field-error'
+ alert.id=el.dataset.errorId='field-error-'+(++errorID)
+ alert.setAttribute('role','alert')
+ const host=el.closest('.picker-field,.service-select,label')||el
+ host.after(alert)
+ alert.textContent=text
+ el.setAttribute('aria-invalid','true')
+ el.setAttribute('aria-describedby',[el.getAttribute('aria-describedby'),alert.id].filter(Boolean).join(' '))
+ pickers.get(el)?.refresh()
+ if(focus){
+  const target=fieldControl(el)
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:'center'})
+ }
+}
+function invalidText(el){
+ const v=el.validity
+ if(v.valueMissing)return el.type==='checkbox'?'请核对并勾选确认项。':el.type==='file'?'请选择文件。':'请填写此项。'
+ if(v.tooShort)return '请至少输入 '+el.minLength+' 个字符。'
+ if(v.badInput||v.rangeUnderflow||v.rangeOverflow||v.stepMismatch)return el.min&&el.max?'请输入 '+el.min+' 到 '+el.max+' 之间的整数。':'请输入有效数值。'
+ if(el.name==='subdomain')return '请输入一段子域名前缀。可用字母、数字和中间的短横线。'
+ return el.validationMessage||'请核对输入格式。'
+}
 document.addEventListener('invalid',e=>{
- if(e.target.matches('input,select,textarea'))e.target.setAttribute('aria-invalid','true')
+ const el=e.target
+ if(!el.matches('input,select,textarea')||!el.form)return
+ e.preventDefault()
+ if(el.id==='service-port'){validateServicePort(el.form,true);return}
+ fieldError(el,invalidText(el),el.form.querySelector('input:invalid,select:invalid,textarea:invalid')===el)
 },true)
 document.addEventListener('input',e=>{
- if(e.target.hasAttribute('aria-invalid'))e.target.removeAttribute('aria-invalid')
- if(e.target.closest('form[data-form=service]'))updateServiceForm()
+ clearFieldError(e.target)
+ if(e.target.form?.querySelector('.error'))e.target.form.querySelector('.error').hidden=true
+ if(e.target.closest('form[data-form=service]'))updateServiceForm(e.target)
 })
 document.addEventListener('change',e=>{
- if(e.target.hasAttribute('aria-invalid'))e.target.removeAttribute('aria-invalid')
+ clearFieldError(e.target)
+ if(e.target.closest('form[data-form=service]'))return updateServiceForm(e.target)
  if(e.target.matches('form[data-form=github] [name=auto]')){
   for(const group of e.target.form.querySelectorAll('[data-mode]')){
    group.hidden=group.disabled=(group.dataset.mode==='auto')!==e.target.checked
@@ -927,13 +981,15 @@ document.addEventListener('change',e=>{
   return
  }
  if(e.target.id==='log-filter'){filter=e.target.value;logDomain=''}
- else if(e.target.id==='domain-filter')logDomain=e.target.value
+ else if(e.target.id==='domain-filter')logDomain=e.target.value==='all'?'':e.target.value
  else return
  paint()
- document.getElementById(e.target.id)?.focus({preventScroll:true})
+ fieldControl(document.getElementById(e.target.id))?.focus({preventScroll:true})
 })
 async function act(action){
  const [type,ix]=action.split(':')
+ if(type.startsWith('remote-'))return remoteAction(type.slice(7),ix)
+ if(isRemote&&!['reload','refresh','cancel','dismiss','logout','copy-secret'].includes(type))return remoteNavigate(type)
  if(type.startsWith('feed-'))return feedOperation(type,ix)
  if(type==='back'){back();return}
  if(type==='device')return go('device','',false,{device:state.devices[Number(ix)].id})
@@ -960,23 +1016,6 @@ async function act(action){
  if(type.startsWith('port-')){portDialog(type,ix);return}
  if(type==='login'||type==='reset'){auth(type);return}
  if(type==='reload'){boot();return}
- if(type==='theme'||type==='theme-light'||type==='theme-dark'){
-  const next=type==='theme'?(themeMode()==='dark'?'light':'dark'):type.slice(6)
-  document.documentElement.dataset.theme=next
-  syncThemeControls()
-  if(page==='system')paint()
-  notify('已切换为'+themeLabel()+'模式')
-  return
- }
- if(type==='accent'||type.startsWith('accent-')){
-  const req=type==='accent'?ACCENTS[(ACCENTS.findIndex(a=>a.id===accentMode())+1)%ACCENTS.length].id:type.slice(7)
-  const next=accentIds.has(req)?req:'mono'
-  document.documentElement.dataset.accent=next
-  syncThemeControls()
-  if(page==='system')paint()
-  notify('已切换为'+accentLabel()+'主题')
-  return
- }
  if(type==='cancel'||type==='dismiss'){closeModal(true);return}
  if(type==='logout'){await api('logout');signOut();return}
  if(type==='refresh'){await refresh(true,true);notify(page==='ports'?'已刷新本地记录，未连接路由器':'已更新状态');return}
@@ -993,7 +1032,7 @@ async function act(action){
  if(type==='revoke'||type==='role'){
   const d=state.devices[Number(ix)]
   confirmAction(type,type==='role'?'更改设备权限':'撤销设备',`设备「${esc(d.id)}」${type==='role'?'的未开始预约将失效。有未完成写回时不能变更权限。':'将无法继续同步。若有未完成写回，将冻结等待核对。'}`,
-  type==='role'?'保存权限':'确认撤销',`<input type="hidden" name="id" value="${esc(d.id)}">`+(type==='role'?`<label>权限<select name="role">${Object.entries(roles).map(([k,t])=>`<option value="${k}" ${d.role===k?'selected':''}>${t}</option>`).join('')}</select></label>`:''))
+  type==='role'?'保存权限':'确认撤销',`<input type="hidden" name="id" value="${esc(d.id)}">`+(type==='role'?`<div class="picker-field"><label for="edit-role">权限</label><select id="edit-role" name="role">${Object.entries(roles).map(([k,t])=>`<option value="${k}" ${d.role===k?'selected':''}>${t}</option>`).join('')}</select></div>`:''))
   return
  }
  if(type==='freeze'||type==='abandon'){
@@ -1035,13 +1074,17 @@ document.addEventListener('submit',async e=>{
  e.preventDefault()
  if(busy)return
  const form=e.target,cmd=form.dataset.form,fd=new FormData(form),b=Object.fromEntries(fd)
+ // A retry may produce a different server error even if no field changed.
+ if(cmd==='service'&&!validateServicePort(form,true))return
  const out=form.querySelector('.error'),submit=form.querySelector('[type=submit]')
  out.hidden=true;busy=true;document.body.setAttribute('aria-busy','true');submit.disabled=true;submit.setAttribute('aria-busy','true')
  const dismiss=modal.querySelectorAll('[data-do=cancel],[data-do=dismiss]')
  dismiss.forEach(el=>el.disabled=true)
  try{
+  for(const el of form.querySelectorAll('[data-error-id]'))clearFieldError(el)
+  if(cmd.startsWith('remote-')){await remoteSubmit(cmd.slice(7),b,form);return}
   if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
-  if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Error('两次输入不一致。')
+  if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Object.assign(Error('两次输入不一致。'),{field:'repeat'})
   if(cmd==='schedule'){
    b.revision=Number(b.revision)
    if(b.operation==='disable')b.confirmed=true
@@ -1087,6 +1130,11 @@ document.addEventListener('submit',async e=>{
    if(cmd==='configure'){go('cert','',true);go('certDetail',state.certificate.domain)}
   }
  }catch(err){
+  if(cmd==='service'&&err.field==='port'&&form.isConnected){
+   const {port,scheme,ip}=form.elements
+   if(port.value===b.port&&scheme?.value===b.scheme&&ip.value===b.ip)showServicePortError(form,err.message,true)
+   return
+  }
   if(cmd==='ports'){
    for(const el of form.querySelectorAll('input[type=password]'))el.value=''
    const revision=b.revision
@@ -1099,7 +1147,10 @@ document.addEventListener('submit',async e=>{
     }
    }catch{ /* keep the previous snapshot and the error below */ }
   }
-  out.hidden=false;out.textContent=err.message;if(!out.isConnected)notify(err.message,true)
+  const target=err.field&&form.elements.namedItem(err.field)
+  if(target&&form.isConnected&&target.type!=='hidden'&&fieldControl(target)?.getClientRects().length){fieldError(target,err.message,true);return}
+  out.hidden=false;out.textContent=err.message
+  if(out.isConnected)out.scrollIntoView({block:'nearest'});else notify(err.message,true)
  }
  finally{dismiss.forEach(el=>el.disabled=false);busy=false;document.body.removeAttribute('aria-busy');submit.disabled=false;submit.removeAttribute('aria-busy')}
 })
@@ -1111,16 +1162,16 @@ function serverVersion(tag,revision){
 }
 async function boot(){
  try{
-  const s=await api('session');version=(s.version||'').trim();release=serverVersion(s.release?.trim(),version);csrf=s.csrf
+  const s=await api('session');isRemote=s.remote===true;version=(s.version||'').trim();release=serverVersion(s.release?.trim(),version);csrf=s.csrf
   if(csrf){window.history.replaceState({entry:current.id},'');await refresh(true)}
-  else auth(s.claimed?'login':'claim')
+  else auth(isRemote||s.claimed?'login':'claim')
  }catch(e){app.innerHTML=`<section class="auth"><div class="authbox">${empty('无法连接管理服务',esc(e.message),'alert',button('重新连接','reload','refresh','primary btn-md'))}</div></section>`}
 }
 let polling=false
 async function poll(){
  if(!csrf||document.hidden)return
- if(lastCheck&&Date.now()-lastCheck>20000)setStale()
- if(polling||busy||modal.open&&page!=='apps')return
+ if(lastCheck&&Date.now()-lastCheck>20000&&!isRemote)setStale()
+ if(polling||busy||modal.open&&page!=='apps'&&!isRemote)return
  polling=true
  const wasStale=statusStale
  try{await refresh(false,true)}
@@ -1132,5 +1183,7 @@ setInterval(()=>{if(page==='apps'&&state?.apps?.feeds?.sources.some(s=>s.Checkin
 setInterval(()=>{if(page==='backup'&&(state?.schedule?.running||state?.schedule?.queued))poll()},1500)
 document.addEventListener('visibilitychange',poll)
 window.addEventListener('online',poll)
-window.addEventListener('offline',setStale)
+window.addEventListener('offline',()=>{if(isRemote)signOut();else setStale()})
+window.addEventListener('pagehide',()=>{if(isRemote)signOut();else clearRemoteSecrets()})
+window.addEventListener('pageshow',e=>{if(e.persisted)boot()})
 boot()

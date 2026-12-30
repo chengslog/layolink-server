@@ -76,9 +76,9 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           google-chrome --version
           docker compose version
-          if ! dpkg -s fonts-noto-cjk 2>/dev/null | grep -qx 'Status: install ok installed'; then
+          if ! dpkg -s fonts-noto-cjk 2>/dev/null | grep -qx 'Status: install ok installed' || ! command -v certutil >/dev/null; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk libnss3-tools
           fi
       - name: Verify storage, permissions, LAN console, DNS-01 and certificate lifecycle
         run: |
@@ -94,7 +94,11 @@ jobs:
           node ci/roundtrip.mjs
       - name: Chromium desktop, mobile, encrypted restore and offline installer
         run: |
-          python ci/browser.py
+          LAYOLINK_NATIVE_TLS=1 python ci/browser.py
+          env -u SCREENSHOTS python ci/controls_browser.py
+          env -u SCREENSHOTS python ci/apps_dashboard.py
+          python ci/remote_browser.py
+          LAYOLINK_NATIVE_TLS=1 python ci/remote_browser.py
           python ci/test_installer.py
       - name: Restore the immutable image on reruns and manual releases
         if: github.run_attempt > 1 || github.event_name == 'workflow_dispatch'

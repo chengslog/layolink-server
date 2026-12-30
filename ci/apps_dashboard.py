@@ -1,11 +1,13 @@
 """Loopback console with fabricated catalog/Actions responses. No GitHub traffic."""
+import json
 import secrets
 from playwright.sync_api import expect
 from browser import run
+from fixture_tls import lan_origin
 
 
 def exercise(browser, info, directory, shots):
-    ctx = browser.new_context(ignore_https_errors=True, locale="zh-CN", timezone_id="Asia/Shanghai",
+    ctx = browser.new_context(locale="zh-CN", timezone_id="Asia/Shanghai",
                               viewport={"width": 1366, "height": 920}, service_workers="block")
     page = ctx.new_page()
     page.set_default_timeout(6000)
@@ -13,13 +15,15 @@ def exercise(browser, info, directory, shots):
     page.on("pageerror", lambda error: errors.append(type(error).__name__))
     a = dict(issue="", packageReady=True, feeds=dict(sources=[]), versions=[])
     url = info["url"]
+    lan = lan_origin(info)
 
     def respond(route):
         if not route.request.url.startswith(url + "/"):
             route.abort()
         elif route.request.url == url + "/api/status":
-            response = route.fetch()
-            data = response.json()
+            response = lan.request(route.request)
+            assert response["status"] == 200
+            data = json.loads(response["body"])
             data["apps"] = a
             data["certificate"].update(ready=True, domain="demo.test", serving="demo.test")
             route.fulfill(json=data)
@@ -30,7 +34,7 @@ def exercise(browser, info, directory, shots):
             a["feeds"]["sources"][0]["Checking"] = True
             route.fulfill(json={"ok": True})
         else:
-            route.continue_()
+            lan.serve(route)
 
     page.route("**/*", respond)
     page.goto(url)

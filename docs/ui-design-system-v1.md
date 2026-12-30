@@ -1,5 +1,9 @@
 # 叠应同步前端设计系统接入与验收说明（LayoDS v1.3）
 
+> **当前版本**　从叠应同步 v1.4.0 起，全站采用 LayoDS Web 1.5.0（`a0950fe`）。Go 嵌入本地令牌、主题、控件和样式，无外部 CDN。保留整页导航和悬浮卡片，主题在原位展开，按来源仅存外观偏好 `layods:appearance:layolink-server`，首屏恢复，存储被禁用时仍可在本页切换。所有下拉选择器保留原生表单语义与回退，动态表单、弹窗和字段错误支持焦点与键盘操作。
+>
+> `ci/controls_browser.py` 覆盖 25 个控制台页面、3 个认证页、窄屏和主题组合。`ci/browser.py` 覆盖真实表单提交和恢复。`ci/remote_browser.py` 覆盖远程登录、配对、操作和权限隔离。下文是 v1.3 历史基线，其中页数、存储和主题策略以本段为准。
+
 - **项目**：`layolink-server` 管理后台（覆盖全站 27 个页面入口：3 个认证页 + 24 个控制台路由；**注意**：`LayoDS v1.3` 仅指前端设计系统版本，叠应同步服务端自身软件版本号与发布机制完全保持不变）
 - **隔离分支**：`chengslog/ui-design-system-v1`（基于 `main` `99d742b` 演进，仅同步运行时所需的 `web/tokens.css` 与组件交互实现，零外部运行时或构建依赖）
 - **品牌锚点**：严格沿用 `BRAND.md` 锁定之纯黑白几何网络 `L` 矢量标识（`web/logo-horizontal.svg`、`web/logo-vertical.svg`，SHA-256 校验与 `TestApprovedArtwork` 完全保持不变），零外部 CDN、零 `localStorage`/`sessionStorage` 写入，默认主题保持极简墨黑（`data-accent="mono"`）。

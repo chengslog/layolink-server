@@ -42,6 +42,10 @@ func (r forwardSpec) target() string { return net.JoinHostPort(r.IP, strconv.Ito
 type forwardBook struct {
 	Revision, Base, NAS, PublicPort string
 	Rules                           []forwardSpec
+	// A reservation is not authorization to serve the console. The separate
+	// encrypted administrator record holds its opt-in and approved passkeys.
+	Management      string   `json:",omitempty"`
+	ManagementNames []string `json:",omitempty"`
 }
 
 type serviceInstance struct {
@@ -72,6 +76,8 @@ type serviceHub struct {
 	pending    *servicePreview // only one short-lived, session-bound approval
 	wake       chan struct{}
 	slots      chan struct{}
+	owner      *console
+	management atomic.Pointer[serviceInstance]
 	// Only tests replace these dependencies, they are never set by a request.
 	inspect func(context.Context, forwardSpec, string, string) (string, time.Time, int)
 	lookup  func(context.Context, string) (string, error)
@@ -107,15 +113,52 @@ func (h *serviceHub) restore(b forwardBook) (ok bool) {
 		return false
 	}
 	next := &forwardState{book: b, routes: map[string]*serviceInstance{}}
+	if b.Management != "" && (!validHost(b.Management) || !slices.Contains(b.ManagementNames, b.Management)) {
+		return false
+	}
 	for _, r := range b.Rules {
 		h.validate(r, cfg)
-		if next.routes[r.Domain] != nil || (r.Scheme == "https" && (len(r.Fingerprint) != 64 || r.Expires.IsZero())) {
+		if slices.Contains(b.ManagementNames, r.Domain) || next.routes[r.Domain] != nil || (r.Scheme == "https" && (len(r.Fingerprint) != 64 || r.Expires.IsZero())) {
 			return false
 		}
 		next.routes[r.Domain] = h.instance(r, nil, false)
 	}
 	h.active.Store(next)
 	return true
+}
+
+// The authenticated console uses these deployment-specific restrictions for
+// immediate feedback. Inspect, apply and restore always enforce them here.
+func (h *serviceHub) portRules() map[int]string {
+	p := h.ports
+	rules := map[int]string{80: "http", 443: "https", 5006: "webdav", p.davLocalPort: "webdav"}
+	for _, port := range append(p.reserved(), 5000, 5001, 5005, 8443, 8445, 18445, h.legacyPort) {
+		rules[port] = "reserved"
+	}
+	rules[18443], rules[p.syncPort] = "sync", "sync"
+	rules[18444], rules[p.adminPort] = "admin", "admin"
+	delete(rules, 0) // Unconfigured legacy ports.
+	return rules
+}
+
+func (h *serviceHub) portReason(r forwardSpec) string {
+	if r.Port < 1 || r.Port > 65535 {
+		return "invalid"
+	}
+	rule := h.portRules()[r.Port]
+	if rule == "http" || rule == "https" {
+		if r.Scheme != rule {
+			return "protocol"
+		}
+		return ""
+	}
+	if rule != "" && !(rule == "webdav" && r.Kind == "webdav") {
+		return rule
+	}
+	if !h.ports.permitted(servicePort{"tcp", r.Port}) {
+		return "restricted"
+	}
+	return ""
 }
 
 func (h *serviceHub) validate(r forwardSpec, cfg dnsSettings) {
@@ -130,10 +173,9 @@ func (h *serviceHub) validate(r forwardSpec, cfg dnsSettings) {
 	nas, errNAS := netip.ParseAddr(h.ports.nas)
 	check(err == nil && errNAS == nil && ip.Is4() && ip.IsPrivate() && ip.String() == r.IP &&
 		netip.PrefixFrom(nas, 24).Contains(ip) && ip.As4()[3] > 1 && ip.As4()[3] < 255, 422, "route_target")
-	port := r.Port
-	allowed := (port == 80 && r.Scheme == "http") || (port == 443 && r.Scheme == "https") || h.ports.permitted(servicePort{"tcp", port})
-	check(allowed && !slices.Contains([]int{5000, 5001, 5005, 8443, 8445, 18445, h.legacyPort}, port) &&
-		(r.Kind == "webdav" || (port != 5006 && port != h.ports.davLocalPort)), 422, "route_port")
+	if reason := h.portReason(r); reason != "" {
+		check(false, 422, "route_port", M{"reason": reason})
+	}
 }
 
 func (h *serviceHub) instance(r forwardSpec, old *serviceInstance, create bool) *serviceInstance {
@@ -173,7 +215,7 @@ func (h *serviceHub) instance(r forwardSpec, old *serviceInstance, create bool) 
 		s.cert = c
 	}
 	s.ctx, s.stop = context.WithCancel(context.Background())
-	if !r.Enabled {
+	if !r.Enabled || r.Kind == managementKind {
 		return s
 	}
 	public := net.JoinHostPort(r.Domain, h.publicPort)
@@ -196,6 +238,9 @@ func (s *serviceInstance) close() {
 	}
 }
 func (h *serviceHub) close() {
+	if s := h.management.Load(); s != nil {
+		s.close()
+	}
 	for _, s := range h.active.Load().routes {
 		s.close()
 	}
@@ -225,7 +270,7 @@ func (h *serviceHub) status() M {
 		}
 		rules = append(rules, m)
 	}
-	return M{"revision": snap.book.Revision, "rules": rules, "broken": h.broken, "limit": maxForwards, "nas": h.ports.nas}
+	return M{"revision": snap.book.Revision, "rules": rules, "broken": h.broken, "limit": maxForwards, "nas": h.ports.nas, "portRules": h.portRules()}
 }
 
 func (h *serviceHub) targetPort(port int) bool {
@@ -244,6 +289,13 @@ func (h *serviceHub) notify() {
 	}
 }
 
+func (h *serviceHub) current(s *serviceInstance) bool {
+	if s.spec.Kind == managementKind {
+		return h.management.Load() == s
+	}
+	return h.active.Load().routes[s.spec.Domain] == s
+}
+
 // One independent loop for additional names. It never holds up issuance or
 // renewal of the sync certificate. A disabled route stops serving immediately.
 func (h *serviceHub) run(ctx context.Context) {
@@ -251,12 +303,20 @@ func (h *serviceHub) run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		snap := h.active.Load()
-		for _, r := range snap.book.Rules {
+		rules := snap.book.Rules
+		management := h.management.Load()
+		if management != nil && management.spec.Domain == snap.book.Management {
+			rules = append(slices.Clone(rules), management.spec)
+		}
+		for _, r := range rules {
 			if ctx.Err() != nil {
 				return
 			}
 			s := snap.routes[r.Domain]
-			if s.ctx.Err() != nil || h.active.Load().routes[r.Domain] != s {
+			if r.Kind == managementKind {
+				s = management
+			}
+			if s.ctx.Err() != nil || !h.current(s) {
 				continue
 			}
 			c := s.cert
@@ -266,7 +326,7 @@ func (h *serviceHub) run(ctx context.Context) {
 			}
 			cfg.Domain = r.Domain
 			c.mu.Lock()
-			if c.busy || s.ctx.Err() != nil || h.active.Load().routes[r.Domain] != s || time.Now().Before(c.plan.Next) || (!r.Enabled && !c.pendingTXT()) {
+			if c.busy || s.ctx.Err() != nil || !h.current(s) || time.Now().Before(c.plan.Next) || (!r.Enabled && !c.pendingTXT()) {
 				c.mu.Unlock()
 				continue
 			}
@@ -322,6 +382,12 @@ var errNoService = errors.New("unknown or disabled service")
 
 func (h *serviceHub) get(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	name := strings.ToLower(hello.ServerName)
+	if s := h.management.Load(); s != nil && name == s.spec.Domain {
+		if h.owner == nil || !s.usable() || !slices.Contains(hello.SupportedVersions, tls.VersionTLS13) {
+			return nil, errNoService
+		}
+		return s.cert.get(hello)
+	}
 	if a := h.primary.active.Load(); a != nil && name == a.domain {
 		return h.primary.get(hello)
 	}
@@ -342,6 +408,14 @@ func (h *serviceHub) handler(syncHandler http.Handler) http.Handler {
 		}
 		name := strings.ToLower(r.TLS.ServerName)
 		want := net.JoinHostPort(name, h.publicPort)
+		if s := h.management.Load(); s != nil && name == s.spec.Domain {
+			if h.owner == nil || !s.usable() || !s.cert.active.Load().valid() || r.TLS.Version < tls.VersionTLS13 || r.Host != want {
+				w.WriteHeader(http.StatusMisdirectedRequest)
+				return
+			}
+			h.owner.serveRemote(w, r, s)
+			return
+		}
 		if a := h.primary.active.Load(); a.valid() && name == a.domain {
 			if !(strings.EqualFold(r.Host, want) || strings.EqualFold(r.Host, name)) {
 				w.WriteHeader(421)
@@ -481,7 +555,7 @@ func (c *console) serviceAction(r *http.Request, b M) M {
 	var pin string
 	if op == "inspect" {
 		label := strings.ToLower(strings.TrimSpace(str(b["subdomain"])))
-		check(integer(b["port"]), 422, "route_port")
+		check(integer(b["port"]) && num(b["port"]) >= 1 && num(b["port"]) <= 65535, 422, "route_port", M{"reason": "invalid"})
 		spec = forwardSpec{Name: strings.TrimSpace(str(b["name"])), Domain: label + "." + cfg.Zone, Kind: str(b["kind"]), IP: strings.TrimSpace(str(b["ip"])), Port: int(num(b["port"])), Scheme: str(b["scheme"]), WebSocket: b["websocket"] == true, ManualDNS: b["manualDNS"] == true, Enabled: true}
 		editing := str(b["editing"])
 		if editing == "" {
@@ -497,6 +571,7 @@ func (c *console) serviceAction(r *http.Request, b M) M {
 		spec = p.rule
 		pin = spec.Fingerprint
 	}
+	check(!slices.Contains(snap.book.ManagementNames, spec.Domain), 409, "remote_reserved")
 	h.validate(spec, cfg)
 	// Keep target ports private. The separate router workflow is serialized
 	// with the commit, not with normal sync or list requests.

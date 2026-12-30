@@ -9,20 +9,23 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-//go:embed web/index.html web/tokens.css web/app.css web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/app-icon.png web/logo-horizontal.svg web/logo-vertical.svg
+//go:embed web/index.html web/tokens.css web/theme.css web/controls.css web/app.css web/controls.js web/app.js web/ports.js web/webdav.js web/services.js web/backups.js web/remote.js web/theme.js web/app-icon.png web/logo-horizontal.svg web/logo-vertical.svg
 var resources embed.FS
 
 const cookieName = "__Host-layolink"
 
 type administrator struct {
-	Salt     string
-	Password []byte
-	Recovery string
+	Salt        string
+	Password    []byte
+	Recovery    string
+	Remote      *remoteAccount `json:",omitempty"`
+	RemoteAudit []remoteEvent  `json:",omitempty"`
 }
 type login struct {
 	csrf          string
@@ -48,6 +51,7 @@ type console struct {
 	services   *serviceHub
 	backups    *backupScheduler
 	apps       *appCatalog
+	remote     *remoteState
 }
 
 func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
@@ -66,6 +70,7 @@ func newConsole(host string, s store, v vault, c *certificates, migrated bool) (
 		con.claimHash = hash(code)
 		con.claimUntil = time.Now().Add(15 * time.Minute)
 	}
+	con.connectManagement()
 	return con, code
 }
 func same(a, b string) bool         { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
@@ -74,8 +79,7 @@ func lanIPv4(s string) bool {
 	ip := net.ParseIP(s)
 	return ip != nil && ip.To4() != nil && (ip.IsPrivate() || ip.IsLoopback())
 }
-func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	defer handle(w, c.log)
+func consoleHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'")
@@ -84,20 +88,35 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+}
+
+// Only embedded public assets are shared. In particular /health, /api/session
+// and every POST are owned by their respective, separate security domains.
+func consoleAsset(w http.ResponseWriter, path string) bool {
+	switch path {
+	case "/", "/tokens.css", "/theme.css", "/controls.css", "/app.css", "/controls.js", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/remote.js", "/theme.js", "/logo-horizontal.svg", "/logo-vertical.svg":
+		if path == "/" {
+			path = "/index.html"
+		}
+		b, err := resources.ReadFile("web" + path)
+		must(err)
+		w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(path)))
+		_, _ = w.Write(b)
+		return true
+	}
+	return false
+}
+func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer handle(w, c.log)
+	consoleHeaders(w)
 	check(r.TLS != nil && lanIPv4(source(r)) && r.Host == c.host && r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Forwarded-Host") == "", 403, "lan_only")
 	if r.Method == "GET" {
+		if consoleAsset(w, r.URL.Path) {
+			return
+		}
 		switch r.URL.Path {
 		case "/health":
 			c.s.serveHealth(w)
-		case "/", "/tokens.css", "/app.css", "/app.js", "/ports.js", "/webdav.js", "/services.js", "/backups.js", "/logo-horizontal.svg", "/logo-vertical.svg":
-			name := r.URL.Path
-			if name == "/" {
-				name = "/index.html"
-			}
-			b, err := resources.ReadFile("web" + name)
-			must(err)
-			h.Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
-			_, _ = w.Write(b)
 		case "/api/session":
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -144,10 +163,14 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch cmd {
 	case "logout":
 		delete(c.sessions, key)
+		c.remote.endLocalSession(key)
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		result = M{"ok": true}
 	case "status":
 		result = c.status()
+		result["remote"] = c.managementStatus(key)
+	case "remote":
+		result = c.managementAction(r, b, key)
 	case "github":
 		result = c.feedAction(b)
 	case "apps":
@@ -163,7 +186,9 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h := c.services
 		check(h.op.TryLock(), 409, "route_busy")
 		defer h.op.Unlock()
-		if len(h.active.Load().book.Rules) != 0 || h.broken {
+		book := h.active.Load().book
+		check(!slices.Contains(book.ManagementNames, strings.ToLower(strings.TrimSpace(str(b["domain"])))), 409, "remote_reserved")
+		if len(book.Rules) != 0 || book.Management != "" || h.broken {
 			cfg := c.certs.snapshot()
 			check(strings.EqualFold(strings.TrimSpace(str(b["domain"])), cfg.Domain) && strings.EqualFold(strings.TrimSpace(str(b["zone"])), cfg.Zone), 409, "route_base")
 		}
@@ -200,6 +225,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f, err := os.Open(path)
 		must(err)
 		defer f.Close()
+		h := w.Header()
 		h.Set("Content-Type", "application/octet-stream")
 		h.Set("Content-Disposition", "attachment; filename=layolink-"+cmd+"-"+time.Now().UTC().Format("20060102-150405")+".db.age")
 		if _, err := io.Copy(w, f); err == nil {
@@ -291,7 +317,12 @@ func (c *console) setPassword(password string) string {
 	recovery := secret(24)
 	u := administrator{Salt: secret(16), Recovery: hash(recovery)}
 	u.Password = derive(password, []byte(u.Salt))
+	u.RemoteAudit = c.user.RemoteAudit
+	if c.user.Remote != nil {
+		u.logRemote("password", "", "", "")
+	}
 	must(c.v.save("admin", u))
+	c.shutdownRemote()
 	if c.bound && c.v.exists("claim-pending") {
 		must(os.Remove(filepath.Join(c.v.dir, "claim-pending")))
 	}
@@ -395,6 +426,9 @@ func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 	pass := field("pass")
 	check(passOK(pass) && field("confirm") == "RESTORE", 422, "confirm")
 	c.s.restore(c.v.dir, pass, part("file"))
+	if c.user.Remote != nil {
+		c.disableRemote(r, "restore")
+	}
 	c.log.clearDevices()
 	c.log.note("恢复完成", "已更换同步代际并撤销设备，未决写回已冻结。请重新配对并核对数据。")
 	send(w, 200, M{"ok": true})
