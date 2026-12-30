@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LayoDS v1.3 — Personal Design System Tokens (Business-Agnostic Layer)
+   LayoDS v1.5.0 — Personal Design System Tokens (Business-Agnostic Layer)
    Three-tier token architecture with orthogonal dual-axis themes:
      Axis 1: data-theme="light" | "dark" | "auto"   (default: "light")
      Axis 2: data-accent="mono" | "cobalt" | "nordic" | "forest" |
@@ -253,6 +253,28 @@
   --ds-modal-s: 440px;
   --ds-modal-m: 520px;
   --ds-modal-l: 600px;
+
+  /* Inline disclosure & resizable host panels */
+  --ds-theme-join: 8px;
+  --ds-theme-choice-min: 120px;
+  --ds-theme-choice-gap: 8px;
+  --ds-panel-gutter-xs: 12px;
+  --ds-panel-gutter-sm: 16px;
+  --ds-panel-gutter-md: 20px;
+  --ds-panel-gutter-lg: 24px;
+  --ds-panel-break-sm: 400px;
+  --ds-panel-break-md: 640px;
+  --ds-panel-break-lg: 960px;
+  --ds-panel-split-at: 720px;
+  --ds-panel-gap: 16px;
+  --ds-panel-main-min: 360px;
+  --ds-panel-side-min: 280px;
+  --ds-panel-dialog-max: 400px;
+  --ds-panel-palette-icon: 20px;
+  --ds-popup-gap: 6px;
+  --ds-popup-edge: 8px;
+  --ds-command-width: 224px;
+  --ds-select-list-max: 320px;
 }
 
 /* ==========================================================================

@@ -1,0 +1,192 @@
+/* A disclosure is part of its toolbar. Only the decorative tab join is positioned. */
+.ds-appearance {
+  display: block;
+  min-width: 0;
+  container: ds-appearance / inline-size;
+}
+.ds-theme-row,
+.ds-theme-tools,
+.ds-theme-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ds-theme-row {
+  justify-content: space-between;
+  padding-block: var(--ds-theme-join);
+}
+.ds-topbar .ds-theme-row {
+  min-height: calc(var(--ds-header-height) - 2px);
+}
+.ds-theme-heading {
+  overflow-wrap: anywhere;
+}
+.ds-appearance [data-theme-label] {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ds-theme-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+.ds-theme-tools {
+  margin-left: auto;
+  align-self: flex-end;
+  justify-content: flex-end;
+}
+.ds-theme-trigger, .ds-inline-trigger {
+  position: relative;
+}
+.ds-theme-trigger .ds-swatch-dot {
+  background: var(--ds-accent);
+}
+:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"] {
+  --face: var(--ds-bg-subtle);
+  --edge: var(--ds-border-control);
+  --over: var(--face);
+  --over-edge: var(--edge);
+  color: var(--ds-accent-ink);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  box-shadow: none;
+}
+:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"]::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  inset-inline: -1px;
+  height: calc(var(--ds-theme-join) + 2px);
+  background: var(--face);
+  border-inline: 1px solid var(--edge);
+  pointer-events: none;
+}
+:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.ds-theme-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-theme-choice-gap);
+  padding: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
+  background: var(--ds-bg-subtle);
+  border: 1px solid var(--ds-border-control);
+  border-radius: var(--ds-radius-sm) 0 var(--ds-radius-sm) var(--ds-radius-sm);
+}
+.ds-theme-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--ds-space-2);
+  min-height: var(--ds-touch-min);
+  min-width: min(100%, var(--ds-theme-choice-min));
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-bg-surface);
+  color: var(--ds-ink-body);
+  font-size: var(--ds-text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  scroll-margin-block: 12px calc(88px + env(safe-area-inset-bottom, 0px));
+}
+.ds-theme-option:hover {
+  border-color: var(--ds-accent-ink);
+}
+.ds-theme-trigger:focus-visible,
+.ds-theme-option:focus-visible {
+  outline: 2px solid var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"]:focus-visible {
+  outline-offset: -4px;
+}
+@container ds-appearance (min-width: 268px) {
+  .ds-theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container ds-appearance (min-width: 536px) {
+  .ds-theme-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container ds-appearance (min-width: 1072px) {
+  .ds-theme-options { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+@container ds-appearance (max-width: 460px) {
+  .ds-theme-heading {
+    justify-content: space-between;
+    flex: 1 1 100%;
+    gap: var(--ds-space-1) var(--ds-space-2);
+  }
+  .ds-theme-heading h1 { font-size: var(--ds-text-md); }
+  .ds-theme-tools { flex: 1 1 100%; }
+}
+.ds-topbar-wrap.is-expanded {
+  position: static;
+}
+html:has(.ds-topbar-wrap .ds-theme-trigger) {
+  /* Keep classic scrollbars stable without a phantom gutter on touch devices. */
+  overflow-y: scroll;
+}
+.ds-network-mark {
+  display: block;
+  flex: none;
+  width: auto;
+}
+:root[data-theme="dark"] .ds-network-mark {
+  filter: invert(1);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] .ds-network-mark { filter: invert(1); }
+}
+@media (max-width: 319px), (max-height: 420px) {
+  /* On short screens the fixed navigation would cover the last choices. */
+  .ds-shell:has(.ds-topbar-wrap.is-expanded) .ds-tabbar { position: static; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-theme-trigger, .ds-theme-option { transition: none; }
+}
+
+/* Segmented choice (e.g. Light / Dark / System): strong fill & inverted surface ink, NO checkmark */
+.ds-segmented .ds-btn[aria-pressed="true"] {
+  --face: var(--ds-accent-ink);
+  --edge: var(--ds-accent-ink);
+  --label: var(--ds-bg-surface);
+  --over: var(--ds-accent-ink);
+  --over-edge: var(--ds-accent-ink);
+  --over-label: var(--ds-bg-surface);
+  --down: var(--ds-accent-ink);
+  --down-label: var(--ds-bg-surface);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* Multi-choice theme / option card: accent border + subtle tint + trailing checkmark */
+.ds-choice-card[aria-pressed="true"] {
+  border-color: var(--ds-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--ds-accent-ink);
+  background: var(--ds-accent-soft);
+  background: color-mix(in srgb, var(--ds-accent-ink) 9%, var(--ds-bg-surface));
+  color: var(--ds-accent-ink);
+  font-weight: var(--ds-weight-semibold);
+}
+.ds-choice-check {
+  display: none;
+  margin-left: auto;
+  color: var(--ds-accent-ink);
+  flex-shrink: 0;
+}
+.ds-choice-card[aria-pressed="true"] .ds-choice-check {
+  display: block;
+}
+.ds-swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}

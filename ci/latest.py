@@ -5,8 +5,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -14,6 +12,7 @@ import time
 import traceback
 
 from playwright.sync_api import expect, sync_playwright
+from fixture_tls import VerifiedOrigin, container_leaf
 
 IMAGE = "ghcr.io/chengslog/layolink-server:latest"
 PROJECT = "ll-fresh-" + secrets.token_hex(5)
@@ -163,19 +162,17 @@ def version_navigation(page, url):
 def console_check(container, *, mapped_dav=False, managed=False):
     fp, code = wait_for_claim(container)
     docker("exec", container, "/layolink", "probe-nas-managed" if managed else "probe")
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((ADDRESS, 18444), timeout=5) as raw:
-        with ctx.wrap_socket(raw) as remote:
-            assert hashlib.sha256(remote.getpeercert(True)).hexdigest().upper() == fp
-            assert remote.version() == "TLSv1.3"
-    url = "https://" + ADDRESS + ":18444"
+    authority = ADDRESS + ":18444"
+    lan = VerifiedOrigin(authority, authority, container_leaf(container, fp), docker_bridge=True)
+    with lan.connect() as remote:
+        assert hashlib.sha256(remote.getpeercert(True)).hexdigest().upper() == fp
+        assert remote.version() == "TLSv1.3"
+    url = "https://" + authority
     with sync_playwright() as p, p.chromium.launch(executable_path="/usr/bin/google-chrome",
             args=["--disable-background-networking", "--no-proxy-server"]) as browser:
-        page = browser.new_page(ignore_https_errors=True, locale="zh-CN")
+        page = browser.new_page(service_workers="block", locale="zh-CN")
         page.set_default_timeout(12000)
-        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+        page.route("**/*", lan.serve)
         if managed:
             session_page(page, url)
             for width in (320, 1280):

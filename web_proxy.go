@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,12 @@ func inspectTarget(ctx context.Context, r forwardSpec, public, pin string) (stri
 	req.Header.Set("X-Forwarded-Proto", "https")
 	resp, err := t.RoundTrip(req)
 	check(!errors.Is(err, errDAVPin), 502, "route_pin")
+	// A plaintext HTTP status line during the handshake is definitive. Never
+	// retry over HTTP or infer a protocol from a timeout or a generic TLS error.
+	var header tls.RecordHeaderError
+	if r.Scheme == "https" && errors.As(err, &header) && string(header.RecordHeader[:]) == "HTTP/" {
+		check(false, 502, "route_offline", M{"reason": "http_response"})
+	}
 	check(err == nil, 502, "route_offline")
 	defer resp.Body.Close()
 	check(resp.StatusCode >= 200 && resp.StatusCode < 500, 502, "route_response")
@@ -76,7 +83,7 @@ func newWebRoute(ctx context.Context, r forwardSpec, public string) *webRoute {
 			cookies := p.Out.Cookies()
 			h.Del("Cookie")
 			for _, cookie := range cookies {
-				if !strings.EqualFold(cookie.Name, cookieName) {
+				if !managementCookie(cookie.Name) {
 					p.Out.AddCookie(cookie)
 				}
 			}
@@ -158,7 +165,7 @@ func (a *webRoute) response(res *http.Response) error {
 	cookies := res.Cookies()
 	h.Del("Set-Cookie")
 	for _, c := range cookies {
-		if strings.EqualFold(c.Name, cookieName) {
+		if managementCookie(c.Name) {
 			continue
 		}
 		c.Domain = ""

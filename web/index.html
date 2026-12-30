@@ -1,21 +1,26 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-accent="mono">
+<html lang="zh-CN" data-theme="auto" data-layods-product="layolink-server" data-accent="mono">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<script src="/theme.js"></script>
 <title>叠应同步 · 局域网管理</title>
 <link rel="icon" type="image/svg+xml" href="/logo-vertical.svg?v=2">
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/controls.css">
+<link rel="stylesheet" href="/theme.css">
+<script defer src="/controls.js"></script>
 <script defer src="/ports.js"></script>
 <script defer src="/webdav.js"></script>
 <script defer src="/services.js"></script>
 <script defer src="/backups.js"></script>
+<script defer src="/remote.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
-<main id="app"><div class="loading-shell" role="status" aria-live="polite"><span class="loading-spinner" aria-hidden="true"></span><strong>正在连接管理服务…</strong><p>请确认当前处于局域网管理环境。</p></div></main>
+<main id="app"><div class="loading-shell" role="status" aria-live="polite"><span class="loading-spinner" aria-hidden="true"></span><strong>正在连接管理服务…</strong><p>请确认当前访问的是可信管理地址。</p></div></main>
 <dialog id="modal"></dialog>
 <div id="toast" role="status" hidden></div>
 </body>

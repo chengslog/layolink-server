@@ -71,7 +71,7 @@ function portDialog(type,index){
    `<div class="port-preview"><b>${esc(rule.name)}</b><span>${rule.protocol.toUpperCase()} ${rule.port}</span></div>`
  }else{
   fields+=field('服务名称','name','text','required maxlength="40" autocomplete="off" placeholder="例如，家庭影音"')+
-   `<div class="port-fields"><label>协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+   `<div class="port-fields"><div class="picker-field"><label for="firewall-protocol">协议</label><select id="firewall-protocol" name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
    ${field('NAS 服务端口','port','number','min="1024" max="65535" required step="1" inputmode="numeric" placeholder="1024 – 65535"')}</div><small class="reserved">系统端口、同步端口和常见管理端口受保护。</small>`
  }
  if(!verify){
@@ -98,7 +98,7 @@ function portDialog(type,index){
 }
 function portPayload(b){
  if(b.operation!=='inspect'){
-  if(!/^[1-9][0-9]{3,4}$/.test(b.port)||Number(b.port)<1024||Number(b.port)>65535||state.ports.reserved.includes(Number(b.port)))throw Error(portErrors.port_invalid)
+  if(!/^[1-9][0-9]{3,4}$/.test(b.port)||Number(b.port)<1024||Number(b.port)>65535||state.ports.reserved.includes(Number(b.port)))throw Object.assign(Error(portErrors.port_invalid),{field:'port'})
   b.port=Number(b.port)
   b.confirmed=!!b.confirmed
  }

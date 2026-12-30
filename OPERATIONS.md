@@ -13,7 +13,7 @@
 使用 Node.js 24.22 或更新的 24.x。在私有工作目录保存每设备独立 STATE，一个文件只允许一个客户端进程操作。TOKEN_FILE 指向该设备令牌文件。CX_KEY_FILE 指向 29 版已有的 64 位十六进制配对密钥文件，仅文件转换需要。两种密钥分开保管。示例路径均需换成本机私有路径。
 
 ~~~sh
-export SERVER=https://sync.layolink.com:18443
+export SERVER=https://sync.example.test:18443
 export TOKEN_FILE=/private/device.token STATE=/private/client.json CX_KEY_FILE=/private/pair.key
 node client.mjs init
 # 仅空库首次执行，在指定 writer 上保留这份最初基线

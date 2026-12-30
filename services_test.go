@@ -105,6 +105,8 @@ func serviceSite(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Set-Cookie", "sid=s1; Domain=example.test; Path=/; HttpOnly")
 		w.Header().Add("Set-Cookie", cookieName+"=clobber; Path=/")
+		w.Header().Add("Set-Cookie", remoteCookie+"=clobber; Path=/")
+		w.Header().Add("Set-Cookie", challengeCookie+"=clobber; Path=/")
 		w.Header().Set("Alt-Svc", "h3=\":443\"")
 		fmt.Fprint(w, r.URL.RequestURI()+";"+r.Header.Get("Cookie")+";"+r.Header.Get("Range"))
 	}
@@ -134,7 +136,7 @@ func serviceLogin(t *testing.T, c *console) serviceAPI {
 		rr := httptest.NewRecorder()
 		c.ServeHTTP(rr, req)
 		res := parse(rr.Body.String())
-		if str(res["error"]) != expected || (expected == "" && rr.Code != 200) {
+		if str(res["error"]) != expected || (expected == "" && rr.Code != 200) || (expected == "route_port" && rr.Code != 422) {
 			t.Fatalf("%s/%v got %d %q want %q", cmd, b["operation"], rr.Code, str(res["error"]), expected)
 		}
 		for _, s := range []string{fakeConfig.Secret, fakeConfig.ID, csrf, cookie.Value, "DO-NOT-ECHO"} {
@@ -163,6 +165,7 @@ func serviceDemo(t *testing.T) (*console, *fixtureCA, serviceAPI, string, string
 	c, _ := newConsole("192.168.7.21:18444", db, v, certs, false)
 	c.ports = simulatedPorts(v, "unused")
 	c.services = newServiceHub(v, c.ports, certs, c.dav)
+	c.connectManagement()
 	t.Cleanup(c.services.close)
 	backend := httptest.NewTLSServer(fixtureWebDAV())
 	t.Cleanup(backend.Close)
@@ -182,6 +185,158 @@ func draftRule(label string) M {
 func approveRule(p M) M {
 	return M{"operation": "apply", "ticket": p["ticket"], "confirmed": true, "plainConfirmed": true}
 }
+
+func TestServicePortReasons(t *testing.T) {
+	c, f, api, _, _ := serviceDemo(t)
+	h := c.services
+	c.host, c.ports.nas = "192.168.7.21:18444", "192.168.7.21"
+	h.inspect = func(context.Context, forwardSpec, string, string) (string, time.Time, int) {
+		t.Fatal("rejected target reached the network")
+		return "", time.Time{}, 0
+	}
+	r := M{"operation": "inspect", "name": "管理端", "subdomain": "admin", "kind": "web", "scheme": "https",
+		"ip": c.ports.nas, "port": 18444, "websocket": false, "manualDNS": false}
+	wantReason := func(port any, reason string) {
+		t.Helper()
+		r["port"] = port
+		if got := api("services", r, "route_port"); got["reason"] != reason || got["ticket"] != nil {
+			t.Fatalf("%v/%v/%v: got %v, want %s", r["kind"], r["scheme"], port, got, reason)
+		}
+	}
+	wantReason(18444, "admin")
+	r["ip"] = "192.168.7.25" // Management ports are reserved across the subnet.
+	wantReason(18444, "admin")
+	for _, p := range []any{nil, "", "18444", true, -1, 0, 1.5, 65536, 4294967376} {
+		wantReason(p, "invalid")
+	}
+	for _, p := range []int{1, 22, 1023} {
+		wantReason(p, "restricted")
+	}
+	wantReason(80, "protocol")
+	r["scheme"] = "http"
+	wantReason(443, "protocol")
+	r["scheme"] = "https"
+	c.ports.adminPort, c.ports.syncPort, c.ports.davLocalPort, h.legacyPort = 28444, 28443, 15006, 28445
+	rules := obj(obj(api("status", M{}, "")["services"])["portRules"])
+	if rules["0"] != nil || rules["80"] != "http" || rules["443"] != "https" || rules["8888"] != nil {
+		t.Fatalf("unexpected port rules: %v", rules)
+	}
+	for reason, ports := range map[string][]int{
+		"admin": {18444, 28444}, "sync": {18443, 28443}, "webdav": {5006, 15006},
+		"reserved": {2049, 2375, 2376, 3306, 3389, 5000, 5001, 5005, 5432, 5900, 6379, 8443, 8445, 9443, 9999, 18445, 28445},
+	} {
+		for _, port := range ports {
+			if rules[strconv.Itoa(port)] != reason {
+				t.Fatalf("missing status rule for %d: %v", port, rules)
+			}
+			wantReason(port, reason)
+		}
+	}
+	r["kind"] = "webdav"
+	wantReason(28444, "admin")
+	wantReason(18444, "admin")
+	wantReason(80, "protocol")
+	r["scheme"] = "http"
+	api("services", r, "route_kind")
+	if h.pending != nil || f.aliasAdds != 0 || len(h.active.Load().routes) != 0 {
+		t.Fatal("rejected input created a preview, CNAME or route")
+	}
+}
+
+func TestServicePortPreviewAndApply(t *testing.T) {
+	c, f, api, dav, site := serviceDemo(t)
+	h := c.services
+	secure := httptest.NewTLSServer(http.HandlerFunc(serviceSite))
+	defer secure.Close()
+	c.ports.davLocalPort = 15006
+	for i, tc := range []struct {
+		port         int
+		scheme, kind string
+	}{
+		{80, "http", "web"}, {443, "https", "web"}, {1024, "http", "web"}, {65535, "https", "web"},
+		{8080, "https", "web"}, {5006, "https", "webdav"}, {15006, "https", "webdav"},
+	} {
+		target := site
+		if tc.scheme == "https" {
+			target = secure.Listener.Addr().String()
+		}
+		loopbackServices(h, f, dav, target)
+		r := draftRule(fmt.Sprintf("service-%d", tc.port))
+		r["scheme"], r["kind"], r["port"], r["websocket"] = tc.scheme, tc.kind, tc.port, false
+		p := api("services", r, "")
+		if f.aliasAdds != i || len(h.active.Load().routes) != i || obj(p["spec"])["port"] != float64(tc.port) {
+			t.Fatalf("incorrect preview or premature write for %d", tc.port)
+		}
+		res := api("services", approveRule(p), "")
+		active := h.active.Load().routes[str(res["domain"])]
+		if f.aliasAdds != i+1 || active == nil || !active.usable() || active.spec.Port != tc.port || active.spec.Scheme != tc.scheme {
+			t.Fatalf("incorrect activation for %d", tc.port)
+		}
+	}
+}
+
+func TestServicePortRecheckedOnApplyAndRestore(t *testing.T) {
+	c, f, api, _, _ := serviceDemo(t)
+	h := c.services
+	p := api("services", draftRule("photos"), "")
+	r := h.pending.rule
+	c.ports.adminPort = r.Port // Simulate a stricter policy after preview.
+	h.inspect = func(context.Context, forwardSpec, string, string) (string, time.Time, int) {
+		t.Fatal("protected target was probed")
+		return "", time.Time{}, 0
+	}
+	if got := api("services", approveRule(p), "route_port"); got["reason"] != "admin" {
+		t.Fatalf("unexpected apply rejection: %v", got)
+	}
+	b := forwardBook{NAS: c.ports.nas, Revision: "fixture", Base: fakeDomain, PublicPort: h.publicPort, Rules: []forwardSpec{r}}
+	if h.restore(b) || len(h.active.Load().routes) != 0 || f.aliasAdds != 0 || h.v.exists(serviceFile) {
+		t.Fatal("protected target was restored, published or persisted")
+	}
+}
+
+func TestServiceLiveHTTPAndHTTPSPorts(t *testing.T) {
+	c, f, api, _, _ := serviceDemo(t)
+	h := c.services
+	// Keep the actual listener port selected by the caller. Only substitute
+	// the private test IP with loopback, after the normal target policy.
+	h.inspect = func(ctx context.Context, r forwardSpec, public, pin string) (string, time.Time, int) {
+		r.IP = "127.0.0.1"
+		return inspectTarget(ctx, r, public, pin)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "HEAD" {
+			t.Error("unexpected upstream request")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	plain, secure := httptest.NewServer(handler), httptest.NewTLSServer(handler)
+	defer plain.Close()
+	defer secure.Close()
+	r := draftRule("site")
+	r["port"], r["scheme"] = plain.Listener.Addr().(*net.TCPAddr).Port, "https"
+	if res := api("services", r, "route_offline"); res["reason"] != "http_response" || h.pending != nil {
+		t.Fatalf("expected an explicit protocol failure without downgrade, got %v", res)
+	}
+	r["scheme"] = "http"
+	p := api("services", r, "")
+	plain.Close()
+	if res := api("services", approveRule(p), "route_offline"); res["reason"] != nil {
+		t.Fatal("connection failure misreported as protocol mismatch")
+	}
+	if f.aliasAdds != 0 || len(h.active.Load().routes) != 0 {
+		t.Fatal("unavailable service published after preview")
+	}
+	r["port"], r["scheme"] = secure.Listener.Addr().(*net.TCPAddr).Port, "https"
+	p = api("services", r, "")
+	if p["status"] != float64(http.StatusNoContent) || len(str(obj(p["spec"])["fingerprint"])) != 64 {
+		t.Fatal("missing HTTPS probe or fingerprint")
+	}
+	api("services", approveRule(p), "")
+	if f.aliasAdds != 1 || len(h.active.Load().routes) != 1 {
+		t.Fatal("HTTPS service not activated")
+	}
+}
+
 func TestServiceApprovals(t *testing.T) {
 	c, f, api, _, _ := serviceDemo(t)
 	h := c.services
@@ -448,7 +603,7 @@ func TestServiceSharedTLS(t *testing.T) {
 			t.Fatal("cookie scope escaped domain or scheme")
 		}
 	}
-	header, body := call(web, "GET", "/album?a=%23", "", map[string]string{"Range": "bytes=0-12", "Cookie": cookieName + "=secret; sid=s1", "X-CSRF": "hidden", "X-Forwarded-For": "192.168.7.1", "X-Real-IP": "192.168.7.21"}, 200)
+	header, body := call(web, "GET", "/album?a=%23", "", map[string]string{"Range": "bytes=0-12", "Cookie": cookieName + "=secret; " + remoteCookie + "=secret; " + challengeCookie + "=secret; sid=s1", "X-CSRF": "hidden", "X-Forwarded-For": "192.168.7.1", "X-Real-IP": "192.168.7.21"}, 200)
 	if body != "/album?a=%23;sid=s1;bytes=0-12" || len(header.Values("Set-Cookie")) != 1 || strings.Contains(header.Get("Set-Cookie"), "Domain") || !strings.Contains(header.Get("Set-Cookie"), "Secure") || header.Get("Alt-Svc") != "" {
 		t.Fatal("headers or cookies", body, header)
 	}

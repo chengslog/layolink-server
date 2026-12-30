@@ -1,0 +1,132 @@
+/* Shared anchored lists. The floating box lives outside the content scroller. */
+.ds-popup {
+  position: fixed;
+  z-index: 55;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 5px;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-ink-body);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-control);
+  border-radius: var(--ds-radius-menu);
+  box-shadow: var(--ds-shadow-menu);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.ds-panel > .ds-popup { position: absolute; z-index: 3; }
+.ds-popup .ds-menu-item {
+  min-height: var(--ds-touch-min);
+  white-space: normal;
+  gap: var(--ds-space-3);
+  font-size: inherit;
+  text-align: start;
+  padding: var(--ds-space-2) var(--ds-space-3);
+}
+.ds-popup .ds-menu-item svg { flex: none; width: 17px; height: 17px; }
+.ds-popup .ds-menu-item:focus-visible,
+.ds-picker-option.is-highlighted {
+  outline: 2px solid var(--ds-focus-outline);
+  outline-offset: -2px;
+}
+.ds-picker, .ds-picker-line { min-width: 0; position: relative; }
+.ds-picker-line { display: grid; grid-template-columns: minmax(0, 1fr); color: var(--ds-ink-body); }
+.ds-picker-line > * { grid-area: 1 / 1; }
+.ds-picker-value {
+  pointer-events: none;
+  position: relative;
+  align-self: center;
+  padding: 9px 36px 9px calc(var(--ds-input-pad-x) + 1px);
+  overflow-wrap: anywhere;
+  color: var(--ds-ink-primary);
+  font-size: var(--ds-text-base);
+  line-height: 22px;
+  font-weight: var(--ds-weight-regular);
+}
+.ds-picker-value:empty { display: none; }
+/* Preserve wrapped label height while editing. Otherwise an outside button
+   moves between pointerdown (focus leaves the picker) and pointerup. */
+[aria-expanded=true] + .ds-picker-value { visibility: hidden; }
+input.ds-picker-control[aria-expanded=false][data-empty=false] {
+  color: transparent;
+  caret-color: transparent;
+  forced-color-adjust: none;
+}
+.ds-picker-line::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  position: absolute;
+  inset-inline-end: 15px;
+  top: calc(50% - 5px);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.ds-picker-line:has([aria-expanded=true])::after {
+  top: calc(50% - 2px);
+  transform: rotate(225deg);
+}
+.ds-picker-control {
+  padding-inline-end: 36px;
+  text-align: start;
+  min-height: var(--ds-touch-min);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.ds-picker-control { cursor: pointer; }
+button.ds-picker-control[data-empty=true],
+input.ds-picker-control::placeholder { color: var(--ds-ink-placeholder); opacity: 1; }
+.ds-picker-control[aria-expanded=true] { border-color: var(--ds-focus-outline); }
+.ds-picker-detail, .ds-picker-option small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: var(--ds-text-xs);
+  color: var(--ds-ink-muted);
+  font-weight: var(--ds-weight-regular);
+  margin-top: 4px;
+}
+.ds-picker-group, .ds-picker-empty {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  font-weight: var(--ds-weight-medium);
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-text-xs);
+}
+.ds-picker-list [role=group] + [role=group] {
+  border-top: 1px solid var(--ds-border-divider);
+  margin-top: var(--ds-space-1);
+}
+.ds-picker-option {
+  min-height: var(--ds-touch-min);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-xs);
+  cursor: pointer;
+}
+.ds-picker-option[aria-disabled=false]:hover { background: var(--ds-bg-hover); }
+.ds-picker-option[aria-selected=true],
+.ds-picker-option[aria-selected=true]:hover {
+  font-weight: var(--ds-weight-semibold);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent-ink);
+}
+.ds-picker-option[aria-selected=true] small { color: var(--ds-accent-ink); }
+.ds-picker-option[aria-disabled=true] {
+  color: var(--ds-ink-muted);
+  cursor: not-allowed;
+}
+.ds-picker-option[aria-disabled=true] > span:last-child { font-size: var(--ds-text-xs); }
+@media (forced-colors: active) {
+  .ds-picker-control:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  input.ds-picker-control[aria-expanded=false][data-empty=false] {
+    background: Field;
+    border-color: FieldText;
+  }
+  .ds-picker-option[aria-disabled=true] { color: GrayText; }
+  .ds-picker-option.is-highlighted { outline-color: Highlight; }
+}

@@ -20,6 +20,7 @@ import time
 
 from package import render, SOURCE
 from acl import invoke as acl_fixture
+from fixture_tls import container_leaf
 
 PROJECT = "ll-" + secrets.token_hex(6)
 IMAGE = os.environ["LAYOLINK_IMAGE"]
@@ -295,9 +296,8 @@ class Stack:
         if dav:
             port = 8445
         if admin:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE  # verify the exact fingerprint below
+            ctx = ssl.create_default_context(cadata=container_leaf(self.id, self.fp))
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         else:
             ctx = ssl.create_default_context(cafile=str(self.root))
         s = socket.create_connection((self.ip if admin or ipv4 else self.ip6, port), timeout=8)

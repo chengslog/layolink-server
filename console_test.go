@@ -66,17 +66,26 @@ func TestConsoleSecurity(t *testing.T) {
 		return rr
 	}
 	claim := M{"code": code, "password": pass}
+	for _, src := range []string{"198.51.100.4:11", "100.64.1.2:11", "[fd00::1]:11"} {
+		req := makeRequest("claim", claim, nil, "")
+		req.RemoteAddr = src
+		serve(req, 403)
+	}
+	for _, alias := range []string{"public.example.test", "admin.example.test:18443", "admin.example.test:18444"} {
+		req := makeRequest("claim", claim, nil, "")
+		req.Host = alias
+		serve(req, 403)
+		session := httptest.NewRequest("GET", "https://"+alias+"/api/session", nil)
+		session.RemoteAddr = req.RemoteAddr
+		serve(session, 403)
+	}
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host"} {
+		req := makeRequest("claim", claim, nil, "")
+		req.Header.Set(header, "192.168.5.18")
+		serve(req, 403)
+	}
 	req := makeRequest("claim", claim, nil, "")
-	req.RemoteAddr = "198.51.100.4:11"
-	serve(req, 403)
-	req = makeRequest("claim", claim, nil, "")
-	req.Host = "public.example.test"
-	serve(req, 403)
-	req = makeRequest("claim", claim, nil, "")
 	req.Header.Set("Origin", "https://malformed.example.test")
-	serve(req, 403)
-	req = makeRequest("claim", claim, nil, "")
-	req.Header.Set("X-Forwarded-For", "192.168.5.18")
 	serve(req, 403)
 	req = makeRequest("claim", claim, nil, "")
 	req.TLS = nil
@@ -178,6 +187,9 @@ func TestManagementRotation(t *testing.T) {
 	v := newVault(filepath.Join(t.TempDir(), "private"))
 	log := &activity{}
 	first, fp := localCertificate(v, "192.168.1.20")
+	if first.Leaf.VerifyHostname("192.168.1.20") != nil || first.Leaf.VerifyHostname("admin.example.test") == nil {
+		t.Fatal("unexpected LAN identity")
+	}
 	_, sameFP := localCertificate(v, "192.168.1.20")
 	if fp != sameFP {
 		t.Fatal("restart changed LAN identity")
@@ -346,6 +358,7 @@ func TestBrowserHost(t *testing.T) {
 	web := httptest.NewServer(http.HandlerFunc(serviceSite))
 	defer web.Close()
 	admin.services = newServiceHub(v, admin.ports, certs, admin.dav)
+	admin.connectManagement()
 	defer admin.services.close()
 	loopbackServices(admin.services, f, admin.dav.target, web.Listener.Addr().String())
 	pair, fp := localCertificate(v, "127.0.0.1")
@@ -376,7 +389,10 @@ func TestBrowserHost(t *testing.T) {
 	go certs.run(ctx)
 	stopServices := serveServiceHub(t, admin)
 	defer stopServices()
-	args, err := json.Marshal(M{"url": "https://" + local.Addr().String(), "code": code, "port": port, "fingerprint": fp, "routerPin": fixturePin, "routerPass": sshPass, "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw}))})
+	args, err := json.Marshal(M{"url": "https://" + local.Addr().String(), "code": code, "port": port,
+		"fingerprint": fp, "routerPin": fixturePin, "routerPass": sshPass,
+		"lanPEM": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})),
+		"ca":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw}))})
 	must(err)
 	must(atomicFile(filepath.Join(dir, "fixture.json"), args))
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {

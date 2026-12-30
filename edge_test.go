@@ -26,7 +26,7 @@ func TestForwardEdge(t *testing.T) {
 	case "baseline":
 		isolatedEdge(t, 2, 2, 2)
 	case "upgrade":
-		isolatedEdge(t, 4, 4, 4)
+		isolatedEdge(t, 5, 5, 5)
 	default:
 		t.Skip("started by ci/managed_routes.py")
 	}
@@ -91,7 +91,7 @@ func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 			if t.Name() == "TestForwardEdge" {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				if f.txt != "" || f.aliasAdds != map[string]int{"baseline": 1, "upgrade": 2}[os.Getenv("LAYOLINK_ROUTE_TEST")] {
+				if f.txt != "" || f.aliasAdds != map[string]int{"baseline": 1, "upgrade": 3}[os.Getenv("LAYOLINK_ROUTE_TEST")] {
 					t.Fatal("unexpected route DNS activity")
 				}
 			}

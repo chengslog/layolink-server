@@ -7,7 +7,9 @@ RUN set -eu; cp "$(go env GOROOT)/LICENSE" /licenses/Go; \
     awk '$2 ~ /^v[0-9]/ {print $1 "@" $2}' go.mod > /modules; \
     while read -r mod; do \
       mkdir -p "/licenses/$mod"; \
-      cp "$(go env GOMODCACHE)/$mod/LICENSE" "/licenses/$mod/"; \
+      base="$(go env GOMODCACHE)/$mod"; \
+      if [ -f "$base/LICENSE" ]; then file="$base/LICENSE"; else file="$base/LICENSE.md"; fi; \
+      cp "$file" "/licenses/$mod/LICENSE"; \
     done < /modules
 COPY *.go ./
 COPY web ./web

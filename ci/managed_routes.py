@@ -83,7 +83,8 @@ class RouteStack(Stack):
         eventually(lambda: docker("inspect", "--format", "{{.State.Health.Status}}", self.id) == "healthy")
         info = self.admin("session", method="GET")
         expect = {PREVIOUS: "v1.3.23", OLD: "v1.3.24", os.getenv("PRE_FEEDS_IMAGE"): "v1.3.25", os.getenv("PRE_AUTO_IMAGE"): "v1.3.26",
-                  os.getenv("PRE_DASHBOARD_IMAGE"): "v1.3.28"}.get(image, os.environ.get("RELEASE_VERSION"))
+                  os.getenv("PRE_DASHBOARD_IMAGE"): "v1.3.28", os.getenv("PRE_REMOTE_35"): "v1.3.35",
+                  os.getenv("PRE_REMOTE_37"): "v1.3.37"}.get(image, os.environ.get("RELEASE_VERSION"))
         assert info["release"] == expect
         assert info["claimed"] == (not fresh)
         if image == IMAGE:
@@ -134,6 +135,28 @@ class RouteStack(Stack):
                                    for r in self.admin("status")["services"]["rules"]), 20)
             probe(self, True)
         eventually(lambda: self.ready(label), 90)
+
+    def management(self, enabled):
+        name = "console.example.test"
+        context = ssl.create_default_context(cafile=str(self.root))
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        with socket.create_connection((self.ip6, 8443), timeout=8) as raw:
+            try:
+                sock = context.wrap_socket(raw, server_hostname=name)
+            except ssl.SSLError as error:
+                assert not enabled and not isinstance(error, ssl.SSLCertVerificationError)
+                return
+            with sock:
+                assert enabled and sock.version() == "TLSv1.3"
+                serial = hashlib.sha256(sock.getpeercert(True)).digest()
+                client = http.client.HTTPConnection(self.ip6, 8443)
+                client.sock = sock
+                client.request("GET", "/api/session", headers={"Host": name + ":18443"})
+                response = client.getresponse()
+                assert response.status == 200 and not response.getheader("Set-Cookie")
+                result = json.loads(response.read())
+                assert result["remote"] and not result["csrf"] and "claimUntil" not in result
+                return serial
 
     def shared(self, label, method="GET", payload=None):
         name = label + ".example.test"
@@ -274,6 +297,18 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
                                    auto="on", repoID="301", actorID="42", credential=secret))
             automatic, = [f for f in s.admin("status")["apps"]["feeds"]["sources"] if f["Auto"]]
             s.stop()
+        for patch in ("35", "37"):
+            s.launch(os.environ["PRE_REMOTE_" + patch])
+            retained()
+            assert "remote" not in s.admin("status") and s.shared("dav") == original
+            s.management(False)
+            s.stop()
+            s.launch(IMAGE)
+            retained()
+            assert not s.admin("status")["remote"]["enabled"] and s.shared("dav") == original
+            s.management(False)
+            s.stop()
+            print("PASS direct upgrade from v1.3." + patch + ", LAN access, sync, WebDAV and remote off", flush=True)
         s.launch(IMAGE)
         retained()
         if os.getenv("PRE_DASHBOARD_IMAGE"):
@@ -396,6 +431,38 @@ def reproduce(tmp, gateway, ca, baseline, ready_outputs):
         s.stop()
         s.launch(IMAGE)
         assert s.shared("dav") == renewed
+        assert not s.admin("status")["remote"]["enabled"]
+        s.management(False)
+        approval = s.admin("remote", dict(operation="preview", subdomain="console", password=s.password))
+        assert approval["dns"] == "add" and approval["public"] == "console.example.test:18443"
+        s.management(False)
+        assert s.admin("remote", dict(operation="enable", ticket=approval["ticket"], confirmed=True))["ok"]
+        eventually(lambda: s.admin("status")["remote"]["ready"], 90)
+        remote_leaf = s.management(True)
+        assert s.shared("dav") == renewed and s.rpc("init", phone)["view"]["packet"] == packet
+        assert len(s.admin("status")["services"]["rules"]) == 1
+        s.stop()
+        s.launch(IMAGE)
+        assert s.management(True) == remote_leaf
+        assert s.admin("remote", dict(operation="disable", confirmed=True))["ok"]
+        s.management(False)
+        s.stop()
+        # The previous server ignores the extra encrypted metadata. Exercise
+        # it without editing credentials or service rules, then reopen.
+        s.launch(os.environ["PRE_REMOTE_37"])
+        assert "remote" not in s.admin("status")
+        s.management(False)
+        assert s.shared("dav") == renewed and s.rpc("init", phone)["view"]["packet"] == packet
+        assert sudo("sha256sum", backup) == encrypted
+        s.stop()
+        s.launch(IMAGE)
+        s.management(False)
+        remote = s.admin("status")["remote"]
+        assert not remote["enabled"] and remote["domain"] == "console.example.test" and not remote["devices"]
+        print("PASS disabled rollback through v1.3.37 and re-upgrade with retained bindings inactive", flush=True)
+        assert s.shared("dav") == renewed and sudo("sha256sum", backup) == encrypted
+        probe(s, True)
+        print("PASS opt-in remote TLS on managed volumes, separate route and session, reopen, disable and no reactivation", flush=True)
         s.stop()
         print("PASS shared HTTPS final native reopen after restored fixture and renewal, independent password accepted", flush=True)
     finally:
