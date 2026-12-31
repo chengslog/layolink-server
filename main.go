@@ -274,10 +274,10 @@ func main() {
 		pairOK := managedHealthCheck()
 		s.pairValid = func() bool { return pairOK() && v.routes.healthy() }
 	}
-	admin, code := newConsole(host, s, v, certs, migrated)
-	admin.bound = bound
 	lan := new(managementTLS)
 	lan.current.Store(&pair)
+	admin, code := openConsole(host, s, v, certs, lan, migrated)
+	admin.bound = bound
 	adminSrv := tlsService(admin, &tls.Config{GetCertificate: lan.get, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}, 10*time.Minute)
 	publicSrv := tlsService(admin.services.handler(admin.withApps(s.syncHandler(activity))), &tls.Config{GetCertificate: admin.services.get, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true}, 60*time.Second)
 	stage = "端口监听失败，请检查管理和同步端口是否冲突"

@@ -126,8 +126,8 @@ VARIANTS = {
     'security':'recovery', 'about':'opened'
 }
 
-CHECK = """() => {
- const issues=[], root=modal.open?modal:document
+CHECK = """(scope) => {
+ const issues=[], root=modal.open?modal:scope?document.querySelector(scope):document
  if(document.documentElement.scrollWidth>innerWidth+1||modal.open&&modal.scrollWidth>modal.clientWidth+1)issues.push('overflow')
  const visible=e=>(typeof e.checkVisibility==='function'?e.checkVisibility():true)&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'
  const touchBox=el=>{
@@ -144,7 +144,7 @@ CHECK = """() => {
   if(el.closest('dialog .dialog-foot, .stack > .actions, .welcome')||el.classList.contains('btn-lg'))return 44
   if(el.matches('header button.control.icon, button.control.back'))return 34
   if(el.matches('.device-actions button.control.ghost, .repo-list > .top .repo-tools button.control.icon'))return 34
-  if(el.closest('.repo-row > .repo-tools, .schedule-card .actions'))return 34
+  if(el.closest('.repo-row > .repo-tools, .schedule-card .actions, .service-actions'))return 34
   if(el.matches('button.control.icon, .port-tools button.control.icon, .summary-head button.control'))return 32
   if(el.classList.contains('btn-sm'))return 28
   return 34
@@ -197,31 +197,91 @@ CHECK = """() => {
    if(Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>1&&Math.min(x.right,y.right)-Math.max(x.left,y.left)>1)issues.push('overlap')
   }
  }
+ if(!modal.open&&page==='route'&&!document.querySelector('.service-detail > .service-actions:last-child'))issues.push('missing-service-actions')
+ for(const foot of root.querySelectorAll('.service-detail > .service-actions')){
+  const buttons=[...foot.querySelectorAll('button.control')].filter(visible)
+  const mobile=innerWidth<=760, disabled=!!foot.querySelector('[data-do^="service-on:"]')
+  const keys=buttons.map(b=>b.dataset.do?.split(':')[0]||'more').join(',')
+  const order=disabled?(mobile?'service-edit,service-on,more':'service-remove,service-edit,service-on'):'service-off,service-edit'
+  if(keys!==order)issues.push('service-order '+keys)
+  const boxes=buttons.map(b=>b.getBoundingClientRect())
+  if(!boxes.length||Math.abs(foot.getBoundingClientRect().right-boxes.at(-1).right)>.5)issues.push('service-right')
+  boxes.forEach((b,i)=>{
+   if(!mobile&&(b.width!==104||b.height!==36))issues.push('service-size')
+   if(mobile&&i===1&&Math.abs(b.width-boxes[0].width)>.5)issues.push('service-width')
+   if(i&&Math.abs(b.left-boxes[i-1].right-(!mobile&&i===1?12:8))>.5)issues.push('service-gap')
+   if(b.top!==boxes[0].top)issues.push('service-wrap')
+  })
+ }
  if(modal.open&&modal.classList.contains('drawer'))issues.push('drawer-not-removed')
  return {issues,controls:controls.length,dialog:modal.open,title:modal.open?modal.getAttribute('aria-label'):document.querySelector('#title,.authform h2')?.textContent}
 }"""
 
 def check_appearance(page, width, shots):
     trigger = page.locator(".ds-theme-trigger")
+    popup = page.locator("#appearance-options")
+    layout = """() => [scrollY, ...['header','#title','.ds-theme-trigger','.content','#view'].flatMap(s=>{
+        const {x,y,width,height}=document.querySelector(s).getBoundingClientRect()
+        return [x,y,width,height]
+    })]"""
+    before = page.evaluate(layout)
     trigger.press("Enter")
     assert trigger.get_attribute("aria-expanded") == "true"
+    assert page.evaluate(layout) == before
+    assert trigger.evaluate("e=>document.activeElement===e")
     assert page.locator("[data-accent-choice]").count() == 8
     assert page.evaluate("""() => {
         const chosen=document.querySelector('.ds-choice-card[aria-pressed=true] .ds-choice-check')
         return getComputedStyle(chosen).display!=='none' &&
           [...document.querySelectorAll('.ds-choice-card[aria-pressed=false] .ds-choice-check')].every(c=>getComputedStyle(c).display==='none') &&
-          !document.querySelector('aside .ds-choice-check,.tabbar .ds-choice-check,.ds-theme-modes .ds-choice-check') &&
-          getComputedStyle(document.querySelector('.ds-theme-options')).position==='static' &&
-          document.querySelector('.ds-theme-options').getBoundingClientRect().bottom <= document.querySelector('.content').getBoundingClientRect().top
-    }"""), "only the selected accent carries a check, expanded in document flow"
-    assert not page.evaluate(CHECK)["issues"], page.evaluate(CHECK)["issues"]
+          !document.querySelector('aside .ds-choice-check,.tabbar .ds-choice-check,.ds-theme-modes .ds-choice-check')
+    }"""), "only the selected accent carries a check"
+    assert popup.evaluate("""el => {
+        const b=document.querySelector('.ds-theme-trigger').getBoundingClientRect(), p=el.getBoundingClientRect()
+        const [ox,oy]=getComputedStyle(el).transformOrigin.split(' ').map(parseFloat)
+        const w=Math.min(320,document.documentElement.clientWidth-16)
+        const grid=el.querySelector('.ds-theme-grid'), foot=el.querySelector('.ds-theme-popover-foot')
+        return el.matches('.ds-theme-popover') && getComputedStyle(el).position==='fixed' &&
+          getComputedStyle(el.closest('header')).position==='sticky' &&
+          Math.abs(p.width-w)<1 && Math.abs(p.left-Math.max(8,b.right-w))<1 && Math.abs(p.top-b.bottom-6)<1 &&
+          el.dataset.side==='below' && el.dataset.align==='right' && Math.abs(ox-w)<1 && oy===0 &&
+          grid.children.length===8 && getComputedStyle(grid).gridTemplateColumns.split(' ').length===2 &&
+          foot.textContent.trim() && foot.getBoundingClientRect().top>=grid.getBoundingClientRect().bottom &&
+          p.bottom>document.querySelector('.content').getBoundingClientRect().top &&
+          p.left>=8 && p.right<=innerWidth-8 && p.bottom<=innerHeight-8 && el.scrollWidth<=el.clientWidth &&
+          getComputedStyle(el).animationName==='none' && el.contains(document.elementFromPoint(p.x+p.width/2,p.y+p.height/2))
+    }"""), "anchored above the content, bounded by the viewport, with reduced motion"
+    # The popup intentionally covers some controls in the page underneath.
+    issues = page.evaluate(CHECK, "header")["issues"]
+    assert not issues, issues
     if shots:
         page.screenshot(path=shots/f"{width}-theme.png", animations="disabled")
     page.keyboard.press("Escape")
     assert trigger.evaluate("e=>e.getAttribute('aria-expanded')==='false' && document.activeElement===e")
+    assert page.evaluate(layout) == before
+    trigger.click()
+    page.locator("#title").click()
+    assert popup.is_hidden() and page.evaluate("document.activeElement.id==='title'")
+    trigger.press("Space")
+    for button in popup.locator("[data-set-theme], [data-accent-choice]").all():
+        page.keyboard.press("Tab")
+        assert button.evaluate("e=>document.activeElement===e && e.matches(':focus-visible')")
+    page.keyboard.press("Tab")
+    assert page.evaluate("!document.activeElement.closest('header')")
+    page.keyboard.press("Shift+Tab")
+    assert popup.locator("[data-accent-choice]").last.evaluate("e=>document.activeElement===e")
+    page.keyboard.press("Escape")
+    size = page.viewport_size
+    page.set_viewport_size({"width":width, "height":280})
+    trigger.press("Enter")
+    assert popup.evaluate("e=>e.scrollHeight>e.clientHeight && e.getBoundingClientRect().bottom<=innerHeight")
+    page.locator("[data-accent-choice]").last.click()
+    assert trigger.evaluate("e=>document.activeElement===e")
+    page.set_viewport_size(size)
     for mode in ("light", "dark", "auto"):
         trigger.click()
         page.locator(f'[data-set-theme="{mode}"]').click()
+        assert popup.is_visible()
         for i, accent in enumerate(("mono", "forest", "plum", "editorial", "cobalt", "nordic", "titanium", "crimson")):
             if i:
                 trigger.click()
@@ -310,6 +370,8 @@ def fallback(browser, info):
         assert page.locator("html").get_attribute("data-theme-save") == "unavailable"
         assert "仅本页生效" in page.locator("[data-theme-label]").inner_text()
         page.locator("[data-accent-choice=forest]").tap()
+        assert page.locator("#appearance-options").is_visible()
+        assert "仅本页生效" in page.locator("[data-theme-label]").inner_text()
         assert page.evaluate("!localStorage.length && !sessionStorage.length")
         page.reload()
         page.locator("form[data-form=claim]").wait_for()

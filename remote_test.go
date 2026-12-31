@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -385,6 +386,25 @@ func TestRemoteSessionBindingAndRevocation(t *testing.T) {
 	publicCall(t, c, r, 200)
 	if !l.idle.Equal(m.sessions[k].idle) {
 		t.Fatal("background status refreshed idle timeout")
+	}
+	// Even a fully authenticated public session cannot request, use or
+	// cancel a local administrator's pre-probe challenge.
+	sensitive := draftRule("photos")
+	sensitive["port"], sensitive["scheme"] = 9443, "https"
+	review := obj(api("services", sensitive, "route_port")["risk"])
+	if review["ticket"] == nil {
+		t.Fatal("missing local risk challenge")
+	}
+	for _, op := range []string{"inspect", "cancelRisk", "apply"} {
+		attempt := maps.Clone(sensitive)
+		attempt["operation"], attempt["riskTicket"], attempt["riskConfirmed"] = op, review["ticket"], true
+		req := publicRequest("POST", "/api/services", attempt)
+		req.Header.Set("Cookie", r.Header.Get("Cookie"))
+		req.Header.Set("X-CSRF", l.csrf)
+		publicCall(t, c, req, 403)
+	}
+	if c.services.risk == nil || c.services.pending != nil {
+		t.Fatal("public request changed local risk state")
 	}
 	w := httptest.NewRecorder()
 	c.issueSession(w)

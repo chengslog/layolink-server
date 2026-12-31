@@ -37,7 +37,9 @@ func loopbackServices(h *serviceHub, f *fixtureCA, dav, site string) {
 	}
 	h.inspect = func(ctx context.Context, r forwardSpec, public, pin string) (string, time.Time, int) {
 		target := site
-		if r.Kind == "webdav" {
+		// Also serve the browser's ordinary HTTPS :9443 HEAD from this
+		// loopback-only TLS fixture, which challenges anonymous users.
+		if r.Kind == "webdav" || r.Scheme == "https" && r.Port == 9443 {
 			target = dav
 		}
 		ip, p, err := net.SplitHostPort(target)
@@ -48,7 +50,7 @@ func loopbackServices(h *serviceHub, f *fixtureCA, dav, site string) {
 		r.IP = ip
 		r.Port, err = strconv.Atoi(p)
 		must(err)
-		return inspectTarget(ctx, r, public, pin)
+		return h.inspectTarget(ctx, r, public, pin)
 	}
 }
 
@@ -164,7 +166,7 @@ func serviceDemo(t *testing.T) (*console, *fixtureCA, serviceAPI, string, string
 	db := newTestStore(t, filepath.Join(d, "data"))
 	c, _ := newConsole("192.168.7.21:18444", db, v, certs, false)
 	c.ports = simulatedPorts(v, "unused")
-	c.services = newServiceHub(v, c.ports, certs, c.dav)
+	c.services = newServiceHub(v, c.ports, certs, c.dav, nil)
 	c.connectManagement()
 	t.Cleanup(c.services.close)
 	backend := httptest.NewTLSServer(fixtureWebDAV())
@@ -223,7 +225,8 @@ func TestServicePortReasons(t *testing.T) {
 	}
 	for reason, ports := range map[string][]int{
 		"admin": {18444, 28444}, "sync": {18443, 28443}, "webdav": {5006, 15006},
-		"reserved": {2049, 2375, 2376, 3306, 3389, 5000, 5001, 5005, 5432, 5900, 6379, 8443, 8445, 9443, 9999, 18445, 28445},
+		"reserved": {8443, 8445, 18445, 28445},
+		"risk":     {2049, 2375, 2376, 3306, 3389, 5000, 5001, 5005, 5432, 5900, 6379, 9443, 9999},
 	} {
 		for _, port := range ports {
 			if rules[strconv.Itoa(port)] != reason {
@@ -301,7 +304,7 @@ func TestServiceLiveHTTPAndHTTPSPorts(t *testing.T) {
 	// the private test IP with loopback, after the normal target policy.
 	h.inspect = func(ctx context.Context, r forwardSpec, public, pin string) (string, time.Time, int) {
 		r.IP = "127.0.0.1"
-		return inspectTarget(ctx, r, public, pin)
+		return h.inspectTarget(ctx, r, public, pin)
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != "HEAD" {
@@ -615,7 +618,7 @@ func TestServiceSharedTLS(t *testing.T) {
 	}
 	// Confirm roundtrip restart reloads both immutable routes and encrypted
 	// certificates. Reload must not trigger a new order or reset the DNS journal.
-	restored := newServiceHub(c.v, c.ports, c.certs, c.dav)
+	restored := newServiceHub(c.v, c.ports, c.certs, c.dav, nil)
 	defer restored.close()
 	for _, domain := range []string{files, web} {
 		s := restored.active.Load().routes[domain]
@@ -726,6 +729,7 @@ func TestServiceCertificateRollover(t *testing.T) {
 }
 
 func TestServiceHTTPSPin(t *testing.T) {
+	h := &serviceHub{}
 	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "photos.example.test:18443" || r.Method != "HEAD" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected probe")
@@ -735,16 +739,16 @@ func TestServiceHTTPSPin(t *testing.T) {
 	defer site.Close()
 	r := forwardSpec{Kind: "web", Scheme: "https", IP: "127.0.0.1", Port: site.Listener.Addr().(*net.TCPAddr).Port}
 	const public = "photos.example.test:18443"
-	pin, expires, code := inspectTarget(t.Context(), r, public, "")
+	pin, expires, code := h.inspectTarget(t.Context(), r, public, "")
 	if len(pin) != 64 || time.Until(expires) <= 0 || code != 401 {
 		t.Fatal("HTTPS identity not captured")
 	}
-	inspectTarget(t.Context(), r, public, pin)
+	h.inspectTarget(t.Context(), r, public, pin)
 	defer func() {
 		p, ok := recover().(problem)
 		if !ok || p.data["error"] != "route_pin" {
 			t.Fatal("peer changed without confirmation")
 		}
 	}()
-	inspectTarget(t.Context(), r, public, strings.Repeat("0", 64))
+	h.inspectTarget(t.Context(), r, public, strings.Repeat("0", 64))
 }

@@ -56,21 +56,27 @@ function services(){
  const extra=state.services.broken?info('转发列表异常',serviceErrors.route_storage,'warn'):!ready?line('cert','准备共享入口',c.configured?'查看证书进度':'配置同步域名与证书','cert-main'):''
  return (extra?block(extra):'')+card(shared,heads+`<div class="service-list">${rows}${legacyRow}</div>`,create,'service-card')+
  `<div class="grid shortcuts">${block(line('cert','域名与证书',c.configured?('管理 '+(rules.length+1)+' 个域名'):'配置解析与自动续签','cert'))}${block(line('router','防火墙','管理独立 IPv6 端口','ports'))}</div>`+
- help('哪些服务可以共用端口？',`<p>绿联 WebDAV、网页和 API 通过不同域名使用同一个 HTTPS 端口。公网 IPv6 请求按域名转到指定的内网 IPv4 服务。建议先在服务端开启登录验证。</p><p>新服务无需增加容器或路由器端口。使用独立 TCP 或 UDP 的服务需要原生 IPv6 和单独的防火墙规则。</p>`)
+ help('哪些服务可以共用端口？',`<p>绿联 WebDAV、网页和 API 通过不同域名使用同一个 HTTPS 端口。公网 IPv6 请求按域名转到指定的内网 IPv4 服务。请先在目标服务开启登录验证并限制访问权限。</p><p>叠应自己的管理、同步和旧监听端口禁止转发。9443 等敏感端口若未被这些入口占用，需由局域网管理员逐次确认风险，再检查和启用。普通业务端口直接检查。</p><p>新服务无需增加容器或路由器端口。使用独立 TCP 或 UDP 的服务需要原生 IPv6 和单独的防火墙规则。</p>`)
+}
+function serviceActions(i,enabled){
+ const remove='service-remove:'+i
+ const danger=enabled?button('停用此服务','service-off:'+i,'','btn-md'):button('移除服务',remove,'','danger btn-md')
+ const edit=button('编辑服务','service-edit:'+i,'edit','ghost btn-md')
+ const activate=enabled?'':button('检查并启用','service-on:'+i,'','primary btn-md')+
+  moreMenu('service-detail',[{label:'移除服务',action:remove,ico:'trash',danger:true}],'btn-md','更多服务操作')
+ return `<footer class="service-actions" role="group" aria-label="服务操作">${danger}<div class="service-main-actions">${edit}${activate}</div></footer>`
 }
 function route(){
  const i=serviceList().findIndex(r=>r.spec.domain===current.arg)
  if(i<0)return missing('services')
  const r=serviceList()[i],s=r.spec,cert=r.certificate
  const issue=r.problem?message[r.problem]:r.cleanup?message.route_cleanup:cert.failed?cert.hint:''
- return stack(card(esc(s.name),`<div class="address"><code>${esc(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy','subtle btn-sm')}</div>
+ return stack(card(esc(s.name),`<div class="address"><code>${previewAddress(serviceURL(r))}</code>${iconBtn('复制服务地址','service-copy:'+i,'copy','subtle btn-sm')}</div>
  ${issue?info('需要处理',esc(issue),'warn'):''}${dl([['内网服务',esc(localURL(s))],['服务类型',templateName(s.kind)+(s.websocket?' · WebSocket':'')],['域名解析',esc(state.certificate.domain)+' · CNAME'],['上次本地检查',s.checked?fmt(s.checked):'待检查'],['公网验证','请用手机流量测试']])}
- <div class="row">${button('编辑服务','service-edit:'+i,'edit','ghost btn-md')}</div>`,routeState(r))+
+ ${serviceActions(i,s.enabled)}`,routeState(r),'service-detail')+
  block(line('cert','公网证书',cert.ready?'有效至 '+date(cert.expires):cert.stage,'service-cert:'+i))+
  (s.fingerprint?help('内网 HTTPS 证书',`<p>有效至 ${date(s.expires)}，更换后需要重新核对。</p><code>SHA-256<br>${esc(s.fingerprint)}</code>`):'')+
- help('如何验证外网访问？','<p>关闭手机 Wi-Fi，在有 IPv6 的移动网络中访问上方地址。'+(s.kind==='webdav'?'用绿联账号登录 WebDAV 客户端，列出目录，再上传、改名和下载一个测试文件。':'确认登录、页面跳转和实际功能可用。')+' 本地检查无法判断外网是否已放行。</p>')+
- (s.enabled?`<div class="actions">${button('停用此服务','service-off:'+i,'','danger btn-md')}</div>`:
- `<div class="actions">${button('移除服务','service-remove:'+i,'','danger btn-md')}${button('检查并启用','service-on:'+i,'','primary btn-md')}</div>`))
+ help('如何验证外网访问？','<p>关闭手机 Wi-Fi，在有 IPv6 的移动网络中访问上方地址。'+(s.kind==='webdav'?'用绿联账号登录 WebDAV 客户端，列出目录，再上传、改名和下载一个测试文件。':'确认登录、页面跳转和实际功能可用。')+' 本地检查无法判断外网是否已放行。</p>'))
 }
 function template(){
  return stack(card('选择服务类型',
@@ -84,6 +90,8 @@ function servicePortMessage(reason,port,kind){
  case 'http_response':return '端口 '+port+' 返回了明文 HTTP 响应，无法建立 HTTPS 连接。请核对业务服务的协议和 HTTPS 监听端口。'
  case 'admin':return port+' 是叠应保留的管理端口，不能通过公网域名转发。如需远程登录，请在可信局域网进入「管理安全 → 远程管理」配置独立域名。'
  case 'sync':return port+' 是叠应保留的同步端口，不能作为内网目标。请核对业务服务实际监听的端口。'
+ case 'self':return '目标使用叠应自身的证书，不能转发。请核对内网地址和实际端口映射。'
+ case 'risk':return port+' 是敏感端口。请先核对目标的登录保护和访问权限，确认风险后才会检查。'
  case 'webdav':return port+' 仅供 WebDAV 转发。若要访问文件，请选择「绿联 WebDAV」并核对其 HTTPS 端口。'
  case 'reserved':return port+' 是受保护的保留端口，不能转发。请核对目标是否为允许公开访问的业务服务。'
  case 'restricted':return '1024 以下仅支持 HTTP 的 80 端口和 HTTPS 的 443 端口。请核对业务服务的监听设置。'
@@ -123,7 +131,12 @@ function showServicePortError(form,text,focus=false){
 function validateServicePort(form,required=false){
  const {port,scheme}=form.elements
  const reason=(port.value||required)?servicePortReason(port.value,scheme?.value||'https',current.kind):''
- const text=reason?servicePortMessage(reason,Number(port.value),current.kind):''
+ const hint=form.querySelector('#service-port-hint')
+ hint.dataset.normal??=hint.textContent
+ const sensitive=reason==='risk'
+ hint.classList.toggle('sensitive',sensitive)
+ hint.textContent=sensitive?servicePortMessage(reason,Number(port.value),current.kind):hint.dataset.normal
+ const text=reason&&!sensitive?servicePortMessage(reason,Number(port.value),current.kind):''
  port.setCustomValidity(text)
  showServicePortError(form,text,required&&!!text&&form.querySelector(':invalid')===port)
  return !text
@@ -143,7 +156,7 @@ function editService(){
  <output id="full-url" aria-live="polite"></output>`,tag('HTTPS · '+state.port,'blue'))}
  ${card('内网目标',`<div class="service-target"><div class="host-pair">${field('IPv4 地址','ip','text',`value="${esc(s.ip)}" maxlength="15" placeholder="192.168.7.21" autocomplete="off" required`)}
  ${field('端口','port','text',`id="service-port" value="${esc(s.port)}" required inputmode="numeric" pattern="[0-9]+" autocomplete="off" aria-describedby="service-port-hint" placeholder="实际端口"`)}</div>
- <p id="service-port-hint">${dav?'请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。':'请填写业务服务实际监听的内网端口。不要转发管理后台。'}</p>
+ <p id="service-port-hint" role="status">${dav?'请核对绿联「文件服务」中 WebDAV 的 HTTPS 端口。':'请填写业务服务实际监听的内网端口。不要转发管理后台。'}</p>
  <p id="service-port-error" class="ds-error-banner" role="alert" hidden></p></div>
  ${dav?'':`<div class="service-select"><label for="service-scheme">内网协议</label><select id="service-scheme" name="scheme"><option value="https"${selected(s.scheme,'https')}>HTTPS</option><option value="http"${selected(s.scheme,'http')}>HTTP</option></select></div><label class="check"><input type="checkbox" name="websocket" ${s.websocket?'checked':''}>允许 WebSocket 长连接</label>`}`,tag(templateName(current.kind)))}
  ${card('域名解析',`<div class="service-select"><label for="service-dns">解析方式</label><select id="service-dns" name="manualDNS" aria-describedby="dns-hint"><option value="auto" ${s.manualDNS?'':'selected'}>自动添加或沿用 CNAME</option><option value="manual" ${s.manualDNS?'selected':''}>手动添加 CNAME</option></select></div><p id="dns-hint"></p>`)}
@@ -171,15 +184,19 @@ function updateServiceDNS(form){
   hint.textContent='在阿里云添加 CNAME，主机记录填 '+(label||'子域名前缀')+'，记录值填 '+c.domain+'。完成后再检查。'
  }
 }
+function servicePath(external,target){
+ return `<div class="path-preview"><span>公网地址</span><code>${previewAddress(external)}</code>${icon('arrow',17)}<span>内网目标</span><code>${previewAddress(target)}</code></div>`
+}
 function confirmService(){
  const p=current.preview
  if(!p)return missing('services')
  const s=p.spec,secure=s.scheme==='https',badRequest=s.kind==='web'&&p.status===400
  const dns={add:'新增 CNAME',existing:'沿用 CNAME',manual:'已核对手动解析'}[p.dns]
  return stack(`<form class="service-form" data-form="apply">
- ${card(esc(s.name),`<div class="path-preview"><span>公网地址</span><code>${previewAddress('https://'+p.public+'/')}</code>${icon('arrow',17)}<span>内网目标</span><code>${previewAddress(localURL(s))}</code></div>
+ ${card(esc(s.name),`${servicePath('https://'+p.public+'/',localURL(s))}
  ${dl([['本地检查',s.kind==='webdav'?'要求绿联登录':'HTTP '+p.status],['域名解析',dns+' → '+esc(p.base)],['公网证书','自动申请与续签']])}`,badRequest?badge('需核对响应','warn'):badge('本地检查通过','good'))}
  ${badRequest?info('目标拒绝了检查请求','请返回核对内网协议、实际监听端口和服务允许的域名。确认能正常访问业务服务后再启用。','warn'):''}
+ ${p.sensitive?info('敏感端口 · '+s.port,'检查结果无法证明访问控制有效。请确认只公开预期的业务服务，并核对匿名用户不能访问受限内容。','warn'):''}
  ${secure?card('核对内网证书',`<p>请在可信局域网核对目标服务的 SHA-256 指纹。有效至 ${date(s.expires)}。</p><code class="fingerprint">${esc(s.fingerprint)}</code>`):
  info('内网一段使用 HTTP','容器到目标的连接未加密。仅在可信局域网中使用。','warn')}
  <div class="submit-row">${s.kind==='web'?'<p>检查仅确认服务响应。请确保应用要求登录，并且只授予必要的访问权限。</p>':''}<label class="check confirm-check"><input type="checkbox" name="confirmed" required><span>${secure?'已核对指纹和服务登录保护':'已确认明文风险和服务登录保护'}，允许通过此域名公开访问，并同意申请公开证书。</span></label>
@@ -252,14 +269,57 @@ async function serviceAction(type,i){
   await refresh(true);notify('已安排检查');return
  }
 }
-async function serviceSubmit(cmd,b){
+function serviceRequest(b,revision){
+ const hasDAV=current.kind==='webdav'
+ return {operation:'inspect',name:b.name,subdomain:b.subdomain,kind:current.kind,editing:current.editing?current.arg:'',ip:b.ip,port:Number(b.port),scheme:hasDAV?'https':b.scheme,manualDNS:b.manualDNS==='manual',websocket:!hasDAV&&!!b.websocket,revision}
+}
+function cancelServiceReview({fields,risk}){
+ // Best effort on dismissal. Tickets also expire server-side, are single
+ // use, and never become part of the navigation draft or browser storage.
+ api('services',{operation:'cancelRisk',revision:fields.revision,riskTicket:risk.ticket}).catch(()=>{})
+}
+function reviewServiceRisk(source,fields,risk){
+ dialog('核对敏感端口',`<form data-form="serviceRisk" class="service-form">
+ ${servicePath(risk.public,risk.target)}
+ <p>${esc(risk.warning)}</p>
+ <label class="check confirm-check"><input type="checkbox" name="riskConfirmed" required autocomplete="off"><span>我已核对目标的身份验证和访问控制，了解公开风险，允许检查这个目标。</span></label>
+ <small>仅本次有效，5 分钟内完成。检查后仍需确认启用。</small>
+ ${primary('确认并检查','btn-md')}</form>`,{mode:'verify',size:'m'})
+ modal.querySelector('form').review={source,fields,risk}
+ modalTrigger=source.querySelector('[type=submit]')
+}
+async function serviceSubmit(cmd,b,form){
  const rev=current.rev??state.services.revision
- if(cmd==='service'){
-  const hasDAV=current.kind==='webdav'
-  const fields={operation:'inspect',name:b.name,subdomain:b.subdomain,kind:current.kind,editing:current.editing?current.arg:'',ip:b.ip,port:Number(b.port),scheme:hasDAV?'https':b.scheme,manualDNS:b.manualDNS==='manual',websocket:!hasDAV&&!!b.websocket,revision:rev}
+ if(cmd==='service'||cmd==='serviceRisk'){
   const from=current
-  const preview=await api('services',fields)
-  if(from===current)go('confirmService','',false,{preview,rev})
+  const review=form.review,source=review?.source||form
+  const fields=serviceRequest(Object.fromEntries(new FormData(source)),rev)
+  const unchanged=()=>source.isConnected&&from===current&&JSON.stringify(fields)===JSON.stringify(serviceRequest(Object.fromEntries(new FormData(source)),rev))
+  let request=fields
+  if(cmd==='serviceRisk'){
+   if(!b.riskConfirmed||!review||!source.isConnected||JSON.stringify(fields)!==JSON.stringify(review.fields)){
+    closeModal(true);notify('内容已变更，请重新检查。',true);return
+   }
+   request={...fields,riskTicket:review.risk.ticket,riskConfirmed:true}
+   delete form.review
+  }
+  let preview
+  try{preview=await api('services',request)}
+  catch(err){
+   if(!review)throw err
+   closeModal(true)
+   if(!unchanged())return
+   if(err.field==='port')return showServicePortError(source,err.message,true)
+   const out=source.querySelector('.submit-row .error')
+   out.hidden=false;out.textContent=err.message;out.scrollIntoView({block:'nearest'});return
+  }
+  if(review)closeModal()
+  if(!unchanged()){
+   if(preview.risk&&csrf)cancelServiceReview({fields,risk:preview.risk})
+   return
+  }
+  if(preview.risk)return reviewServiceRisk(source,fields,preview.risk)
+  go('confirmService','',false,{preview,rev})
   return
  }
  const isApply=cmd==='apply'

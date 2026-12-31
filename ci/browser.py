@@ -662,12 +662,111 @@ def exercise(browser, info, directory, screenshots):
     size()
     act("route:1")
     expect(page.locator("#view")).to_contain_text("WebSocket")
+    operations = []
+    def service_request(request):
+        if request.url.endswith("/api/services") and request.method == "POST":
+            operations.append(request.post_data_json["operation"])
+    page.on("request", service_request)
+    size(1440, 980)
+    stop = button("停用此服务")
+    stop.press("Enter")
+    expect(page.locator("dialog h2")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(stop).to_be_focused()
+    assert not operations
     act("service-off:1")
     button("确认停用").click()
     expect(page.locator("#view")).to_contain_text("已停用")
+    expect(button("更多服务操作")).to_have_count(0)
+    act("service-remove:1")
+    button("取消").click()
+    expect(button("移除服务")).to_be_focused()
+    size()
+    menu = button("更多服务操作")
+    menu.press("ArrowDown")
+    expect(page.get_by_role("menu", name="更多服务操作")).to_be_visible()
+    item = page.get_by_role("menuitem", name="移除服务")
+    expect(item).to_be_focused()
+    item.press("Enter")
+    button("取消").click()
+    expect(menu).to_be_focused()
+    assert operations == ["disable"]
+    menu.click()
     act("service-remove:1")
     button("确认移除").click()
     expect(page.locator("#title")).to_have_text("外网访问")
+    page.remove_listener("request", service_request)
+    assert operations == ["disable", "remove"]
+    # The server challenges a new sensitive target before its first HEAD.
+    # No ticket or acknowledgement is retained in an editable draft.
+    act("template")
+    act("choose:web")
+    field("name").fill("家庭相册")
+    field("subdomain").fill("photos")
+    field("port").fill("9443")
+    expect(page.locator("#service-port-hint")).to_contain_text("敏感端口")
+    assert field("port").evaluate("el=>el.validity.valid")
+    operations.clear()
+    page.on("request", service_request)
+    inspect = button("检查并预览")
+    for width, height in ((1440, 980), (390, 844), (320, 640), (320, 480)):
+        size(width, height)
+        inspect.click()
+        box = page.get_by_role("dialog", name="核对敏感端口")
+        expect(box.locator("h2")).to_be_focused()
+        for text in ("https://photos.example.test:18443/", "https://192.168.7.21:9443", "身份验证", "访问控制", "互联网用户"):
+            expect(box).to_contain_text(text)
+        assert box.evaluate("""el => {
+            const r=el.getBoundingClientRect(), b=el.querySelector('.dialog-body')
+            return r.left>=0 && r.right<=innerWidth && r.top>=-1 && r.bottom<=innerHeight+1 &&
+                b.scrollWidth<=b.clientWidth && b.clientHeight>0
+        }"""), width
+        expect(field("riskConfirmed")).not_to_be_checked()
+        shot(f"16b-port-risk-{width}-{height}")
+        button("确认并检查").click()
+        expect(field("riskConfirmed")).to_be_focused()
+        assert operations[-1] == "inspect"
+        with page.expect_response(lambda r: r.url == url + "/api/services" and r.request.post_data_json["operation"] == "cancelRisk") as cancelled:
+            if width == 1440:
+                page.keyboard.press("Escape")
+            else:
+                button("取消").click()
+        assert cancelled.value.status == 200
+        expect(inspect).to_be_focused()
+    assert operations == ["inspect", "cancelRisk"] * 4
+    operations.clear()
+    field("port").fill("8888")
+    expect(page.locator("#service-port-hint")).not_to_contain_text("敏感端口")
+    field("port").fill("9443")
+    size(390, 844)
+    inspect.click()
+    expect(field("riskConfirmed")).not_to_be_checked()
+    field("riskConfirmed").check()
+    button("确认并检查").click()
+    expect(page.locator("#view")).to_contain_text("敏感端口 · 9443")
+    expect(page.locator("#view")).to_contain_text("HTTP 401")
+    expect(field("confirmed")).not_to_be_checked()
+    shot("16c-port-risk-preview")
+    field("confirmed").check()
+    button("确认并启用").click()
+    expect(page.locator('[data-do="route:1"]')).to_contain_text("已启用", timeout=16000)
+    assert operations == ["inspect", "inspect", "apply"]
+    act("route:1")
+    act("service-off:1")
+    button("确认停用").click()
+    expect(page.locator("#view")).to_contain_text("已停用")
+    act("service-on:1")
+    expect(field("port")).to_have_value("9443")
+    inspect.click()
+    expect(field("riskConfirmed")).not_to_be_checked()
+    with page.expect_response(lambda r: r.url == url + "/api/services" and r.request.post_data_json["operation"] == "cancelRisk"):
+        button("取消").click()
+    act("back")
+    expect(page.locator("#view")).to_contain_text("已停用")
+    assert operations[3:] == ["disable", "inspect", "cancelRisk"]
+    page.remove_listener("request", service_request)
+    print("PASS sensitive HTTPS 9443: unchecked warning, focus, cancellation, one approval and apply, disabled recheck at desktop, 390 and 320")
+    size(1440, 980)
     act("cert")
     expect(page.locator("#view")).to_contain_text("webdav.example.test")
     act("service-cert:0")
@@ -783,12 +882,28 @@ def exercise(browser, info, directory, screenshots):
     act("refresh")
     assert restore_file.evaluate("e=>e.isConnected && e.files.length===1")
     assert form.evaluate("f=>f.checkValidity() && f.elements.file.files.length===1"), "restore input lost"
+    assert page.evaluate("""async () => {
+        const req={operation:'inspect',revision:state.services.revision,kind:'web',scheme:'https',ip:state.services.nas,
+            port:9443,subdomain:'photos',name:'家庭相册',editing:'photos.example.test'}
+        const {risk}=await api('services',req)
+        window.retryAfterRestore=()=>api('services',{...req,riskConfirmed:true,riskTicket:risk.ticket})
+            .then(()=>false,err=>err.code==='route_stale')
+        return !!risk.ticket
+    }""")
     with page.expect_response(lambda r: r.url == url + "/api/restore", timeout=45000) as restored:
         form.locator('[type="submit"]').click()
     if restored.value.status != 200:
         print("restore HTTP status", restored.value.status)
         raise AssertionError("restore failed")
     expect(page.get_by_text("下载恢复前的副本", exact=True)).to_be_visible(timeout=15000)
+    assert page.evaluate("""async () => {
+        const stale=await window.retryAfterRestore()
+        delete window.retryAfterRestore
+        const {services}=await api('status')
+        return stale && !services.broken && services.rules.length===2 &&
+            services.rules[0].spec.enabled && !services.rules[1].spec.enabled && services.rules[1].spec.port===9443
+    }""")
+    print("PASS database restore keeps WebDAV active, sensitive route disabled and pre-restore risk ticket invalid")
     rpc("/v1/init", writer, expected=401)
     act("devices")
     expect(page.locator('[data-presence="revoked"]')).to_have_count(3)

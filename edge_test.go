@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,6 +28,8 @@ func TestForwardEdge(t *testing.T) {
 		isolatedEdge(t, 2, 2, 2)
 	case "upgrade":
 		isolatedEdge(t, 5, 5, 5)
+	case "tiers":
+		isolatedEdge(t, 3, 3, 3)
 	default:
 		t.Skip("started by ci/managed_routes.py")
 	}
@@ -84,6 +87,26 @@ func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 	web := tlsService(fixtureWebDAV(), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, 12*time.Second)
 	go web.ServeTLS(dav, "", "")
 	defer web.Close()
+	var normal, sensitive atomic.Int32
+	tiers := t.Name() == "TestForwardEdge" && os.Getenv("LAYOLINK_ROUTE_TEST") == "tiers"
+	if tiers {
+		for port, count := range map[string]*atomic.Int32{"9443": &sensitive, "10443": &normal} {
+			socket, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), port))
+			must(err)
+			upstream := tlsService(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "HEAD" {
+					count.Add(1)
+				}
+				w.Header().Set("WWW-Authenticate", "Basic realm=fixture")
+				w.WriteHeader(http.StatusUnauthorized)
+				if r.Method == "GET" {
+					_, _ = w.Write([]byte("fixture:" + port))
+				}
+			}), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, 10*time.Second)
+			go upstream.ServeTLS(socket, "", "")
+			defer upstream.Close()
+		}
+	}
 	must(atomicFile(filepath.Join(dir, "root.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.root.Raw})))
 	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
@@ -91,8 +114,11 @@ func isolatedEdge(t *testing.T, orders, adds, deletes int) {
 			if t.Name() == "TestForwardEdge" {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				if f.txt != "" || f.aliasAdds != map[string]int{"baseline": 1, "upgrade": 3}[os.Getenv("LAYOLINK_ROUTE_TEST")] {
+				if f.txt != "" || f.aliasAdds != map[string]int{"baseline": 1, "upgrade": 3, "tiers": 2}[os.Getenv("LAYOLINK_ROUTE_TEST")] {
 					t.Fatal("unexpected route DNS activity")
+				}
+				if tiers && (normal.Load() != 2 || sensitive.Load() != 2) {
+					t.Fatal("expected exactly one preview and one final HEAD per route")
 				}
 			}
 			return

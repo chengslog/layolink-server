@@ -123,7 +123,7 @@ func (c *console) remoteAction(w http.ResponseWriter, r *http.Request, cmd strin
 		check(!h.broken && (h.v.routes == nil || h.v.routes.healthy()), 409, "route_storage")
 		spec := s.spec
 		spec.Enabled = false
-		h.commit(spec, false)
+		h.commit(spec, false, false)
 		c.saveRemote(c.user, r, cmd, spec.Domain)
 		c.log.note("服务转发", "已从远程管理停用一项服务。")
 	default:

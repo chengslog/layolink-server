@@ -17,14 +17,14 @@ import (
 	"unicode"
 )
 
-func inspectTarget(ctx context.Context, r forwardSpec, public, pin string) (string, time.Time, int) {
+func (h *serviceHub) inspectTarget(ctx context.Context, r forwardSpec, public, pin string) (string, time.Time, int) {
+	t := h.inspectionTransport(r.target(), pin)
 	if r.Kind == "webdav" {
-		b := (&davRelay{target: r.target()}).inspect(ctx, public, pin)
+		b := (&davRelay{target: r.target()}).inspect(ctx, public, t)
 		return b.Fingerprint, b.Expires, 401
 	}
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
-	t := davTransport(r.target(), pin)
 	defer t.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, "HEAD", r.Scheme+"://"+r.target()+"/", nil)
 	must(err)
@@ -32,6 +32,7 @@ func inspectTarget(ctx context.Context, r forwardSpec, public, pin string) (stri
 	req.Header.Set("X-Forwarded-Host", public)
 	req.Header.Set("X-Forwarded-Proto", "https")
 	resp, err := t.RoundTrip(req)
+	check(!errors.Is(err, errServiceSelf), 422, "route_port", M{"reason": "self"})
 	check(!errors.Is(err, errDAVPin), 502, "route_pin")
 	// A plaintext HTTP status line during the handshake is definitive. Never
 	// retry over HTTP or infer a protocol from a timeout or a generic TLS error.

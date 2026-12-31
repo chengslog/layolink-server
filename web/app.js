@@ -92,6 +92,7 @@ async function api(cmd,data={},download=false){
  if(!r.ok){
   if(['login_required','csrf'].includes(result.error)){signOut()}
   if(cmd==='app-upload'&&result.error==='apps_write')throw Error(appWriteMessage(result.failure))
+  if(cmd==='services'&&data.operation==='inspect'&&result.error==='route_port'&&result.reason==='risk'&&result.risk?.ticket)return {risk:result.risk}
   if(cmd==='services'&&(['route_port','route_exposed'].includes(result.error)||result.error==='route_offline'&&result.reason==='http_response')){
    const spec=data.operation==='apply'?current.preview?.spec:data
    const text=result.error==='route_exposed'?message.route_exposed:servicePortMessage(result.reason,spec?.port,spec?.kind)
@@ -133,7 +134,7 @@ function moreMenu(key,items,size='btn-sm',label='更多操作'){
   if(item.sep)return '<div class="menu-sep" role="separator"></div>'
   return `<button type="button" class="menu-item${item.danger?' danger':''}" role="menuitem" data-do="${esc(item.action)}">${item.ico?icon(item.ico,15):''}<span>${esc(item.label)}</span></button>`
  }).join('')
- return `<div class="more-menu"><button type="button" class="control subtle icon ${size} more-trigger" data-menu-toggle="${esc(key)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" aria-label="${esc(label)}">${icon('more',15)}<span class="control-label"><span class="sr">${esc(label)}</span></span></button><div class="menu-popover" id="${menuId}" role="menu" hidden>${rows}</div></div>`
+ return `<div class="more-menu"><button type="button" class="control subtle icon ${size} more-trigger" data-menu-toggle="${esc(key)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" aria-label="${esc(label)}">${icon('more',15)}<span class="control-label"><span class="sr">${esc(label)}</span></span></button><div class="menu-popover" id="${menuId}" role="menu" aria-label="${esc(label)}" hidden>${rows}</div></div>`
 }
 let activeMenuTrigger=null, menuScrollY=0
 function closeMenus(restoreFocus=false){
@@ -183,7 +184,19 @@ window.addEventListener('scroll',()=>{
  const pop=document.getElementById(activeMenuTrigger.getAttribute('aria-controls'))
  if(pop&&!pop.hidden)positionMenu(activeMenuTrigger,pop)
 },true)
-window.addEventListener('resize',()=>{if(activeMenuTrigger)closeMenus(false)})
+// A service's Remove action moves into the menu on phones. Keep keyboard focus
+// on its visible launcher when the viewport changes, including during a dialog.
+function visibleLauncher(button){
+ if(!button?.isConnected)return
+ if(button.getClientRects().length)return button
+ const actions=button.closest('.service-actions')
+ if(actions)return [...actions.querySelectorAll(':scope > .danger, .more-trigger')].find(el=>el.getClientRects().length)
+}
+window.addEventListener('resize',()=>{
+ const focused=activeMenuTrigger||document.activeElement
+ if(activeMenuTrigger)closeMenus(false)
+ if(focused?.closest('.service-actions'))visibleLauncher(focused)?.focus({preventScroll:true})
+})
 document.addEventListener('keydown',e=>{
  if(!activeMenuTrigger){
   const trig=e.target.closest?.('.more-trigger')
@@ -226,13 +239,15 @@ function modalTabbables(){
 }
 function closeModal(restoreFocus=false){
  clearTimeout(secretTimer)
+ const review=modal.querySelector('form[data-form="serviceRisk"]')?.review
+ if(review&&csrf)cancelServiceReview(review)
  const prev=modalTrigger
  modalTrigger=null
  clearPickers(modal)
  if(modal.open)modal.close()
  modal.className=''
  modal.replaceChildren()
- if(restoreFocus&&prev?.isConnected&&prev.getClientRects().length>0)prev.focus({preventScroll:true})
+ if(restoreFocus)visibleLauncher(prev)?.focus({preventScroll:true})
 }
 modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeModal(true)})
 modal.addEventListener('keydown',e=>{
@@ -278,7 +293,12 @@ function dialog(title,content,opts='center'){
    submit.classList.remove('btn-lg','btn-sm')
    submit.classList.add('btn-md')
    if(destructive){
-    submit.classList.add('destructive')
+     const serviceDetail=page==='route'&&form.dataset.form==='serviceAction'
+     if(serviceDetail)modal.classList.add('service-confirm')
+     if(serviceDetail&&op==='disable'){
+      submit.classList.remove('primary')
+      submit.classList.add('danger')
+     }else submit.classList.add('destructive')
     if(!modal.classList.contains('modal-danger'))modal.classList.add('modal-danger')
    }
   }
@@ -401,7 +421,7 @@ const shortTime=t=>t?new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-
 const serviceList=()=>state.services.rules
 const certified=c=>c.ready&&c.domain===c.serving
 
-// Keep one disclosure controller for the entire document, including sign-in.
+// Keep one theme popover for the entire document, including sign-in.
 const headerBar=document.createElement('header')
 let appearance
 function mountHeader(){
@@ -413,9 +433,7 @@ function mountHeader(){
   <div id="crumb"></div><h1 id="title" tabindex="-1"></h1><div class="head-tools">
   ${iconBtn('刷新状态','refresh','refresh','subtle btn-md')}
   <button type="button" class="control subtle btn-md ds-theme-trigger" aria-expanded="false" aria-controls="appearance-options"><span class="ds-swatch-dot" aria-hidden="true"></span><span class="control-label">主题</span><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-  </div></div><div id="appearance-options" class="ds-theme-options" role="group" aria-label="主题" hidden>
-  <div class="ds-theme-modes ds-segmented" role="group" aria-label="明暗模式">${[['light','浅色'],['dark','深色'],['auto','跟随系统']].map(([mode,label])=>`<button type="button" data-set-theme="${mode}" class="control ds-btn btn-md"><span class="control-label">${label}</span></button>`).join('')}</div>
-  <small data-theme-label role="status"></small></div></div>`
+  </div></div><div id="appearance-options" class="ds-theme-options ds-theme-popover" role="group" aria-label="主题设置" hidden></div></div>`
   headerBar.addEventListener('layods:themechange',({detail})=>{
    if(detail.persistence==='unavailable'&&detail.source==='selection')notify('无法保存外观偏好，仅本页生效。',true)
   })
@@ -1083,7 +1101,7 @@ document.addEventListener('submit',async e=>{
  try{
   for(const el of form.querySelectorAll('[data-error-id]'))clearFieldError(el)
   if(cmd.startsWith('remote-')){await remoteSubmit(cmd.slice(7),b,form);return}
-  if(['service','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b);return}
+  if(['service','serviceRisk','apply','serviceAction'].includes(cmd)){await serviceSubmit(cmd,b,form);return}
   if('repeat' in b&&b.repeat!==(b.next||b.pass||b.password))throw Object.assign(Error('两次输入不一致。'),{field:'repeat'})
   if(cmd==='schedule'){
    b.revision=Number(b.revision)

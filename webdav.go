@@ -136,16 +136,16 @@ func davTransport(target, pin string) *http.Transport {
 	}
 }
 
-func (d *davRelay) inspect(ctx context.Context, public, pin string) davBinding {
+func (d *davRelay) inspect(ctx context.Context, public string, tr *http.Transport) davBinding {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
-	tr := davTransport(d.target, pin)
 	defer tr.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", "https://"+d.target+"/", nil)
 	must(err)
 	req.Header.Set("Depth", "0")
 	// RoundTrip never follows redirects and has no cookie jar or proxy.
 	resp, err := tr.RoundTrip(req)
+	check(!errors.Is(err, errServiceSelf), 422, "route_port", M{"reason": "self"})
 	check(!errors.Is(err, errDAVPin), 502, "dav_pin")
 	check(err == nil, 502, "dav_offline")
 	defer resp.Body.Close()
@@ -199,7 +199,7 @@ func (c *console) davAction(r *http.Request, b M) M {
 	next := func() davBinding {
 		c.mu.Unlock()
 		defer c.mu.Lock()
-		return d.inspect(r.Context(), public, pin)
+		return d.inspect(r.Context(), public, c.services.inspectionTransport(d.target, pin))
 	}()
 	guard()
 	check(public == d.authority(), 409, "dav_certificate")

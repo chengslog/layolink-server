@@ -191,6 +191,21 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/fresh"
           "$RUNNER_TEMP/fresh/bin/pip" install "playwright==$PLAYWRIGHT_VERSION"
           "$RUNNER_TEMP/fresh/bin/python" ci/latest.py
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: env.IMAGE_REVISION == github.sha
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify protected, sensitive and ordinary targets on the clean latest pull
+        if: env.IMAGE_REVISION == github.sha
+        env:
+          LAYOLINK_IMAGE: ghcr.io/chengslog/layolink-server:latest
+          GOTELEMETRY: 'off'
+        run: |
+          export GO_SERVER="$RUNNER_TEMP/isolated-edge"
+          CGO_ENABLED=0 go test -c -o "$GO_SERVER" .
+          sudo setcap cap_net_bind_service=+ep "$GO_SERVER"
+          "$RUNNER_TEMP/fresh/bin/python" -B -u ci/port_tiers.py
       - name: Verify private package after startup
         env:
           GH_TOKEN: ${{ github.token }}

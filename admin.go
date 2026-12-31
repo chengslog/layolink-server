@@ -54,12 +54,16 @@ type console struct {
 	remote     *remoteState
 }
 
-func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
+func openConsole(host string, s store, v vault, c *certificates, lan *managementTLS, migrated bool) (*console, string) {
 	con := &console{host: host, s: s, v: v, certs: c, log: c.log, sessions: map[string]login{}, failures: map[string][]time.Time{}, started: time.Now(), migrated: migrated}
 	code := ""
 	con.ports = newPortControl(host, v)
 	con.dav = newDAV(v, con.ports, c)
-	con.services = newServiceHub(v, con.ports, c, con.dav)
+	con.services = newServiceHub(v, con.ports, c, con.dav, lan)
+	if con.services.localIdentity(con.dav.binding.Fingerprint) {
+		con.dav.replace(nil)
+		con.dav.issue = "invalid"
+	}
 	con.apps = loadApps("/apps", v)
 	con.backups = newBackupScheduler(s, v, c.log, "/backups")
 	if v.exists("admin") {
@@ -193,7 +197,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			check(strings.EqualFold(strings.TrimSpace(str(b["domain"])), cfg.Domain) && strings.EqualFold(strings.TrimSpace(str(b["zone"])), cfg.Zone), 409, "route_base")
 		}
 		c.certs.configure(b)
-		h.pending = nil
+		h.clearReviews()
 		h.notify()
 		result = M{"ok": true}
 	case "renew":
@@ -425,7 +429,12 @@ func (c *console) restoreUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	pass := field("pass")
 	check(passOK(pass) && field("confirm") == "RESTORE", 422, "confirm")
+	// A DB restore never imports forwarding permissions. Serialize it with
+	// route changes so a pre-restore review cannot complete afterwards.
+	check(c.services.op.TryLock(), 409, "route_busy")
+	defer c.services.op.Unlock()
 	c.s.restore(c.v.dir, pass, part("file"))
+	c.services.clearReviews()
 	if c.user.Remote != nil {
 		c.disableRemote(r, "restore")
 	}

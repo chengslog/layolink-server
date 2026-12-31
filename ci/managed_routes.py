@@ -178,12 +178,17 @@ class RouteStack(Stack):
                 c.close()
 
 
-def reproduce(tmp, gateway, ca, baseline, ready_outputs):
+def route_stack(tmp, gateway, ca):
     s = RouteStack.__new__(RouteStack)
     s.tmp = tmp / "four"
     s.tmp.mkdir()
     s.gateway, s.root, s.file, s.override = gateway, ca, s.tmp / "compose.yaml", s.tmp / "override.yaml"
     s.password, s.fp = secrets.token_urlsafe(32), ""
+    return s
+
+
+def reproduce(tmp, gateway, ca, baseline, ready_outputs):
+    s = route_stack(tmp, gateway, ca)
     data, private, apps, backups = [s.tmp / name for name in ("data", "private", "Apps", "backups")]
     assert all(not p.exists() for p in (data, private, apps, backups))
     data, vault = data / ".layolink-store", private / ".layolink-store/layolink"

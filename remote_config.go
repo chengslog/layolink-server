@@ -179,7 +179,7 @@ func (h *serviceHub) reserveManagement(name string) {
 	b.Base = h.primary.snapshot().Domain
 	must(h.v.save(serviceFile, b))
 	h.active.Store(&forwardState{book: b, routes: snap.routes})
-	h.pending = nil
+	h.clearReviews()
 }
 
 func (c *console) shutdownRemote() {

@@ -1,8 +1,11 @@
-/* A disclosure is part of its toolbar. Only the decorative tab join is positioned. */
+/* LayoDS Web 1.6.0 theme popover, with the console's existing control sizes. */
+:root {
+  --ds-theme-popover-width: 320px;
+  --ds-theme-popover-max-h: 460px;
+}
 .ds-appearance {
   display: block;
   min-width: 0;
-  container: ds-appearance / inline-size;
 }
 .ds-theme-row,
 .ds-theme-tools,
@@ -46,39 +49,105 @@
 .ds-theme-trigger .ds-swatch-dot {
   background: var(--ds-accent);
 }
-:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"] {
-  --face: var(--ds-bg-subtle);
-  --edge: var(--ds-border-control);
-  --over: var(--face);
-  --over-edge: var(--edge);
-  color: var(--ds-accent-ink);
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
-  box-shadow: none;
+/* Full-page anchored popover trigger state (keeps rounded corners, no tab join) */
+.ds-appearance:not(.ds-panel-toolbar) .ds-theme-trigger[aria-expanded="true"] {
+  --face: var(--ds-accent-soft);
+  --edge: var(--ds-accent-border);
+  --over: var(--ds-accent-soft-hover);
+  --over-edge: var(--ds-accent-border);
+  --label: var(--ds-accent-ink);
+  --over-label: var(--ds-accent-ink);
 }
-:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"]::before {
-  content: "";
-  position: absolute;
-  top: 100%;
-  inset-inline: -1px;
-  height: calc(var(--ds-theme-join) + 2px);
-  background: var(--face);
-  border-inline: 1px solid var(--edge);
-  pointer-events: none;
-}
-:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"] svg {
+.ds-appearance:not(.ds-panel-toolbar) .ds-theme-trigger[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.ds-theme-options {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ds-theme-choice-gap);
-  padding: var(--ds-space-2);
-  margin-bottom: var(--ds-space-3);
-  background: var(--ds-bg-subtle);
-  border: 1px solid var(--ds-border-control);
-  border-radius: var(--ds-radius-sm) 0 var(--ds-radius-sm) var(--ds-radius-sm);
+
+/* Raise sticky topbar stacking context above mobile tabbar while popover is open;
+   never release position:sticky or shift document flow. */
+.ds-topbar-wrap.is-popover-open {
+  z-index: 55;
 }
+
+/* Full-page anchored compact theme popover (v1.6.0) */
+.ds-theme-popover {
+  position: fixed;
+  z-index: 55;
+  width: min(var(--ds-theme-popover-width), calc(100vw - 2 * var(--ds-popup-edge)));
+  max-height: min(var(--ds-theme-popover-max-h), calc(100dvh - 2 * var(--ds-popup-edge)));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  container: ds-theme-popover / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  margin: 0;
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-border-control);
+  border-radius: var(--ds-radius-md);
+  box-shadow: var(--ds-shadow-menu);
+}
+.ds-theme-popover:not([hidden]) {
+  animation: ds-theme-pop-in 160ms var(--ds-ease);
+}
+@keyframes ds-theme-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.ds-theme-popover-modes {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ds-border-divider);
+}
+.ds-theme-popover-modes .ds-btn.btn-sm {
+  flex: 1 0 auto;
+  --btn-px: 8px;
+}
+.ds-theme-popover .ds-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-theme-choice-gap);
+}
+.ds-theme-popover .ds-theme-option {
+  min-width: 0;
+  min-height: var(--ds-touch-min);
+  padding: 6px 10px;
+}
+.ds-theme-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-border-divider);
+}
+.ds-theme-popover-foot small {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-ink-muted);
+  line-height: 1.4;
+}
+@container ds-theme-popover (max-width: 260px) {
+  .ds-theme-popover .ds-theme-option {
+    padding: 6px 8px;
+  }
+}
+@container ds-theme-popover (max-width: 218px) {
+  .ds-theme-popover .ds-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .ds-theme-option {
   display: flex;
   align-items: center;
@@ -94,7 +163,7 @@
   text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
-  scroll-margin-block: 12px calc(88px + env(safe-area-inset-bottom, 0px));
+  scroll-margin-block: var(--ds-space-2);
 }
 .ds-theme-option:hover {
   border-color: var(--ds-accent-ink);
@@ -103,30 +172,6 @@
 .ds-theme-option:focus-visible {
   outline: 2px solid var(--ds-focus-outline);
   outline-offset: 2px;
-}
-:is(.ds-theme-trigger, .ds-inline-trigger)[aria-expanded="true"]:focus-visible {
-  outline-offset: -4px;
-}
-@container ds-appearance (min-width: 268px) {
-  .ds-theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container ds-appearance (min-width: 536px) {
-  .ds-theme-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@container ds-appearance (min-width: 1072px) {
-  .ds-theme-options { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-}
-@container ds-appearance (max-width: 460px) {
-  .ds-theme-heading {
-    justify-content: space-between;
-    flex: 1 1 100%;
-    gap: var(--ds-space-1) var(--ds-space-2);
-  }
-  .ds-theme-heading h1 { font-size: var(--ds-text-md); }
-  .ds-theme-tools { flex: 1 1 100%; }
-}
-.ds-topbar-wrap.is-expanded {
-  position: static;
 }
 html:has(.ds-topbar-wrap .ds-theme-trigger) {
   /* Keep classic scrollbars stable without a phantom gutter on touch devices. */
@@ -143,12 +188,12 @@ html:has(.ds-topbar-wrap .ds-theme-trigger) {
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] .ds-network-mark { filter: invert(1); }
 }
-@media (max-width: 319px), (max-height: 420px) {
-  /* On short screens the fixed navigation would cover the last choices. */
-  .ds-shell:has(.ds-topbar-wrap.is-expanded) .ds-tabbar { position: static; }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-theme-trigger svg { transition: transform 160ms var(--ds-ease); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ds-theme-trigger, .ds-theme-option { transition: none; }
+  button.control.ds-theme-trigger, .ds-theme-popover .control { transition: none; }
+  .ds-theme-popover:not([hidden]) { animation: none; }
 }
 
 /* Segmented choice (e.g. Light / Dark / System): strong fill & inverted surface ink, NO checkmark */

@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+func newConsole(host string, s store, v vault, c *certificates, migrated bool) (*console, string) {
+	return openConsole(host, s, v, c, nil, migrated)
+}
+
 func newTestStore(t *testing.T, dir string) store {
 	t.Helper()
 	must(os.MkdirAll(dir, 0700))
@@ -357,7 +361,7 @@ func TestBrowserHost(t *testing.T) {
 	defer admin.dav.replace(nil)
 	web := httptest.NewServer(http.HandlerFunc(serviceSite))
 	defer web.Close()
-	admin.services = newServiceHub(v, admin.ports, certs, admin.dav)
+	admin.services = newServiceHub(v, admin.ports, certs, admin.dav, nil)
 	admin.connectManagement()
 	defer admin.services.close()
 	loopbackServices(admin.services, f, admin.dav.target, web.Listener.Addr().String())

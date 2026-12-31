@@ -12,7 +12,7 @@ Node.js、Python、Playwright、Chrome、Docker 和 GitHub Actions 用于开发�
 
 ## LayoDS Web
 
-管理端使用 [LayoDS Web v1.5.0](https://github.com/chengslog/layolink-design-system/tree/a0950fe0ec02dbb0f515b584155a83f4cdf8a75e/web) 的 `web/tokens.css`、`web/controls.js`、`web/controls.css`、`web/theme.js` 与 `web/theme.css`。主题资源合并了上游的派生色板、主题控制器及配套组件样式。Select 已适配原生对话框。
+管理端以 [LayoDS Web v1.5.0](https://github.com/chengslog/layolink-design-system/tree/a0950fe0ec02dbb0f515b584155a83f4cdf8a75e/web) 的 `web/tokens.css`、`web/controls.js`、`web/controls.css`、`web/theme.js` 与 `web/theme.css` 为基础，合并了派生色板及配套组件样式，Select 已适配原生对话框。主题选择器和服务详情操作区参考 LayoDS Web v1.6.0，沿用管理端按钮类名和外观存储键。
 
 MIT License
 

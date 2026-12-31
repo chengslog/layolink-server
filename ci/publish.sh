@@ -45,6 +45,8 @@ env -u GH_TOKEN -u DOCKER_CONFIG python ci/container.py
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/managed_check.py --native
 # Reopen the pinned service journals with the actual pulled digest before promotion.
 env -u GH_TOKEN -u DOCKER_CONFIG python -B -u ci/managed_routes.py
+# Exercise all forwarding tiers on this pulled digest before promotion.
+env -u GH_TOKEN -u DOCKER_CONFIG python -B -u ci/port_tiers.py
 env -u GH_TOKEN -u DOCKER_CONFIG python ci/package.py dist
 (cd dist && sha256sum -c SHA256SUMS)
 for file in dist/compose*.yaml; do

@@ -44,7 +44,7 @@ ol{padding-left:22px;margin-bottom:0}li+li{margin-top:6px}#guide{margin-bottom:3
 <div id="dav-fields" hidden>
 <label>IPv6 外网端口<input id="dav-public" type="number" min="1025" max="65535" value="18445"></label>
 <label>绿联 HTTPS 端口<input id="dav-local" type="number" min="1025" max="65535" value="5006"></label>
-<p class="note">仅在升级原有独立入口时勾选，沿用原来的两个端口。确认所有客户端已切到新域名后，先停用旧入口，再关闭旧防火墙规则和端口映射。</p>
+<p class="note">仅在升级原有独立入口时勾选，沿用原来的两个端口。此处仍限制 9443 等保留端口。普通 HTTPS 网站请在局域网管理台的「添加服务」中核对目标和风险。确认所有客户端已切到新域名后，先停用旧入口，再关闭旧防火墙规则和端口映射。</p>
 </div>
 <div id="legacy" hidden>
 <label>原业务数据卷名<input id="db" value="layolink_sync_data"></label>

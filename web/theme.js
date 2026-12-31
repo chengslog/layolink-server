@@ -212,11 +212,8 @@ window.LayoDSTheme = (() => {
     }
   }
 
-  // Use click, not pointerdown: removing in-flow content before pointerup can
-  // move the outside target and consume the very action that should close us.
-  function disclosure(trigger, onClose) {
-    const panel = document.getElementById(trigger.getAttribute('aria-controls'));
-    const header = trigger.closest('.ds-topbar-wrap');
+  // Embedded panels (.ds-panel-toolbar) and explicit inline disclosures expand in flow.
+  function inlineDisclosure(trigger, panel, onClose) {
     const scroller = trigger.closest('.ds-panel-toolbar')?.closest('.ds-panel-scroll');
     let previousScroll = 0;
 
@@ -224,12 +221,6 @@ window.LayoDSTheme = (() => {
       if (panel.hidden) return;
       panel.hidden = true;
       trigger.setAttribute('aria-expanded', 'false');
-      if (header) {
-        header.classList.remove('is-expanded');
-        if (returnFocus && previousScroll && window.scrollY === 0) {
-          window.scrollTo({ top: previousScroll, behavior: 'instant' });
-        }
-      }
       if (scroller && returnFocus) scroller.scrollTop = previousScroll;
       if (onClose) onClose();
       if (returnFocus) trigger.focus();
@@ -237,18 +228,10 @@ window.LayoDSTheme = (() => {
 
     trigger.addEventListener('click', () => {
       if (!panel.hidden) return close(true);
-      const top = trigger.getBoundingClientRect().top;
       previousScroll = scroller ? scroller.scrollTop : window.scrollY;
       trigger.setAttribute('aria-expanded', 'true');
       panel.hidden = false;
       if (scroller) scroller.scrollTop = 0;
-      // Release a sticky full-page header so even a tall disclosure can scroll
-      // away. Keep the trigger at its original screen coordinate while opening.
-      if (header) {
-        header.classList.add('is-expanded');
-        const delta = trigger.getBoundingClientRect().top - top;
-        if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
-      }
     });
     document.addEventListener('click', event => {
       if (!trigger.contains(event.target) && !panel.contains(event.target)) close();
@@ -259,17 +242,180 @@ window.LayoDSTheme = (() => {
         close(true);
       }
     });
-    return { close, panel };
+    return { close, panel, position() {} };
+  }
+
+  // Full-page theme trigger opens a non-modal position:fixed compact popover with zero layout shift.
+  function popoverDisclosure(trigger, panel, onClose) {
+    const header = trigger.closest('.ds-topbar-wrap');
+    const viewport = window.visualViewport;
+    panel.classList.add('ds-theme-popover');
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => position()) : null;
+    let listeners = null;
+
+    function cssPx(style, name, fallback) {
+      const value = parseFloat(style.getPropertyValue('--ds-' + name));
+      return Number.isFinite(value) ? value : fallback;
+    }
+
+    function position() {
+      if (panel.hidden) return;
+      const rect = trigger.getBoundingClientRect();
+      const vx = viewport ? viewport.offsetLeft : 0;
+      const vy = viewport ? viewport.offsetTop : 0;
+      const vw = Math.min(document.documentElement.clientWidth, viewport ? viewport.width : window.innerWidth);
+      const vh = viewport ? viewport.height : window.innerHeight;
+      const style = getComputedStyle(panel);
+      const edge = cssPx(style, 'popup-edge', 8);
+      const gap = cssPx(style, 'popup-gap', 6);
+      const preferred = cssPx(style, 'theme-popover-width', 320);
+      const maxH = cssPx(style, 'theme-popover-max-h', 460);
+      const leftBound = vx + edge;
+      const topBound = vy + edge;
+      const rightBound = vx + vw - edge;
+      const bottomBound = vy + vh - edge;
+
+      if (!rect.width || !rect.height || rect.bottom <= topBound || rect.top >= bottomBound ||
+          rect.left >= rightBound || rect.right <= leftBound) {
+        close(false);
+        return;
+      }
+
+      const width = Math.min(preferred, Math.max(0, rightBound - leftBound));
+      panel.style.width = width + 'px';
+      panel.style.maxHeight = '';
+      const borderY = panel.offsetHeight - panel.clientHeight;
+      const natural = Math.min(maxH, panel.scrollHeight + borderY);
+      const below = bottomBound - rect.bottom - gap;
+      const above = rect.top - topBound - gap;
+      const flip = below < natural && above > below;
+      const allowedH = Math.max(0, Math.min(maxH, flip ? above : below));
+      panel.style.maxHeight = allowedH + 'px';
+
+      // offsetHeight stays unscaled during the entrance animation.
+      const height = panel.offsetHeight;
+      const start = Math.max(leftBound, Math.min(rightBound - width, rect.right - width));
+      const top = flip
+        ? Math.max(topBound, rect.top - gap - height)
+        : Math.max(topBound, Math.min(bottomBound - height, rect.bottom + gap));
+      panel.style.left = Math.round(start * 10) / 10 + 'px';
+      panel.style.top = Math.round(top * 10) / 10 + 'px';
+
+      const side = flip ? 'above' : 'below';
+      const triggerCenter = rect.left + rect.width / 2;
+      const align = Math.abs((start + width) - rect.right) <= 4 || triggerCenter >= start + width * 0.55
+        ? 'right'
+        : (Math.abs(start - rect.left) <= 4 || triggerCenter <= start + width * 0.45 ? 'left' : 'center');
+      panel.dataset.side = side;
+      panel.dataset.align = align;
+      panel.style.transformOrigin = (flip ? 'bottom ' : 'top ') + align;
+    }
+
+    function open() {
+      if (!panel.hidden) return position();
+      trigger.setAttribute('aria-expanded', 'true');
+      panel.hidden = false;
+      panel.scrollTop = 0;
+      if (header) header.classList.add('is-popover-open');
+      listeners = new AbortController();
+      const { signal } = listeners;
+      document.addEventListener('scroll', event => {
+        if (!panel.contains(event.target)) position();
+      }, { capture: true, signal });
+      window.addEventListener('resize', position, { signal });
+      viewport?.addEventListener('resize', position, { signal });
+      viewport?.addEventListener('scroll', position, { signal });
+      resize?.observe(trigger);
+      resize?.observe(document.documentElement);
+      position();
+    }
+
+    function close(returnFocus = false) {
+      if (panel.hidden) return;
+      listeners?.abort();
+      listeners = null;
+      resize?.disconnect();
+      panel.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (header) header.classList.remove('is-popover-open');
+      if (onClose) onClose();
+      if (returnFocus) trigger.focus({ preventScroll: true });
+    }
+
+    trigger.addEventListener('click', () => {
+      if (panel.hidden) open();
+      else close(true);
+    });
+    document.addEventListener('click', event => {
+      if (!panel.hidden && !trigger.contains(event.target) && !panel.contains(event.target)) close(false);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !panel.hidden) {
+        event.preventDefault();
+        close(true);
+      }
+    });
+    return { close, panel, position };
+  }
+
+  function disclosure(trigger, onClose) {
+    const panel = document.getElementById(trigger.getAttribute('aria-controls'));
+    const isInline = Boolean(trigger.closest('.ds-panel-toolbar') || trigger.classList.contains('ds-inline-trigger'));
+    return isInline ? inlineDisclosure(trigger, panel, onClose) : popoverDisclosure(trigger, panel, onClose);
   }
 
   function mount(bar) {
     if (key === undefined) restore();
     const trigger = bar.querySelector('.ds-theme-trigger');
-    const label = bar.querySelector('[data-theme-label]');
-    if (!label.id) label.id = trigger.getAttribute('aria-controls') + '-status';
-    trigger.setAttribute('aria-describedby', label.id);
-    const { close, panel } = disclosure(trigger);
     const compact = bar.classList.contains('ds-panel-toolbar');
+    const { close, panel, position } = disclosure(trigger);
+    let choiceContainer = panel;
+    const hasOuterLabel = Boolean(bar.querySelector('[data-theme-label]'));
+
+    if (!compact) {
+      // Build compact popover interior (3-state mode segmented + 2x4 accent grid + footer status).
+      if (!panel.querySelector('.ds-theme-modes')) {
+        const modes = document.createElement('div');
+        modes.className = 'ds-segmented ds-theme-modes ds-theme-popover-modes';
+        modes.setAttribute('role', 'group');
+        modes.setAttribute('aria-label', '明暗模式');
+        for (const [value, text] of [['light', '浅色'], ['dark', '深色'], ['auto', '跟随系统']]) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'control subtle btn-sm ds-btn ds-btn-subtle ds-btn-sm';
+          btn.dataset.setTheme = value;
+          btn.textContent = text;
+          modes.append(btn);
+        }
+        panel.append(modes);
+      }
+      let grid = panel.querySelector('.ds-theme-grid');
+      if (!grid) {
+        grid = document.createElement('div');
+        grid.className = 'ds-theme-grid';
+        grid.setAttribute('role', 'group');
+        grid.setAttribute('aria-label', '主题色');
+        panel.append(grid);
+      }
+      choiceContainer = grid;
+      if (!panel.querySelector('.ds-theme-popover-foot')) {
+        const foot = document.createElement('div');
+        foot.className = 'ds-theme-popover-foot';
+        const status = document.createElement('small');
+        status.setAttribute('role', 'status');
+        if (hasOuterLabel) status.setAttribute('data-theme-status', '');
+        else status.setAttribute('data-theme-label', '');
+        foot.append(status);
+        panel.append(foot);
+      }
+    }
+
+    const label = bar.querySelector('[data-theme-label]') || panel.querySelector('[data-theme-status]');
+    if (label) {
+      if (!label.id) label.id = trigger.getAttribute('aria-controls') + '-status';
+      trigger.setAttribute('aria-describedby', label.id);
+    }
+
     const choices = palette.map(theme => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -285,9 +431,12 @@ window.LayoDSTheme = (() => {
       button.append(dot, theme.name, check);
       button.addEventListener('click', () => {
         set(undefined, theme.id);
-        if (!compact || root.dataset.themeSave !== 'unavailable') close(true);
+        if ((!compact && (hasOuterLabel || root.dataset.themeSave !== 'unavailable')) ||
+            (compact && root.dataset.themeSave !== 'unavailable')) {
+          close(true);
+        }
       });
-      panel.append(button);
+      choiceContainer.append(button);
       return { button, dot, theme };
     });
 
@@ -296,8 +445,11 @@ window.LayoDSTheme = (() => {
       const value = [current.name, mode() === 'dark' ? '深色' : '浅色'];
       if (root.dataset.theme === 'auto') value.push('跟随系统');
       if (root.dataset.themeSave === 'unavailable') value.push('仅本页生效');
-      label.textContent = value.join(' · ');
-      if (compact) trigger.title = '主题设置 · ' + label.textContent;
+      const statusText = value.join(' · ');
+      bar.querySelectorAll('[data-theme-label], [data-theme-status]').forEach(el => {
+        el.textContent = statusText;
+      });
+      if (compact) trigger.title = '主题设置 · ' + statusText;
       for (const { button, dot, theme } of choices) {
         button.setAttribute('aria-pressed', String(theme.id === current.id));
         dot.style.background = theme[mode()][2];
@@ -305,6 +457,7 @@ window.LayoDSTheme = (() => {
       document.querySelectorAll('[data-set-theme]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.setTheme === root.dataset.theme));
       });
+      if (!compact && !panel.hidden) position();
     }
 
     function notify(source) {
@@ -329,6 +482,8 @@ window.LayoDSTheme = (() => {
     }
 
     document.querySelectorAll('[data-set-theme]').forEach(button => {
+      if (button.dataset.layodsBound === 'true') return;
+      button.dataset.layodsBound = 'true';
       button.addEventListener('click', () => set(button.dataset.setTheme));
     });
     prefersDark.addEventListener('change', () => {
@@ -349,7 +504,7 @@ window.LayoDSTheme = (() => {
       notify('storage');
     });
     sync();
-    return { set, sync, mode, close };
+    return { set, sync, mode, close, position };
   }
 
   return { restore, disclosure, mount };
